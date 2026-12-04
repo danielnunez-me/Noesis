@@ -1,0 +1,37 @@
+import Link from "next/link";
+import { Button } from "@/components/ui/button";
+
+export default function SettingsPage() {
+  return (
+    <div className="mx-auto max-w-2xl px-6 py-10">
+      <h1 className="font-[family-name:var(--font-display)] text-2xl">
+        Ajustes
+      </h1>
+      <p className="mt-2 text-sm text-[var(--muted-foreground)]">
+        Configuración del negocio y conexiones. Idioma por defecto: español.
+      </p>
+
+      <section className="mt-8 space-y-3">
+        <h2 className="text-sm font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
+          Integraciones
+        </h2>
+        <div className="flex items-center justify-between gap-4 border-b border-[var(--border)] py-4">
+          <div>
+            <p className="font-medium">Loyverse POS</p>
+            <p className="text-sm text-[var(--muted-foreground)]">
+              OAuth multi-comercio · tokens cifrados · sync vía BullMQ
+            </p>
+          </div>
+          <Button asChild variant="outline">
+            <Link href="/settings/integraciones">Abrir</Link>
+          </Button>
+        </div>
+      </section>
+
+      <section className="mt-8 space-y-2 text-sm text-[var(--muted-foreground)]">
+        <p>Roles MVP: Owner, Admin, Accountant, Manager, Cashier, Custom.</p>
+        <p>Auth: Better Auth (email/contraseña).</p>
+      </section>
+    </div>
+  );
+}

@@ -1,0 +1,172 @@
+import { createHmac, timingSafeEqual } from "node:crypto";
+import { env, isLoyverseConfigured } from "@/lib/env";
+import type { PosAuthTokens, PosConnector } from "@/modules/integrations/pos-core/types";
+import {
+  LOYVERSE_API_BASE,
+  LOYVERSE_AUTHORIZE_URL,
+  LOYVERSE_PATHS,
+  LOYVERSE_TOKEN_URL,
+  LOYVERSE_WEBHOOK_EVENTS,
+} from "./constants";
+
+/**
+ * Loyverse OAuth + HTTP client skeleton.
+ * Token exchange and signed webhook verify follow official docs.
+ * Resource pull methods are stubs until sync Phase 1 jobs land.
+ */
+export class LoyverseConnector implements PosConnector {
+  readonly provider = "loyverse" as const;
+
+  getAuthorizeUrl(params: {
+    state: string;
+    redirectUri: string;
+    scopes: string[];
+  }): string {
+    assertConfigured();
+    const url = new URL(LOYVERSE_AUTHORIZE_URL);
+    url.searchParams.set("client_id", env.loyverse.clientId);
+    url.searchParams.set("response_type", "code");
+    url.searchParams.set("redirect_uri", params.redirectUri);
+    url.searchParams.set("scope", params.scopes.join(" "));
+    url.searchParams.set("state", params.state);
+    return url.toString();
+  }
+
+  async exchangeCode(params: {
+    code: string;
+    redirectUri: string;
+  }): Promise<PosAuthTokens> {
+    assertConfigured();
+    const body = new URLSearchParams({
+      grant_type: "authorization_code",
+      code: params.code,
+      redirect_uri: params.redirectUri,
+      client_id: env.loyverse.clientId,
+      client_secret: env.loyverse.clientSecret,
+    });
+    return this.tokenRequest(body);
+  }
+
+  async refreshAuth(refreshToken: string): Promise<PosAuthTokens> {
+    assertConfigured();
+    const body = new URLSearchParams({
+      grant_type: "refresh_token",
+      refresh_token: refreshToken,
+      client_id: env.loyverse.clientId,
+      client_secret: env.loyverse.clientSecret,
+    });
+    return this.tokenRequest(body);
+  }
+
+  /** Stub: GET /merchant/ — wire in sync jobs. */
+  async pullMerchant(accessToken: string): Promise<unknown> {
+    return this.apiGet(LOYVERSE_PATHS.merchant, accessToken);
+  }
+
+  async pullStores(accessToken: string, cursor?: string): Promise<unknown> {
+    return this.apiGet(LOYVERSE_PATHS.stores, accessToken, { cursor });
+  }
+
+  async pullItems(accessToken: string, cursor?: string): Promise<unknown> {
+    return this.apiGet(LOYVERSE_PATHS.items, accessToken, { cursor });
+  }
+
+  async pullInventory(accessToken: string, cursor?: string): Promise<unknown> {
+    return this.apiGet(LOYVERSE_PATHS.inventory, accessToken, { cursor });
+  }
+
+  async pullReceipts(accessToken: string, cursor?: string): Promise<unknown> {
+    return this.apiGet(LOYVERSE_PATHS.receipts, accessToken, { cursor });
+  }
+
+  /**
+   * Register webhooks via POST /webhooks/ (official).
+   * Stub returns empty until connection flow is completed.
+   */
+  async registerWebhooks(params: {
+    accessToken: string;
+    url: string;
+    events: (typeof LOYVERSE_WEBHOOK_EVENTS)[number][];
+  }): Promise<string[]> {
+    // Implementation: POST each event to LOYVERSE_PATHS.webhooks with HTTPS callback URL.
+    void params;
+    return [];
+  }
+
+  /**
+   * Official: X-Loyverse-Signature = lowercase hex HMAC-SHA1(rawBody, clientSecret)
+   * Only present for webhooks created with OAuth2 app tokens.
+   */
+  verifyWebhook(params: {
+    rawBody: string | Buffer;
+    signatureHeader: string | null;
+  }): boolean {
+    if (!params.signatureHeader || !env.loyverse.clientSecret) {
+      return false;
+    }
+    const expected = createHmac("sha1", env.loyverse.clientSecret)
+      .update(params.rawBody)
+      .digest("hex");
+    const a = Buffer.from(expected, "utf8");
+    const b = Buffer.from(params.signatureHeader, "utf8");
+    if (a.length !== b.length) return false;
+    return timingSafeEqual(a, b);
+  }
+
+  private async tokenRequest(body: URLSearchParams): Promise<PosAuthTokens> {
+    const res = await fetch(LOYVERSE_TOKEN_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/x-www-form-urlencoded" },
+      body,
+    });
+    if (!res.ok) {
+      const text = await res.text();
+      throw new Error(`Loyverse token error ${res.status}: ${text}`);
+    }
+    const json = (await res.json()) as {
+      access_token: string;
+      refresh_token?: string;
+      expires_in?: number;
+      scope?: string;
+    };
+    return {
+      accessToken: json.access_token,
+      refreshToken: json.refresh_token,
+      expiresAt: json.expires_in
+        ? new Date(Date.now() + json.expires_in * 1000)
+        : undefined,
+      scopes: json.scope?.split(/\s+/).filter(Boolean),
+    };
+  }
+
+  private async apiGet(
+    path: string,
+    accessToken: string,
+    query?: Record<string, string | undefined>,
+  ): Promise<unknown> {
+    const url = new URL(`${LOYVERSE_API_BASE}${path}`);
+    if (query) {
+      for (const [k, v] of Object.entries(query)) {
+        if (v) url.searchParams.set(k, v);
+      }
+    }
+    const res = await fetch(url, {
+      headers: { Authorization: `Bearer ${accessToken}` },
+    });
+    if (!res.ok) {
+      const text = await res.text();
+      throw new Error(`Loyverse API ${path} ${res.status}: ${text}`);
+    }
+    return res.json();
+  }
+}
+
+export const loyverseConnector = new LoyverseConnector();
+
+function assertConfigured() {
+  if (!isLoyverseConfigured()) {
+    throw new Error(
+      "Loyverse OAuth is not configured. Set LOYVERSE_CLIENT_ID and LOYVERSE_CLIENT_SECRET.",
+    );
+  }
+}

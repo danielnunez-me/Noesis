@@ -1,0 +1,46 @@
+import { NextRequest, NextResponse } from "next/server";
+import { streamText } from "ai";
+import { google } from "@ai-sdk/google";
+import { isGeminiConfigured } from "@/lib/env";
+import { createTenantTools } from "@/modules/ai/tools";
+
+/**
+ * Conversational AI stub (Spanish).
+ * Uses Vercel AI SDK + Google Gemini when GOOGLE_GENERATIVE_AI_API_KEY is set.
+ * Without key or sync, returns a clear "not connected" style response.
+ */
+export async function POST(req: NextRequest) {
+  const body = (await req.json().catch(() => null)) as {
+    messages?: { role: string; content: string }[];
+    tenantId?: string | null;
+  } | null;
+
+  const messages = body?.messages ?? [];
+  const tenantId = body?.tenantId ?? null;
+
+  if (!isGeminiConfigured()) {
+    return NextResponse.json({
+      role: "assistant",
+      content:
+        "El chat de IA aún no está conectado. Configura GOOGLE_GENERATIVE_AI_API_KEY y sincroniza Loyverse para consultar ventas e inventario.",
+      status: "not_connected",
+    });
+  }
+
+  const result = streamText({
+    model: google("gemini-2.0-flash"),
+    system: [
+      "Eres NOESIS, asistente de negocio. Responde en español.",
+      "Solo afirma hechos provenientes de herramientas (tools).",
+      "Si no hay sync de POS, di claramente que los datos no están conectados.",
+      "Nunca inventes cifras de ventas o inventario.",
+    ].join(" "),
+    messages: messages.map((m) => ({
+      role: m.role as "user" | "assistant" | "system",
+      content: m.content,
+    })),
+    tools: createTenantTools(tenantId),
+  });
+
+  return result.toTextStreamResponse();
+}
