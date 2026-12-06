@@ -69,6 +69,7 @@ Open http://localhost:3000 → redirects to `/login` until you authenticate, the
 
 - Better Auth email/password with **`disableSignUp: true`** (no public `/register`).
 - Middleware requires a session cookie for app pages (`/inicio`, `/chat`, `/usuarios`, …).
+- Prefer `BETTER_AUTH_URL=http://localhost:3000` (not only `127.0.0.1`) so browser Origin matches; extra hosts via `BETTER_AUTH_TRUSTED_ORIGINS` / request Origin in dev.
 - **First Owner:** `npm run bootstrap:owner` (or `POST /api/admin/bootstrap` with `X-Bootstrap-Token` = `BOOTSTRAP_TOKEN` when the user table is empty).
 - Later users: **Usuarios** UI / `POST /api/admin/users` — requires permission `members.manage` (Owner/Admin).
 - Document roles: Owner · Admin · Accountant · Manager · Cashier · Custom.
