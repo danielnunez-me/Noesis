@@ -295,7 +295,7 @@ export function ModuleChat({ agent }: { agent: string }) {
         )}
       >
         <div className="flex items-center justify-between gap-1 px-3 py-2 md:py-3">
-          <p className="text-xs font-medium uppercase tracking-wide text-[var(--muted-foreground)] md:aria-hidden">
+          <p className="text-xs font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
             <span className={cn(historyCollapsed && "md:sr-only")}>
               Historial
             </span>
@@ -343,7 +343,7 @@ export function ModuleChat({ agent }: { agent: string }) {
             {conversations.map((c) => (
               <li
                 key={c.id}
-                className="group flex shrink-0 items-stretch gap-1 md:w-full md:shrink"
+                className="group flex w-auto shrink-0 items-stretch gap-1 md:w-full"
               >
                 <button
                   type="button"
