@@ -4,9 +4,9 @@ import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Download,
+  History,
+  Home,
   Lightbulb,
-  PanelLeftClose,
-  PanelLeftOpen,
   Plus,
   Trash2,
 } from "lucide-react";
@@ -42,17 +42,17 @@ export function ModuleChat({ agent }: { agent: string }) {
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [bootstrapping, setBootstrapping] = useState(true);
-  const [historyCollapsed, setHistoryCollapsed] = useState(false);
+  /** Collapsed by default so the chat stays primary. */
+  const [historyCollapsed, setHistoryCollapsed] = useState(true);
   const [presetsOpen, setPresetsOpen] = useState(false);
-  const scrollRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const presetsRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     try {
-      if (localStorage.getItem(HISTORY_KEY) === "1") {
-        setHistoryCollapsed(true);
-      }
+      const raw = localStorage.getItem(HISTORY_KEY);
+      if (raw === "0") setHistoryCollapsed(false);
+      if (raw === "1") setHistoryCollapsed(true);
     } catch {
       /* ignore */
     }
@@ -282,223 +282,199 @@ export function ModuleChat({ agent }: { agent: string }) {
     URL.revokeObjectURL(url);
   }
 
+  const iconBtn =
+    "inline-flex size-9 items-center justify-center rounded-md text-[var(--muted-foreground)] transition-colors hover:bg-[var(--muted)] hover:text-[var(--foreground)] disabled:opacity-50";
+
   return (
-    <div className="flex min-h-0 flex-1 flex-col overflow-hidden md:flex-row">
-      {/* Historial: arriba en móvil; lateral colapsable en md+ */}
-      <aside
-        className={cn(
-          "flex shrink-0 flex-col border-b border-[var(--border)] bg-[var(--sidebar)]/40 md:border-b-0 md:border-r",
-          "order-1 md:order-none",
-          historyCollapsed
-            ? "md:w-12"
-            : "md:w-56",
-        )}
-      >
-        <div className="flex items-center justify-between gap-1 px-3 py-2 md:py-3">
-          <p className="text-xs font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
-            <span className={cn(historyCollapsed && "md:sr-only")}>
-              Historial
-            </span>
-          </p>
-          <div className="ml-auto flex items-center gap-0.5">
-            <button
-              type="button"
-              onClick={() => createConversation()}
-              className={cn(
-                "inline-flex size-8 items-center justify-center rounded-md hover:bg-[var(--muted)]",
-                historyCollapsed && "md:hidden",
-              )}
-              aria-label="Nueva conversación"
-              title="Nueva conversación"
-            >
-              <Plus className="size-4" />
-            </button>
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden">
+      <header className="shrink-0 border-b border-[var(--border)] px-4 py-3 sm:px-6">
+        <div className="flex items-start justify-between gap-3">
+          <div className="min-w-0">
+            <p className="text-xs uppercase tracking-wide text-[var(--muted-foreground)]">
+              NOESIS · Chat por módulo
+            </p>
+            <h1 className="font-[family-name:var(--font-display)] text-xl sm:text-2xl">
+              {agentLabel}
+            </h1>
+          </div>
+          <div className="flex shrink-0 items-center gap-0.5">
             <button
               type="button"
               onClick={toggleHistory}
-              className="hidden size-8 items-center justify-center rounded-md text-[var(--muted-foreground)] hover:bg-[var(--muted)] hover:text-[var(--foreground)] md:inline-flex"
-              aria-label={
-                historyCollapsed ? "Expandir historial" : "Colapsar historial"
-              }
-              title={
-                historyCollapsed ? "Expandir historial" : "Colapsar historial"
-              }
-            >
-              {historyCollapsed ? (
-                <PanelLeftOpen className="size-4" aria-hidden />
-              ) : (
-                <PanelLeftClose className="size-4" aria-hidden />
+              className={cn(
+                iconBtn,
+                !historyCollapsed &&
+                  "bg-[var(--muted)] text-[var(--foreground)]",
               )}
-            </button>
-          </div>
-        </div>
-        {/* Móvil: cinta horizontal arriba; desktop: lista vertical */}
-        <div
-          className={cn(
-            "min-h-0",
-            historyCollapsed ? "md:hidden" : "md:flex md:flex-1 md:flex-col",
-          )}
-        >
-          <ul className="flex gap-2 overflow-x-auto px-3 pb-3 md:flex-1 md:flex-col md:gap-0.5 md:overflow-y-auto md:overflow-x-hidden md:px-2">
-            {conversations.map((c) => (
-              <li
-                key={c.id}
-                className="group flex w-auto shrink-0 items-stretch gap-1 md:w-full"
-              >
-                <button
-                  type="button"
-                  onClick={() => loadMessages(c.id)}
-                  className={cn(
-                    "min-w-[9.5rem] max-w-[14rem] rounded-md px-2 py-2 text-left text-xs transition-colors md:min-w-0 md:max-w-none md:flex-1",
-                    c.id === conversationId
-                      ? "bg-[var(--sidebar-active)] text-[var(--foreground)]"
-                      : "bg-[var(--muted)]/50 text-[var(--muted-foreground)] hover:bg-[var(--muted)] md:bg-transparent",
-                  )}
-                >
-                  <span className="line-clamp-2">
-                    {c.title || "Nueva conversación"}
-                  </span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => onDelete(c.id)}
-                  className="hidden size-8 shrink-0 items-center justify-center rounded-md opacity-60 hover:bg-[var(--muted)] hover:opacity-100 md:inline-flex"
-                  aria-label="Eliminar conversación"
-                >
-                  <Trash2 className="size-3.5" />
-                </button>
-              </li>
-            ))}
-            {!conversations.length && !bootstrapping ? (
-              <li className="px-2 py-2 text-xs text-[var(--muted-foreground)]">
-                Sin historial aún
-              </li>
-            ) : null}
-          </ul>
-        </div>
-      </aside>
-
-      {/* Chat column */}
-      <div className="order-2 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden md:order-none">
-        <header className="shrink-0 border-b border-[var(--border)] px-4 py-3 sm:px-6">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="min-w-0">
-              <p className="text-xs uppercase tracking-wide text-[var(--muted-foreground)]">
-                NOESIS · Chat por módulo
-              </p>
-              <h1 className="font-[family-name:var(--font-display)] text-xl sm:text-2xl">
-                {agentLabel}
-              </h1>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={onExport}
-                className="gap-1.5"
-              >
-                <Download className="size-3.5" />
-                Exportar
-              </Button>
-              <Link
-                href="/inicio"
-                className="text-sm text-[var(--brand)] underline-offset-2 hover:underline"
-              >
-                Inicio
-              </Link>
-            </div>
-          </div>
-        </header>
-
-        <div
-          ref={scrollRef}
-          className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-4 py-6 sm:px-6"
-        >
-          {bootstrapping ? (
-            <p className="text-sm text-[var(--muted-foreground)]">
-              Cargando conversación…
-            </p>
-          ) : (
-            messages.map((m, i) => (
-              <div
-                key={m.id ?? `${m.role}-${i}`}
-                className={
-                  m.role === "user"
-                    ? "ml-auto max-w-[min(85%,36rem)] rounded-lg bg-[var(--primary)] px-4 py-3 text-sm text-[var(--primary-foreground)] whitespace-pre-wrap"
-                    : "max-w-[min(85%,36rem)] rounded-lg bg-[var(--muted)] px-4 py-3"
-                }
-              >
-                {m.role === "assistant" ? (
-                  <MarkdownMessage content={m.content} />
-                ) : (
-                  m.content
-                )}
-              </div>
-            ))
-          )}
-          {loading ? (
-            <p className="text-sm text-[var(--muted-foreground)]">Pensando…</p>
-          ) : null}
-          <div ref={bottomRef} className="h-px w-full shrink-0" aria-hidden />
-        </div>
-
-        <div className="sticky bottom-0 z-20 shrink-0 border-t border-[var(--border)] bg-[var(--background)]/95 backdrop-blur-sm">
-          <form
-            onSubmit={onSend}
-            className="flex items-end gap-2 p-3 sm:gap-3 sm:p-4"
-          >
-            <div className="relative shrink-0" ref={presetsRef}>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={loading || bootstrapping || !presets.length}
-                onClick={() => setPresetsOpen((o) => !o)}
-                className="gap-1.5"
-                aria-expanded={presetsOpen}
-                aria-haspopup="menu"
-              >
-                <Lightbulb className="size-3.5" aria-hidden />
-                Sugerencias
-              </Button>
-              {presetsOpen ? (
-                <div
-                  role="menu"
-                  className="absolute bottom-full left-0 z-30 mb-2 w-[min(20rem,calc(100vw-2rem))] rounded-md border border-[var(--border)] bg-[var(--background)] p-1 shadow-lg"
-                >
-                  {presets.map((p) => (
-                    <button
-                      key={p}
-                      type="button"
-                      role="menuitem"
-                      disabled={loading || bootstrapping}
-                      onClick={() => onSend(undefined, p)}
-                      className="block w-full rounded-md px-3 py-2 text-left text-xs text-[var(--foreground)] hover:bg-[var(--muted)] disabled:opacity-50"
-                    >
-                      {p}
-                    </button>
-                  ))}
-                </div>
-              ) : null}
-            </div>
-            <input
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              placeholder="Escribe un mensaje…"
-              className="min-w-0 flex-1 rounded-md border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-[var(--ring)]"
-              disabled={loading || bootstrapping}
-              aria-label="Mensaje"
-            />
-            <Button
-              type="submit"
-              disabled={loading || bootstrapping}
-              className="shrink-0"
+              aria-label={
+                historyCollapsed ? "Mostrar historial" : "Ocultar historial"
+              }
+              aria-expanded={!historyCollapsed}
+              title={
+                historyCollapsed ? "Mostrar historial" : "Ocultar historial"
+              }
             >
-              {loading ? "…" : "Enviar"}
-            </Button>
-          </form>
+              <History className="size-4" aria-hidden />
+            </button>
+            <button
+              type="button"
+              onClick={onExport}
+              className={iconBtn}
+              aria-label="Exportar conversación"
+              title="Exportar"
+            >
+              <Download className="size-4" aria-hidden />
+            </button>
+            <Link
+              href="/inicio"
+              className={iconBtn}
+              aria-label="Ir al inicio"
+              title="Inicio"
+            >
+              <Home className="size-4" aria-hidden />
+            </Link>
+          </div>
         </div>
+
+        {/* Historial compacto bajo el nombre del módulo */}
+        {!historyCollapsed ? (
+          <div className="mt-3 max-h-28 overflow-y-auto rounded-md border border-[var(--border)] bg-[var(--muted)]/25">
+            <div className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-[var(--border)]/70 bg-[color-mix(in_srgb,var(--background)_88%,transparent)] px-2 py-1.5 backdrop-blur-sm">
+              <p className="text-[0.65rem] font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
+                Historial
+              </p>
+              <button
+                type="button"
+                onClick={() => createConversation()}
+                className="inline-flex size-7 items-center justify-center rounded-md text-[var(--muted-foreground)] hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
+                aria-label="Nueva conversación"
+                title="Nueva"
+              >
+                <Plus className="size-3.5" aria-hidden />
+              </button>
+            </div>
+            <ul className="divide-y divide-[var(--border)]/50">
+              {conversations.map((c) => (
+                <li key={c.id} className="flex items-stretch gap-0.5 px-1 py-0.5">
+                  <button
+                    type="button"
+                    onClick={() => loadMessages(c.id)}
+                    className={cn(
+                      "min-w-0 flex-1 rounded px-2 py-1.5 text-left text-xs transition-colors",
+                      c.id === conversationId
+                        ? "bg-[var(--sidebar-active)] text-[var(--foreground)]"
+                        : "text-[var(--muted-foreground)] hover:bg-[var(--muted)] hover:text-[var(--foreground)]",
+                    )}
+                  >
+                    <span className="line-clamp-1">
+                      {c.title || "Nueva conversación"}
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => onDelete(c.id)}
+                    className="inline-flex size-7 shrink-0 items-center justify-center rounded-md text-[var(--muted-foreground)] opacity-70 hover:bg-[var(--muted)] hover:opacity-100"
+                    aria-label="Eliminar conversación"
+                    title="Eliminar"
+                  >
+                    <Trash2 className="size-3.5" aria-hidden />
+                  </button>
+                </li>
+              ))}
+              {!conversations.length && !bootstrapping ? (
+                <li className="px-3 py-2 text-xs text-[var(--muted-foreground)]">
+                  Sin historial aún
+                </li>
+              ) : null}
+            </ul>
+          </div>
+        ) : null}
+      </header>
+
+      <div className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-4 py-6 sm:px-6">
+        {bootstrapping ? (
+          <p className="text-sm text-[var(--muted-foreground)]">
+            Cargando conversación…
+          </p>
+        ) : (
+          messages.map((m, i) => (
+            <div
+              key={m.id ?? `${m.role}-${i}`}
+              className={
+                m.role === "user"
+                  ? "ml-auto max-w-[min(85%,36rem)] rounded-lg bg-[var(--primary)] px-4 py-3 text-sm text-[var(--primary-foreground)] whitespace-pre-wrap"
+                  : "max-w-[min(85%,36rem)] rounded-lg bg-[var(--muted)] px-4 py-3"
+              }
+            >
+              {m.role === "assistant" ? (
+                <MarkdownMessage content={m.content} />
+              ) : (
+                m.content
+              )}
+            </div>
+          ))
+        )}
+        {loading ? (
+          <p className="text-sm text-[var(--muted-foreground)]">Pensando…</p>
+        ) : null}
+        <div ref={bottomRef} className="h-px w-full shrink-0" aria-hidden />
+      </div>
+
+      <div className="sticky bottom-0 z-20 shrink-0 border-t border-[var(--border)] bg-[var(--background)]/95 backdrop-blur-sm">
+        <form
+          onSubmit={onSend}
+          className="flex items-end gap-2 p-3 sm:gap-3 sm:p-4"
+        >
+          <div className="relative shrink-0" ref={presetsRef}>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={loading || bootstrapping || !presets.length}
+              onClick={() => setPresetsOpen((o) => !o)}
+              className="gap-1.5"
+              aria-expanded={presetsOpen}
+              aria-haspopup="menu"
+            >
+              <Lightbulb className="size-3.5" aria-hidden />
+              Sugerencias
+            </Button>
+            {presetsOpen ? (
+              <div
+                role="menu"
+                className="absolute bottom-full left-0 z-30 mb-2 w-[min(20rem,calc(100vw-2rem))] rounded-md border border-[var(--border)] bg-[var(--background)] p-1 shadow-lg"
+              >
+                {presets.map((p) => (
+                  <button
+                    key={p}
+                    type="button"
+                    role="menuitem"
+                    disabled={loading || bootstrapping}
+                    onClick={() => onSend(undefined, p)}
+                    className="block w-full rounded-md px-3 py-2 text-left text-xs text-[var(--foreground)] hover:bg-[var(--muted)] disabled:opacity-50"
+                  >
+                    {p}
+                  </button>
+                ))}
+              </div>
+            ) : null}
+          </div>
+          <input
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            placeholder="Escribe un mensaje…"
+            className="min-w-0 flex-1 rounded-md border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-[var(--ring)]"
+            disabled={loading || bootstrapping}
+            aria-label="Mensaje"
+          />
+          <Button
+            type="submit"
+            disabled={loading || bootstrapping}
+            className="shrink-0"
+          >
+            {loading ? "…" : "Enviar"}
+          </Button>
+        </form>
       </div>
     </div>
   );
