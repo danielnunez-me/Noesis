@@ -48,6 +48,16 @@ export const MODULE_PROMPTS: Record<string, string[]> = {
     "Dame un resumen ejecutivo del negocio",
     "KPIs: ventas, stock y clientes",
   ],
+  usuarios: [
+    "¿Quiénes pueden crear usuarios en NOESIS?",
+    "¿Cómo invito a un colaborador?",
+    "Resume el modelo de roles Owner/Admin",
+  ],
+  "datos-manuales": [
+    "¿Qué datos manuales tengo registrados?",
+    "Ayúdame a anotar un hecho fuera del POS",
+    "¿Cómo se relacionan los datos manuales con el chat?",
+  ],
 };
 
 export function promptsForAgent(agent: string, mod?: ErpModule | null): string[] {

@@ -27,13 +27,17 @@ type ConvSummary = {
 const HISTORY_KEY = "noesis.chat.historyCollapsed";
 
 export function ModuleChat({ agent }: { agent: string }) {
-  const mod = getModuleByAgent(agent);
-  const agentLabel = mod?.name ?? "General";
-  const greeting = mod
-    ? `Hola. Soy el agente de **${mod.name}** en NOESIS. ${mod.short}. Puedo consultar mirrors de Postgres (Loyverse sync) y datos manuales.`
-    : "Hola. Soy NOESIS. Pregunta por ventas, inventario, clientes o el estado de sync.";
+  const agentKey = agent.trim() || "general";
+  const isGeneral = agentKey === "general";
+  const mod = getModuleByAgent(agentKey);
+  const agentLabel = isGeneral ? "Chat" : (mod?.name ?? agentKey);
+  const greeting = isGeneral
+    ? "Hola. Soy NOESIS. Pregunta por ventas, inventario, clientes o el estado de sync."
+    : mod
+      ? `Hola. Soy el agente de **${mod.name}** en NOESIS. ${mod.short}. Puedo consultar mirrors de Postgres (Loyverse sync) y datos manuales.`
+      : "Hola. Soy NOESIS. Pregunta por ventas, inventario, clientes o el estado de sync.";
 
-  const presets = promptsForAgent(agent, mod);
+  const presets = promptsForAgent(agentKey, isGeneral ? null : mod);
   const [conversations, setConversations] = useState<ConvSummary[]>([]);
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [messages, setMessages] = useState<Msg[]>([
@@ -97,14 +101,14 @@ export function ModuleChat({ agent }: { agent: string }) {
 
   const loadList = useCallback(async () => {
     const res = await fetch(
-      `/api/conversations?agent=${encodeURIComponent(agent)}`,
+      `/api/conversations?agent=${encodeURIComponent(agentKey)}`,
     );
     if (!res.ok) return [];
     const data = (await res.json()) as { conversations?: ConvSummary[] };
     const list = data.conversations ?? [];
     setConversations(list);
     return list;
-  }, [agent]);
+  }, [agentKey]);
 
   const loadMessages = useCallback(
     async (id: string) => {
@@ -133,7 +137,7 @@ export function ModuleChat({ agent }: { agent: string }) {
     const res = await fetch("/api/conversations", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ agent }),
+      body: JSON.stringify({ agent: agentKey }),
     });
     if (!res.ok) return null;
     const data = (await res.json()) as { id?: string };
@@ -142,7 +146,7 @@ export function ModuleChat({ agent }: { agent: string }) {
     setConversationId(data.id);
     setMessages([{ role: "assistant", content: greeting }]);
     return data.id;
-  }, [agent, greeting, loadList]);
+  }, [agentKey, greeting, loadList]);
 
   useEffect(() => {
     let cancelled = false;
@@ -160,7 +164,7 @@ export function ModuleChat({ agent }: { agent: string }) {
     return () => {
       cancelled = true;
     };
-  }, [agent, loadList, loadMessages, createConversation]);
+  }, [agentKey, loadList, loadMessages, createConversation]);
 
   async function persistMessages(
     convId: string,
@@ -215,7 +219,7 @@ export function ModuleChat({ agent }: { agent: string }) {
         body: JSON.stringify({
           messages: next,
           conversationId: convId,
-          agent,
+          agent: agentKey,
         }),
       });
 
@@ -265,7 +269,7 @@ export function ModuleChat({ agent }: { agent: string }) {
 
   function onExport() {
     const payload = {
-      agent,
+      agent: agentKey,
       agentLabel,
       conversationId,
       exportedAt: new Date().toISOString(),
@@ -277,7 +281,7 @@ export function ModuleChat({ agent }: { agent: string }) {
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
     a.href = url;
-    a.download = `noesis-chat-${agent}-${conversationId?.slice(0, 8) ?? "draft"}.json`;
+    a.download = `noesis-chat-${agentKey}-${conversationId?.slice(0, 8) ?? "draft"}.json`;
     a.click();
     URL.revokeObjectURL(url);
   }
