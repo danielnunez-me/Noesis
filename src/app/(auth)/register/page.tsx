@@ -28,7 +28,7 @@ export default function RegisterPage() {
         setError(err.message ?? "No se pudo registrar");
         return;
       }
-      router.push("/chat");
+      router.push("/inicio");
     } catch {
       setError(
         "Auth no disponible. ¿Están DATABASE_URL y BETTER_AUTH_SECRET configurados?",

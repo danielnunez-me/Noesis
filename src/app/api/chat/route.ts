@@ -13,16 +13,18 @@ export async function POST(req: NextRequest) {
   const body = (await req.json().catch(() => null)) as {
     messages?: { role: string; content: string }[];
     tenantId?: string | null;
+    agent?: string | null;
   } | null;
 
   const messages = body?.messages ?? [];
   const tenantId = body?.tenantId ?? null;
+  const agent = body?.agent?.trim() || "general";
 
   if (!isGeminiConfigured()) {
     return NextResponse.json({
       role: "assistant",
       content:
-        "El chat de IA aún no está conectado. Configura GOOGLE_GENERATIVE_AI_API_KEY y sincroniza Loyverse para consultar ventas e inventario.",
+        "El chat de IA aún no está conectado. Configura GOOGLE_GENERATIVE_AI_API_KEY (Coolify / .env) y sincroniza Loyverse para consultar ventas e inventario.",
       status: "not_connected",
     });
   }
@@ -31,6 +33,8 @@ export async function POST(req: NextRequest) {
     model: google("gemini-2.0-flash"),
     system: [
       "Eres NOESIS, asistente de negocio. Responde en español.",
+      `Contexto de módulo/agente activo: ${agent}.`,
+      "Prioriza preguntas relacionadas con ese módulo cuando el usuario no especifique otro tema.",
       "Solo afirma hechos provenientes de herramientas (tools).",
       "Si no hay sync de POS, di claramente que los datos no están conectados.",
       "Nunca inventes cifras de ventas o inventario.",

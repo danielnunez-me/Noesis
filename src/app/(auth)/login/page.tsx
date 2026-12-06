@@ -26,7 +26,7 @@ export default function LoginPage() {
         setError(err.message ?? "No se pudo iniciar sesión");
         return;
       }
-      router.push("/chat");
+      router.push("/inicio");
     } catch {
       setError(
         "Auth no disponible. ¿Están DATABASE_URL y BETTER_AUTH_SECRET configurados?",

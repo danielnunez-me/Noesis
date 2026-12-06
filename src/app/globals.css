@@ -33,3 +33,20 @@ body {
   color: var(--foreground);
   font-family: var(--font-sans), ui-sans-serif, system-ui, sans-serif;
 }
+
+@media (prefers-reduced-motion: no-preference) {
+  .module-link-enter {
+    animation: module-fade 420ms ease both;
+  }
+}
+
+@keyframes module-fade {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}

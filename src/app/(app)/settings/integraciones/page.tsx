@@ -52,7 +52,7 @@ export default async function IntegracionesPage({
             </a>
           </Button>
           <Button asChild variant="outline">
-            <Link href="/chat">Volver al chat</Link>
+            <Link href="/inicio">Volver al inicio</Link>
           </Button>
         </div>
         <ul className="mt-6 list-disc space-y-1 pl-5 text-sm text-[var(--muted-foreground)]">
