@@ -1,13 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
-import { streamText } from "ai";
+import { generateText } from "ai";
 import { google } from "@ai-sdk/google";
 import { isGeminiConfigured } from "@/lib/env";
 import { createTenantTools } from "@/modules/ai/tools";
 
 /**
- * Conversational AI stub (Spanish).
+ * Conversational AI (Spanish).
  * Uses Vercel AI SDK + Google Gemini when GOOGLE_GENERATIVE_AI_API_KEY is set.
- * Without key or sync, returns a clear "not connected" style response.
+ * Uses generateText (not stream) so failures return clear JSON instead of empty bodies.
  */
 export async function POST(req: NextRequest) {
   const body = (await req.json().catch(() => null)) as {
@@ -16,7 +16,9 @@ export async function POST(req: NextRequest) {
     agent?: string | null;
   } | null;
 
-  const messages = body?.messages ?? [];
+  const messages = (body?.messages ?? []).filter(
+    (m) => m?.content && String(m.content).trim().length > 0,
+  );
   const tenantId = body?.tenantId ?? null;
   const agent = body?.agent?.trim() || "general";
 
@@ -29,10 +31,22 @@ export async function POST(req: NextRequest) {
     });
   }
 
+  if (messages.length === 0) {
+    return NextResponse.json(
+      {
+        role: "assistant",
+        content: "Envía un mensaje para comenzar.",
+        status: "error",
+      },
+      { status: 400 },
+    );
+  }
+
+  const modelId = process.env.GEMINI_MODEL?.trim() || "gemini-3.8-flash";
+
   try {
-    const result = streamText({
-      // Prefer current Gemini Flash; override with GEMINI_MODEL if needed.
-      model: google(process.env.GEMINI_MODEL?.trim() || "gemini-3.8-flash"),
+    const result = await generateText({
+      model: google(modelId),
       system: [
         "Eres NOESIS, asistente de negocio. Responde en español.",
         `Contexto de módulo/agente activo: ${agent}.`,
@@ -46,15 +60,30 @@ export async function POST(req: NextRequest) {
         content: m.content,
       })),
       tools: createTenantTools(tenantId),
+      maxRetries: 1,
     });
 
-    return result.toTextStreamResponse();
+    const text = result.text?.trim();
+    if (!text) {
+      return NextResponse.json({
+        role: "assistant",
+        content:
+          "Gemini no devolvió texto. Revisa el modelo (GEMINI_MODEL) o la cuota de la API.",
+        status: "empty",
+      });
+    }
+
+    return NextResponse.json({
+      role: "assistant",
+      content: text,
+      status: "ok",
+    });
   } catch (err) {
     const detail = err instanceof Error ? err.message : "error desconocido";
     return NextResponse.json(
       {
         role: "assistant",
-        content: `No se pudo iniciar Gemini: ${detail}`,
+        content: `No se pudo completar Gemini (${modelId}): ${detail}`,
         status: "error",
       },
       { status: 502 },
