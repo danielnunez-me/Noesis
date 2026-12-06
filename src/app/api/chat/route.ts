@@ -29,22 +29,35 @@ export async function POST(req: NextRequest) {
     });
   }
 
-  const result = streamText({
-    model: google("gemini-2.0-flash"),
-    system: [
-      "Eres NOESIS, asistente de negocio. Responde en español.",
-      `Contexto de módulo/agente activo: ${agent}.`,
-      "Prioriza preguntas relacionadas con ese módulo cuando el usuario no especifique otro tema.",
-      "Solo afirma hechos provenientes de herramientas (tools).",
-      "Si no hay sync de POS, di claramente que los datos no están conectados.",
-      "Nunca inventes cifras de ventas o inventario.",
-    ].join(" "),
-    messages: messages.map((m) => ({
-      role: m.role as "user" | "assistant" | "system",
-      content: m.content,
-    })),
-    tools: createTenantTools(tenantId),
-  });
+  try {
+    const result = streamText({
+      // Prefer current Gemini Flash; override with GEMINI_MODEL if needed.
+      model: google(process.env.GEMINI_MODEL?.trim() || "gemini-3.8-flash"),
+      system: [
+        "Eres NOESIS, asistente de negocio. Responde en español.",
+        `Contexto de módulo/agente activo: ${agent}.`,
+        "Prioriza preguntas relacionadas con ese módulo cuando el usuario no especifique otro tema.",
+        "Solo afirma hechos provenientes de herramientas (tools).",
+        "Si no hay sync de POS, di claramente que los datos no están conectados.",
+        "Nunca inventes cifras de ventas o inventario.",
+      ].join(" "),
+      messages: messages.map((m) => ({
+        role: m.role as "user" | "assistant" | "system",
+        content: m.content,
+      })),
+      tools: createTenantTools(tenantId),
+    });
 
-  return result.toTextStreamResponse();
+    return result.toTextStreamResponse();
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : "error desconocido";
+    return NextResponse.json(
+      {
+        role: "assistant",
+        content: `No se pudo iniciar Gemini: ${detail}`,
+        status: "error",
+      },
+      { status: 502 },
+    );
+  }
 }
