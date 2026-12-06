@@ -1,13 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
-import { generateText } from "ai";
+import { generateText, stepCountIs } from "ai";
 import { google } from "@ai-sdk/google";
-import { isGeminiConfigured } from "@/lib/env";
+import {
+  isGeminiConfigured,
+  isLoyversePatConfigured,
+} from "@/lib/env";
 import { createTenantTools } from "@/modules/ai/tools";
+import { LOCAL_TENANT_ID } from "@/modules/sync/ensure-local-connection";
 
 /**
- * Conversational AI (Spanish).
- * Uses Vercel AI SDK + Google Gemini when GOOGLE_GENERATIVE_AI_API_KEY is set.
- * Uses generateText (not stream) so failures return clear JSON instead of empty bodies.
+ * Conversational AI (Spanish) with tool-calling over Postgres mirrors.
+ * Loyverse is never called from tools — only via sync jobs / manual sync.
  */
 export async function POST(req: NextRequest) {
   const body = (await req.json().catch(() => null)) as {
@@ -19,8 +22,12 @@ export async function POST(req: NextRequest) {
   const messages = (body?.messages ?? []).filter(
     (m) => m?.content && String(m.content).trim().length > 0,
   );
-  const tenantId = body?.tenantId ?? null;
   const agent = body?.agent?.trim() || "general";
+
+  // Prefer explicit tenant; for local PAT demo use stable local tenant.
+  const tenantId =
+    body?.tenantId ??
+    (isLoyversePatConfigured() ? LOCAL_TENANT_ID : null);
 
   if (!isGeminiConfigured()) {
     return NextResponse.json({
@@ -42,18 +49,18 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  // Prefer a fast Flash-Lite default; 3.8-flash is often 30–70s or empty in this VM.
-  const modelId = process.env.GEMINI_MODEL?.trim() || "gemini-3.5-flash-lite";
+  const modelId =
+    process.env.GEMINI_MODEL?.trim() || "gemini-3.1-pro-preview";
 
   try {
     const result = await generateText({
       model: google(modelId),
       system: [
-        "Eres NOESIS, asistente de negocio. Responde en español.",
+        "Eres NOESIS, asistente ERP de negocio. Responde en español.",
         `Contexto de módulo/agente activo: ${agent}.`,
-        "Prioriza preguntas relacionadas con ese módulo cuando el usuario no especifique otro tema.",
-        "Solo afirma hechos provenientes de herramientas (tools).",
-        "Si no hay sync de POS, di claramente que los datos no están conectados.",
+        "Usa las herramientas para hechos de ventas, inventario o sync.",
+        "Las herramientas leen SOLO mirrors en Postgres (no Loyverse en caliente).",
+        "Si el mirror está vacío, indica que hay que ejecutar sync.",
         "Nunca inventes cifras de ventas o inventario.",
       ].join(" "),
       messages: messages.map((m) => ({
@@ -61,6 +68,7 @@ export async function POST(req: NextRequest) {
         content: m.content,
       })),
       tools: createTenantTools(tenantId),
+      stopWhen: stepCountIs(5),
       maxRetries: 1,
     });
 
@@ -69,8 +77,10 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({
         role: "assistant",
         content:
-          "Gemini no devolvió texto. Revisa el modelo (GEMINI_MODEL) o la cuota de la API.",
+          "Gemini no devolvió texto. Revisa GEMINI_MODEL / cuota, o si el modelo solo emitió tool-calls.",
         status: "empty",
+        model: modelId,
+        steps: result.steps?.length ?? 0,
       });
     }
 
@@ -78,6 +88,9 @@ export async function POST(req: NextRequest) {
       role: "assistant",
       content: text,
       status: "ok",
+      model: modelId,
+      tenantId,
+      steps: result.steps?.length ?? 0,
     });
   } catch (err) {
     const detail = err instanceof Error ? err.message : "error desconocido";

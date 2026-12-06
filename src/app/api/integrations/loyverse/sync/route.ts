@@ -1,0 +1,92 @@
+import { NextRequest, NextResponse } from "next/server";
+import { isLoyversePatConfigured } from "@/lib/env";
+import { ensureLocalPatConnection } from "@/modules/sync/ensure-local-connection";
+import { pullLoyverseIntoMirrors } from "@/modules/sync/pull-loyverse";
+
+/**
+ * Trigger Loyverse → Postgres mirror sync.
+ * Uses PAT when OAuth unset (local/dev). Prefer inline for VM smoke;
+ * queue mode dynamically imports BullMQ so Next compile stays light.
+ */
+export async function POST(req: NextRequest) {
+  if (!isLoyversePatConfigured()) {
+    return NextResponse.json(
+      {
+        ok: false,
+        message:
+          "Sin LOYVERSE_ACCESS_TOKEN. Para producción usa OAuth (CLIENT_ID/SECRET).",
+      },
+      { status: 503 },
+    );
+  }
+
+  const url = new URL(req.url);
+  const mode = url.searchParams.get("mode") ?? "inline";
+  const kind =
+    url.searchParams.get("kind") === "incremental" ? "incremental" : "backfill";
+
+  try {
+    const { tenantId, connectionId } = await ensureLocalPatConnection();
+
+    if (mode === "queue") {
+      try {
+        const { getSyncQueue } = await import("@/lib/queue/queues");
+        const queue = getSyncQueue();
+        const job = await queue.add(
+          kind,
+          { tenantId, connectionId },
+          { jobId: `loyverse-${kind}-${connectionId}-${Date.now()}` },
+        );
+        return NextResponse.json({
+          ok: true,
+          mode: "queue",
+          jobId: job.id,
+          tenantId,
+          connectionId,
+          message: "Job encolado en BullMQ loyverse-sync (worker).",
+        });
+      } catch (err) {
+        const detail = err instanceof Error ? err.message : "queue error";
+        const result = await pullLoyverseIntoMirrors({
+          tenantId,
+          connectionId,
+          kind,
+        });
+        return NextResponse.json({
+          ok: result.ok,
+          mode: "inline_fallback",
+          queueError: detail,
+          tenantId,
+          connectionId,
+          stats: result.stats,
+          message: result.message,
+        });
+      }
+    }
+
+    const result = await pullLoyverseIntoMirrors({
+      tenantId,
+      connectionId,
+      kind,
+    });
+    return NextResponse.json({
+      ok: result.ok,
+      mode: "inline",
+      tenantId,
+      connectionId,
+      stats: result.stats,
+      message: result.message,
+    });
+  } catch (err) {
+    const detail = err instanceof Error ? err.message : "sync failed";
+    return NextResponse.json({ ok: false, message: detail }, { status: 502 });
+  }
+}
+
+export async function GET() {
+  return NextResponse.json({
+    ok: true,
+    usage:
+      "POST /api/integrations/loyverse/sync?mode=inline|queue&kind=backfill|incremental",
+  });
+}

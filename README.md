@@ -121,10 +121,13 @@ See `.env.example`. Summary:
 - **Module hub:** `/modulos/[slug]` — short description + CTA «Abrir chat» → `/chat?agent=…`.
 - **Shell:** desktop sidebar + mobile top bar / drawer. Brand NOESIS is the primary signal on home.
 
-## AI chat
+## AI chat + quota economy
 
-- `POST /api/chat` — Gemini via AI SDK when key present; optional `agent` in body for module context
-- Tools: `query_sales`, `query_inventory`, `sync_status` (tenant-scoped placeholders → “not connected” until sync)
+- Default model: `gemini-3.1-pro-preview` (override `GEMINI_MODEL`)
+- `POST /api/chat` — Gemini via AI SDK; optional `agent`; local PAT demo uses tenant `tenant_local_pat`
+- Tools `query_sales` / `query_inventory` / `sync_status` read **Postgres mirrors only** (never Loyverse in the hot path)
+- Loyverse HTTP only during sync / webhook / manual `POST /api/integrations/loyverse/sync`
+- Local PAT: set `LOYVERSE_ACCESS_TOKEN`, then sync into mirrors (BullMQ worker or `?mode=inline`)
 
 ## Roles (MVP)
 

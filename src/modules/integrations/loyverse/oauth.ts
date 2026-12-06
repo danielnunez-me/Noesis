@@ -58,7 +58,7 @@ export class LoyverseConnector implements PosConnector {
     return this.tokenRequest(body);
   }
 
-  /** Stub: GET /merchant/ — wire in sync jobs. */
+  /** Official GET /merchant/ */
   async pullMerchant(accessToken: string): Promise<unknown> {
     return this.apiGet(LOYVERSE_PATHS.merchant, accessToken);
   }
@@ -77,6 +77,45 @@ export class LoyverseConnector implements PosConnector {
 
   async pullReceipts(accessToken: string, cursor?: string): Promise<unknown> {
     return this.apiGet(LOYVERSE_PATHS.receipts, accessToken, { cursor });
+  }
+
+  /**
+   * Official cursor pagination helper (limit ≤ 250).
+   * Calls only documented paths; does not invent endpoints.
+   * `maxPages` caps work for large histories (default 20 ≈ 5k rows).
+   */
+  async listAllPages(
+    accessToken: string,
+    path: string,
+    collectionKey: string,
+    query?: Record<string, string | undefined>,
+    opts?: { maxPages?: number },
+  ): Promise<Record<string, unknown>[]> {
+    const items: Record<string, unknown>[] = [];
+    let cursor: string | undefined;
+    const maxPages = opts?.maxPages ?? 20;
+    let pageCount = 0;
+    do {
+      pageCount += 1;
+      const page = (await this.apiGet(path, accessToken, {
+        ...query,
+        limit: "250",
+        cursor,
+      })) as Record<string, unknown>;
+      const batch = page[collectionKey];
+      if (Array.isArray(batch)) {
+        for (const row of batch) {
+          if (row && typeof row === "object") {
+            items.push(row as Record<string, unknown>);
+          }
+        }
+      }
+      cursor =
+        typeof page.cursor === "string" && page.cursor.length > 0
+          ? page.cursor
+          : undefined;
+    } while (cursor && pageCount < maxPages);
+    return items;
   }
 
   /**
@@ -150,14 +189,21 @@ export class LoyverseConnector implements PosConnector {
         if (v) url.searchParams.set(k, v);
       }
     }
-    const res = await fetch(url, {
-      headers: { Authorization: `Bearer ${accessToken}` },
-    });
-    if (!res.ok) {
-      const text = await res.text();
-      throw new Error(`Loyverse API ${path} ${res.status}: ${text}`);
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 25_000);
+    try {
+      const res = await fetch(url, {
+        headers: { Authorization: `Bearer ${accessToken}` },
+        signal: controller.signal,
+      });
+      if (!res.ok) {
+        const text = await res.text();
+        throw new Error(`Loyverse API ${path} ${res.status}: ${text}`);
+      }
+      return res.json();
+    } finally {
+      clearTimeout(timer);
     }
-    return res.json();
   }
 }
 

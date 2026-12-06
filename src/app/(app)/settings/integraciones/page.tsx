@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
+import { SyncButton } from "@/components/integrations/sync-button";
 import {
   getLoyverseAccessTokenForLocal,
   isLoyverseConfigured,
@@ -127,6 +128,7 @@ export default async function IntegracionesPage({
           <Button asChild variant="outline">
             <a href="/api/integrations/loyverse/status">Probar estado API</a>
           </Button>
+          {patReady ? <SyncButton /> : null}
           <Button asChild variant="ghost">
             <Link href="/inicio">Volver al inicio</Link>
           </Button>
@@ -135,8 +137,12 @@ export default async function IntegracionesPage({
           <li>Authorize: api.loyverse.com/oauth/authorize</li>
           <li>Token: api.loyverse.com/oauth/token</li>
           <li>PAT local: Bearer en GET /merchant/ (LOYVERSE_ACCESS_TOKEN)</li>
-          <li>Webhook stub: POST /api/webhooks/loyverse</li>
-          <li>Sync: cola BullMQ loyverse-sync (worker)</li>
+          <li>
+            Sync escribe mirrors en Postgres; el chat lee solo DB (no Loyverse en
+            caliente)
+          </li>
+          <li>Webhook: POST /api/webhooks/loyverse → cola incremental</li>
+          <li>Cola BullMQ: loyverse-sync (worker)</li>
         </ul>
       </section>
     </div>
