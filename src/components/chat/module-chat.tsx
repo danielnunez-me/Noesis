@@ -2,10 +2,19 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Download, Plus, Trash2 } from "lucide-react";
+import {
+  Download,
+  Lightbulb,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Plus,
+  Trash2,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { MarkdownMessage } from "@/components/chat/markdown-message";
 import { getModuleByAgent } from "@/lib/modules/catalog";
 import { promptsForAgent } from "@/lib/modules/prompts";
+import { cn } from "@/lib/utils";
 
 type Msg = { id?: string; role: "user" | "assistant"; content: string };
 type ConvSummary = {
@@ -15,11 +24,13 @@ type ConvSummary = {
   updatedAt: string;
 };
 
+const HISTORY_KEY = "noesis.chat.historyCollapsed";
+
 export function ModuleChat({ agent }: { agent: string }) {
   const mod = getModuleByAgent(agent);
   const agentLabel = mod?.name ?? "General";
   const greeting = mod
-    ? `Hola. Soy el agente de ${mod.name} en NOESIS. ${mod.short}. Puedo consultar mirrors de Postgres (Loyverse sync) y datos manuales.`
+    ? `Hola. Soy el agente de **${mod.name}** en NOESIS. ${mod.short}. Puedo consultar mirrors de Postgres (Loyverse sync) y datos manuales.`
     : "Hola. Soy NOESIS. Pregunta por ventas, inventario, clientes o el estado de sync.";
 
   const presets = promptsForAgent(agent, mod);
@@ -31,8 +42,45 @@ export function ModuleChat({ agent }: { agent: string }) {
   const [input, setInput] = useState("");
   const [loading, setLoading] = useState(false);
   const [bootstrapping, setBootstrapping] = useState(true);
+  const [historyCollapsed, setHistoryCollapsed] = useState(false);
+  const [presetsOpen, setPresetsOpen] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
+  const presetsRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    try {
+      if (localStorage.getItem(HISTORY_KEY) === "1") {
+        setHistoryCollapsed(true);
+      }
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
+  useEffect(() => {
+    function onDocClick(e: MouseEvent) {
+      if (!presetsRef.current?.contains(e.target as Node)) {
+        setPresetsOpen(false);
+      }
+    }
+    if (presetsOpen) {
+      document.addEventListener("mousedown", onDocClick);
+      return () => document.removeEventListener("mousedown", onDocClick);
+    }
+  }, [presetsOpen]);
+
+  const toggleHistory = useCallback(() => {
+    setHistoryCollapsed((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(HISTORY_KEY, next ? "1" : "0");
+      } catch {
+        /* ignore */
+      }
+      return next;
+    });
+  }, []);
 
   const scrollToBottom = useCallback((smooth = true) => {
     requestAnimationFrame(() => {
@@ -73,9 +121,7 @@ export function ModuleChat({ agent }: { agent: string }) {
           content: m.content ?? "",
         }));
       setMessages(
-        rows.length
-          ? rows
-          : [{ role: "assistant", content: greeting }],
+        rows.length ? rows : [{ role: "assistant", content: greeting }],
       );
       setConversationId(id);
       scrollToBottom(false);
@@ -120,11 +166,21 @@ export function ModuleChat({ agent }: { agent: string }) {
     convId: string,
     batch: { role: string; content: string }[],
   ) {
-    await fetch(`/api/conversations/${convId}/messages`, {
+    const res = await fetch(`/api/conversations/${convId}/messages`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ messages: batch }),
     });
+    if (res.ok) {
+      const data = (await res.json()) as { title?: string };
+      if (data.title) {
+        setConversations((prev) =>
+          prev.map((c) =>
+            c.id === convId ? { ...c, title: data.title ?? c.title } : c,
+          ),
+        );
+      }
+    }
     await loadList();
   }
 
@@ -132,6 +188,7 @@ export function ModuleChat({ agent }: { agent: string }) {
     e?.preventDefault();
     const text = (preset ?? input).trim();
     if (!text || loading) return;
+    setPresetsOpen(false);
 
     let convId = conversationId;
     if (!convId) {
@@ -226,60 +283,97 @@ export function ModuleChat({ agent }: { agent: string }) {
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col md:flex-row">
-      <aside className="flex max-h-40 shrink-0 flex-col border-b border-[var(--border)] md:max-h-none md:w-56 md:border-b-0 md:border-r">
-        <div className="flex items-center justify-between gap-2 px-3 py-3">
-          <p className="text-xs font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
-            Historial
-          </p>
-          <button
-            type="button"
-            onClick={() => createConversation()}
-            className="inline-flex size-8 items-center justify-center rounded-md hover:bg-[var(--muted)]"
-            aria-label="Nueva conversación"
-            title="Nueva conversación"
-          >
-            <Plus className="size-4" />
-          </button>
+    <div className="flex min-h-0 flex-1 overflow-hidden md:flex-row">
+      {/* Historial — colapsable en desktop/tablet */}
+      <aside
+        className={cn(
+          "flex shrink-0 flex-col border-b border-[var(--border)] bg-[var(--sidebar)]/40 transition-[width] duration-200 md:border-b-0 md:border-r",
+          historyCollapsed
+            ? "max-h-12 md:max-h-none md:w-12"
+            : "max-h-36 md:max-h-none md:w-56",
+        )}
+      >
+        <div className="flex items-center justify-between gap-1 px-2 py-2 md:px-3 md:py-3">
+          {!historyCollapsed ? (
+            <p className="text-xs font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
+              Historial
+            </p>
+          ) : (
+            <span className="sr-only">Historial</span>
+          )}
+          <div className="ml-auto flex items-center gap-0.5">
+            {!historyCollapsed ? (
+              <button
+                type="button"
+                onClick={() => createConversation()}
+                className="inline-flex size-8 items-center justify-center rounded-md hover:bg-[var(--muted)]"
+                aria-label="Nueva conversación"
+                title="Nueva conversación"
+              >
+                <Plus className="size-4" />
+              </button>
+            ) : null}
+            <button
+              type="button"
+              onClick={toggleHistory}
+              className="hidden size-8 items-center justify-center rounded-md text-[var(--muted-foreground)] hover:bg-[var(--muted)] hover:text-[var(--foreground)] md:inline-flex"
+              aria-label={
+                historyCollapsed ? "Expandir historial" : "Colapsar historial"
+              }
+              title={
+                historyCollapsed ? "Expandir historial" : "Colapsar historial"
+              }
+            >
+              {historyCollapsed ? (
+                <PanelLeftOpen className="size-4" aria-hidden />
+              ) : (
+                <PanelLeftClose className="size-4" aria-hidden />
+              )}
+            </button>
+          </div>
         </div>
-        <ul className="flex-1 space-y-0.5 overflow-y-auto px-2 pb-3">
-          {conversations.map((c) => (
-            <li key={c.id} className="group flex items-stretch gap-1">
-              <button
-                type="button"
-                onClick={() => loadMessages(c.id)}
-                className={`min-w-0 flex-1 rounded-md px-2 py-2 text-left text-xs transition-colors ${
-                  c.id === conversationId
-                    ? "bg-[var(--sidebar-active)] text-[var(--foreground)]"
-                    : "text-[var(--muted-foreground)] hover:bg-[var(--muted)]"
-                }`}
-              >
-                <span className="line-clamp-2">
-                  {c.title || "Conversación"}
-                </span>
-              </button>
-              <button
-                type="button"
-                onClick={() => onDelete(c.id)}
-                className="inline-flex size-8 shrink-0 items-center justify-center rounded-md opacity-60 hover:bg-[var(--muted)] hover:opacity-100"
-                aria-label="Eliminar conversación"
-              >
-                <Trash2 className="size-3.5" />
-              </button>
-            </li>
-          ))}
-          {!conversations.length && !bootstrapping ? (
-            <li className="px-2 py-2 text-xs text-[var(--muted-foreground)]">
-              Sin historial aún
-            </li>
-          ) : null}
-        </ul>
+        {!historyCollapsed ? (
+          <ul className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2 pb-3">
+            {conversations.map((c) => (
+              <li key={c.id} className="group flex items-stretch gap-1">
+                <button
+                  type="button"
+                  onClick={() => loadMessages(c.id)}
+                  className={cn(
+                    "min-w-0 flex-1 rounded-md px-2 py-2 text-left text-xs transition-colors",
+                    c.id === conversationId
+                      ? "bg-[var(--sidebar-active)] text-[var(--foreground)]"
+                      : "text-[var(--muted-foreground)] hover:bg-[var(--muted)]",
+                  )}
+                >
+                  <span className="line-clamp-2">
+                    {c.title || "Nueva conversación"}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onDelete(c.id)}
+                  className="inline-flex size-8 shrink-0 items-center justify-center rounded-md opacity-60 hover:bg-[var(--muted)] hover:opacity-100"
+                  aria-label="Eliminar conversación"
+                >
+                  <Trash2 className="size-3.5" />
+                </button>
+              </li>
+            ))}
+            {!conversations.length && !bootstrapping ? (
+              <li className="px-2 py-2 text-xs text-[var(--muted-foreground)]">
+                Sin historial aún
+              </li>
+            ) : null}
+          </ul>
+        ) : null}
       </aside>
 
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      {/* Chat column: header + scroll messages + sticky composer */}
+      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
         <header className="shrink-0 border-b border-[var(--border)] px-4 py-3 sm:px-6">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
+            <div className="min-w-0">
               <p className="text-xs uppercase tracking-wide text-[var(--muted-foreground)]">
                 NOESIS · Chat por módulo
               </p>
@@ -306,26 +400,11 @@ export function ModuleChat({ agent }: { agent: string }) {
               </Link>
             </div>
           </div>
-          {presets.length ? (
-            <div className="mt-3 flex gap-2 overflow-x-auto pb-1">
-              {presets.map((p) => (
-                <button
-                  key={p}
-                  type="button"
-                  disabled={loading || bootstrapping}
-                  onClick={() => onSend(undefined, p)}
-                  className="shrink-0 rounded-md border border-[var(--border)] bg-[var(--muted)]/40 px-3 py-1.5 text-left text-xs text-[var(--foreground)] transition hover:bg-[var(--muted)] disabled:opacity-50"
-                >
-                  {p}
-                </button>
-              ))}
-            </div>
-          ) : null}
         </header>
 
         <div
           ref={scrollRef}
-          className="flex-1 space-y-4 overflow-y-auto overscroll-contain px-4 py-6 sm:px-6"
+          className="min-h-0 flex-1 space-y-4 overflow-y-auto overscroll-contain px-4 py-6 sm:px-6"
         >
           {bootstrapping ? (
             <p className="text-sm text-[var(--muted-foreground)]">
@@ -337,42 +416,80 @@ export function ModuleChat({ agent }: { agent: string }) {
                 key={m.id ?? `${m.role}-${i}`}
                 className={
                   m.role === "user"
-                    ? "ml-auto max-w-[min(80%,36rem)] rounded-lg bg-[var(--primary)] px-4 py-3 text-sm text-[var(--primary-foreground)]"
-                    : "max-w-[min(80%,36rem)] rounded-lg bg-[var(--muted)] px-4 py-3 text-sm whitespace-pre-wrap"
+                    ? "ml-auto max-w-[min(85%,36rem)] rounded-lg bg-[var(--primary)] px-4 py-3 text-sm text-[var(--primary-foreground)] whitespace-pre-wrap"
+                    : "max-w-[min(85%,36rem)] rounded-lg bg-[var(--muted)] px-4 py-3"
                 }
               >
-                {m.content}
+                {m.role === "assistant" ? (
+                  <MarkdownMessage content={m.content} />
+                ) : (
+                  m.content
+                )}
               </div>
             ))
           )}
           {loading ? (
-            <p className="text-sm text-[var(--muted-foreground)]">
-              Pensando…
-            </p>
+            <p className="text-sm text-[var(--muted-foreground)]">Pensando…</p>
           ) : null}
-          <div ref={bottomRef} className="h-px w-full" aria-hidden />
+          <div ref={bottomRef} className="h-px w-full shrink-0" aria-hidden />
         </div>
 
-        <form
-          onSubmit={onSend}
-          className="flex shrink-0 gap-2 border-t border-[var(--border)] p-3 sm:gap-3 sm:p-4"
-        >
-          <input
-            value={input}
-            onChange={(e) => setInput(e.target.value)}
-            placeholder="Escribe un mensaje…"
-            className="min-w-0 flex-1 rounded-md border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-[var(--ring)]"
-            disabled={loading || bootstrapping}
-            aria-label="Mensaje"
-          />
-          <Button
-            type="submit"
-            disabled={loading || bootstrapping}
-            className="shrink-0"
+        <div className="sticky bottom-0 z-20 shrink-0 border-t border-[var(--border)] bg-[var(--background)]/95 backdrop-blur-sm">
+          <form
+            onSubmit={onSend}
+            className="flex items-end gap-2 p-3 sm:gap-3 sm:p-4"
           >
-            {loading ? "…" : "Enviar"}
-          </Button>
-        </form>
+            <div className="relative shrink-0" ref={presetsRef}>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={loading || bootstrapping || !presets.length}
+                onClick={() => setPresetsOpen((o) => !o)}
+                className="gap-1.5"
+                aria-expanded={presetsOpen}
+                aria-haspopup="menu"
+              >
+                <Lightbulb className="size-3.5" aria-hidden />
+                Sugerencias
+              </Button>
+              {presetsOpen ? (
+                <div
+                  role="menu"
+                  className="absolute bottom-full left-0 z-30 mb-2 w-[min(20rem,calc(100vw-2rem))] rounded-md border border-[var(--border)] bg-[var(--background)] p-1 shadow-lg"
+                >
+                  {presets.map((p) => (
+                    <button
+                      key={p}
+                      type="button"
+                      role="menuitem"
+                      disabled={loading || bootstrapping}
+                      onClick={() => onSend(undefined, p)}
+                      className="block w-full rounded-md px-3 py-2 text-left text-xs text-[var(--foreground)] hover:bg-[var(--muted)] disabled:opacity-50"
+                    >
+                      {p}
+                    </button>
+                  ))}
+                </div>
+              ) : null}
+            </div>
+            <input
+              value={input}
+              onChange={(e) => setInput(e.target.value)}
+              placeholder="Escribe un mensaje…"
+              className="min-w-0 flex-1 rounded-md border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-sm outline-none focus:ring-2 focus:ring-[var(--ring)]"
+              disabled={loading || bootstrapping}
+              aria-label="Mensaje"
+            />
+            <Button
+              type="submit"
+              disabled={loading || bootstrapping}
+              className="shrink-0"
+            >
+              {loading ? "…" : "Enviar"}
+            </Button>
+          </form>
+        </div>
       </div>
     </div>
   );

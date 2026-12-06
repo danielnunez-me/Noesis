@@ -1,9 +1,13 @@
 import { NextRequest, NextResponse } from "next/server";
 import { randomUUID } from "node:crypto";
-import { and, asc, eq } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 import { getAppSession } from "@/lib/auth/session";
 import { getDb } from "@/lib/db/client";
 import { conversations, messages } from "@/lib/db/schema";
+import {
+  isPlaceholderTitle,
+  titleFromUserText,
+} from "@/lib/chat/title";
 
 type Ctx = { params: Promise<{ id: string }> };
 
@@ -87,10 +91,37 @@ export async function POST(req: NextRequest, ctx: Ctx) {
     });
     inserted.push(mid);
   }
+
+  const firstUser = batch.find((m) => m.role === "user");
+  let nextTitle = conv.title;
+  if (firstUser && isPlaceholderTitle(conv.title)) {
+    // Only auto-title when this is still the first user turn.
+    const priorUsers = await db
+      .select({ n: sql<number>`count(*)::int` })
+      .from(messages)
+      .where(
+        and(
+          eq(messages.conversationId, id),
+          eq(messages.role, "user"),
+        ),
+      );
+    // count includes the messages we just inserted
+    if ((priorUsers[0]?.n ?? 0) <= batch.filter((m) => m.role === "user").length) {
+      nextTitle = titleFromUserText(firstUser.content);
+    }
+  }
+
   await db
     .update(conversations)
-    .set({ updatedAt: now })
+    .set({
+      updatedAt: now,
+      ...(nextTitle !== conv.title ? { title: nextTitle } : {}),
+    })
     .where(eq(conversations.id, id));
 
-  return NextResponse.json({ ok: true, ids: inserted });
+  return NextResponse.json({
+    ok: true,
+    ids: inserted,
+    title: nextTitle,
+  });
 }

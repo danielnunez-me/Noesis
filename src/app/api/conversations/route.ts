@@ -4,7 +4,6 @@ import { and, desc, eq } from "drizzle-orm";
 import { getAppSession } from "@/lib/auth/session";
 import { getDb } from "@/lib/db/client";
 import { conversations, messages } from "@/lib/db/schema";
-import { getModuleByAgent } from "@/lib/modules/catalog";
 
 export async function GET(req: NextRequest) {
   const session = await getAppSession();
@@ -45,10 +44,8 @@ export async function POST(req: NextRequest) {
     title?: string;
   } | null;
   const agent = body?.agent?.trim() || "general";
-  const mod = getModuleByAgent(agent);
-  const title =
-    body?.title?.trim() ||
-    (mod ? `Chat · ${mod.name}` : "Nueva conversación");
+  // Placeholder until the first user message sets a topic title.
+  const title = body?.title?.trim() || "Nueva conversación";
 
   const db = getDb();
   const id = randomUUID();
