@@ -39,10 +39,11 @@ export async function POST(req: NextRequest) {
   );
   const agent = body?.agent?.trim() || "general";
 
+  // PAT local smoke stores mirrors under LOCAL_TENANT_ID; prefer that for tool reads.
+  // OAuth / multi-tenant production uses the session membership tenant.
   const tenantId =
     body?.tenantId ??
-    session.tenantId ??
-    (isLoyversePatConfigured() ? LOCAL_TENANT_ID : null);
+    (isLoyversePatConfigured() ? LOCAL_TENANT_ID : session.tenantId);
 
   if (!isGeminiConfigured()) {
     return NextResponse.json({
