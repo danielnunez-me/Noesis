@@ -42,7 +42,8 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const modelId = process.env.GEMINI_MODEL?.trim() || "gemini-3.8-flash";
+  // Prefer a fast Flash-Lite default; 3.8-flash is often 30–70s or empty in this VM.
+  const modelId = process.env.GEMINI_MODEL?.trim() || "gemini-3.5-flash-lite";
 
   try {
     const result = await generateText({
@@ -80,11 +81,15 @@ export async function POST(req: NextRequest) {
     });
   } catch (err) {
     const detail = err instanceof Error ? err.message : "error desconocido";
+    const billing =
+      /402|prepayment|credits? (are )?depleted|billing/i.test(detail);
     return NextResponse.json(
       {
         role: "assistant",
-        content: `No se pudo completar Gemini (${modelId}): ${detail}`,
-        status: "error",
+        content: billing
+          ? `Gemini rechazó la clave (créditos/prepago agotados o facturación). Revisa AI Studio / billing y rota la clave. Modelo: ${modelId}.`
+          : `No se pudo completar Gemini (${modelId}): ${detail}`,
+        status: billing ? "billing" : "error",
       },
       { status: 502 },
     );

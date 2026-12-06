@@ -31,10 +31,14 @@ function ChatInner({ agent }: { agent: string }) {
     setInput("");
     setLoading(true);
 
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 25_000);
+
     try {
       const res = await fetch("/api/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
+        signal: controller.signal,
         body: JSON.stringify({
           messages: next,
           tenantId: null,
@@ -64,15 +68,21 @@ function ChatInner({ agent }: { agent: string }) {
           },
         ]);
       }
-    } catch {
+    } catch (err) {
+      const aborted =
+        (err instanceof DOMException && err.name === "AbortError") ||
+        (err instanceof Error && err.name === "AbortError");
       setMessages([
         ...next,
         {
           role: "assistant",
-          content: "No se pudo contactar al servicio de chat.",
+          content: aborted
+            ? "El modelo tardó demasiado (25s). Prueba de nuevo o revisa GEMINI_MODEL / cuota de Gemini."
+            : "No se pudo contactar al servicio de chat.",
         },
       ]);
     } finally {
+      window.clearTimeout(timeout);
       setLoading(false);
     }
   }

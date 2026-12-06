@@ -13,7 +13,11 @@ export default async function IntegracionesPage({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const params = await searchParams;
-  const error = typeof params.error === "string" ? params.error : null;
+  const errorRaw = typeof params.error === "string" ? params.error : null;
+  const error =
+    errorRaw === "oauth_no_configurado"
+      ? "OAuth no configurado. Define LOYVERSE_CLIENT_ID y LOYVERSE_CLIENT_SECRET en Coolify / .env. El PAT local sigue disponible para pruebas."
+      : errorRaw;
   const connected =
     typeof params.connected === "string" ? params.connected : null;
 
