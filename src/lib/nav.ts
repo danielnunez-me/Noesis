@@ -8,25 +8,75 @@ import {
   Users,
 } from "lucide-react";
 
-export type NavItem = {
+export type NavLeaf = {
   href: string;
   label: string;
   icon: LucideIcon;
-  /** Match only exact path (e.g. Ajustes vs Integraciones). */
   exact?: boolean;
 };
 
-/** Shared Spanish sidebar / mobile navigation. */
-export const APP_NAV: NavItem[] = [
-  { href: "/inicio", label: "Inicio", icon: LayoutGrid },
-  { href: "/chat", label: "Chat", icon: MessageSquare },
-  { href: "/usuarios", label: "Usuarios", icon: Users },
-  { href: "/datos-manuales", label: "Datos manuales", icon: ClipboardList },
-  { href: "/settings/integraciones", label: "Integraciones", icon: Plug },
-  { href: "/settings", label: "Ajustes", icon: Settings, exact: true },
+export type NavGroup = {
+  id: string;
+  label: string;
+  icon: LucideIcon;
+  items: NavLeaf[];
+};
+
+export type NavEntry =
+  | ({ type: "link" } & NavLeaf)
+  | ({ type: "group" } & NavGroup);
+
+/**
+ * Top navbar structure (Spanish).
+ * Groups use dropdowns, e.g. Ajustes → Usuarios / Integraciones.
+ */
+export const APP_NAV: NavEntry[] = [
+  {
+    type: "link",
+    href: "/inicio",
+    label: "Inicio",
+    icon: LayoutGrid,
+  },
+  {
+    type: "link",
+    href: "/chat",
+    label: "Chat",
+    icon: MessageSquare,
+  },
+  {
+    type: "link",
+    href: "/datos-manuales",
+    label: "Datos manuales",
+    icon: ClipboardList,
+  },
+  {
+    type: "group",
+    id: "ajustes",
+    label: "Ajustes",
+    icon: Settings,
+    items: [
+      { href: "/usuarios", label: "Usuarios", icon: Users },
+      {
+        href: "/settings/integraciones",
+        label: "Integraciones",
+        icon: Plug,
+      },
+      { href: "/settings", label: "General", icon: Settings, exact: true },
+    ],
+  },
 ];
 
-export function isNavActive(pathname: string, item: NavItem): boolean {
+/** Flat list for simple active checks / legacy. */
+export function flattenNav(entries: NavEntry[] = APP_NAV): NavLeaf[] {
+  const out: NavLeaf[] = [];
+  for (const e of entries) {
+    if (e.type === "link") out.push(e);
+    else out.push(...e.items);
+  }
+  return out;
+}
+
+export function isNavActive(pathname: string, item: NavLeaf): boolean {
   if (item.href === "/inicio") {
     return pathname === "/inicio" || pathname.startsWith("/modulos");
   }
@@ -34,4 +84,8 @@ export function isNavActive(pathname: string, item: NavItem): boolean {
     return pathname === item.href;
   }
   return pathname === item.href || pathname.startsWith(`${item.href}/`);
+}
+
+export function isGroupActive(pathname: string, group: NavGroup): boolean {
+  return group.items.some((item) => isNavActive(pathname, item));
 }

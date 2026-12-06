@@ -283,36 +283,36 @@ export function ModuleChat({ agent }: { agent: string }) {
   }
 
   return (
-    <div className="flex min-h-0 flex-1 overflow-hidden md:flex-row">
-      {/* Historial — colapsable en desktop/tablet */}
+    <div className="flex min-h-0 flex-1 flex-col overflow-hidden md:flex-row">
+      {/* Historial: arriba en móvil; lateral colapsable en md+ */}
       <aside
         className={cn(
-          "flex shrink-0 flex-col border-b border-[var(--border)] bg-[var(--sidebar)]/40 transition-[width] duration-200 md:border-b-0 md:border-r",
+          "flex shrink-0 flex-col border-b border-[var(--border)] bg-[var(--sidebar)]/40 md:border-b-0 md:border-r",
+          "order-1 md:order-none",
           historyCollapsed
-            ? "max-h-12 md:max-h-none md:w-12"
-            : "max-h-36 md:max-h-none md:w-56",
+            ? "md:w-12"
+            : "md:w-56",
         )}
       >
-        <div className="flex items-center justify-between gap-1 px-2 py-2 md:px-3 md:py-3">
-          {!historyCollapsed ? (
-            <p className="text-xs font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
+        <div className="flex items-center justify-between gap-1 px-3 py-2 md:py-3">
+          <p className="text-xs font-medium uppercase tracking-wide text-[var(--muted-foreground)] md:aria-hidden">
+            <span className={cn(historyCollapsed && "md:sr-only")}>
               Historial
-            </p>
-          ) : (
-            <span className="sr-only">Historial</span>
-          )}
+            </span>
+          </p>
           <div className="ml-auto flex items-center gap-0.5">
-            {!historyCollapsed ? (
-              <button
-                type="button"
-                onClick={() => createConversation()}
-                className="inline-flex size-8 items-center justify-center rounded-md hover:bg-[var(--muted)]"
-                aria-label="Nueva conversación"
-                title="Nueva conversación"
-              >
-                <Plus className="size-4" />
-              </button>
-            ) : null}
+            <button
+              type="button"
+              onClick={() => createConversation()}
+              className={cn(
+                "inline-flex size-8 items-center justify-center rounded-md hover:bg-[var(--muted)]",
+                historyCollapsed && "md:hidden",
+              )}
+              aria-label="Nueva conversación"
+              title="Nueva conversación"
+            >
+              <Plus className="size-4" />
+            </button>
             <button
               type="button"
               onClick={toggleHistory}
@@ -332,18 +332,27 @@ export function ModuleChat({ agent }: { agent: string }) {
             </button>
           </div>
         </div>
-        {!historyCollapsed ? (
-          <ul className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2 pb-3">
+        {/* Móvil: cinta horizontal arriba; desktop: lista vertical */}
+        <div
+          className={cn(
+            "min-h-0",
+            historyCollapsed ? "md:hidden" : "md:flex md:flex-1 md:flex-col",
+          )}
+        >
+          <ul className="flex gap-2 overflow-x-auto px-3 pb-3 md:flex-1 md:flex-col md:gap-0.5 md:overflow-y-auto md:overflow-x-hidden md:px-2">
             {conversations.map((c) => (
-              <li key={c.id} className="group flex items-stretch gap-1">
+              <li
+                key={c.id}
+                className="group flex shrink-0 items-stretch gap-1 md:w-full md:shrink"
+              >
                 <button
                   type="button"
                   onClick={() => loadMessages(c.id)}
                   className={cn(
-                    "min-w-0 flex-1 rounded-md px-2 py-2 text-left text-xs transition-colors",
+                    "min-w-[9.5rem] max-w-[14rem] rounded-md px-2 py-2 text-left text-xs transition-colors md:min-w-0 md:max-w-none md:flex-1",
                     c.id === conversationId
                       ? "bg-[var(--sidebar-active)] text-[var(--foreground)]"
-                      : "text-[var(--muted-foreground)] hover:bg-[var(--muted)]",
+                      : "bg-[var(--muted)]/50 text-[var(--muted-foreground)] hover:bg-[var(--muted)] md:bg-transparent",
                   )}
                 >
                   <span className="line-clamp-2">
@@ -353,7 +362,7 @@ export function ModuleChat({ agent }: { agent: string }) {
                 <button
                   type="button"
                   onClick={() => onDelete(c.id)}
-                  className="inline-flex size-8 shrink-0 items-center justify-center rounded-md opacity-60 hover:bg-[var(--muted)] hover:opacity-100"
+                  className="hidden size-8 shrink-0 items-center justify-center rounded-md opacity-60 hover:bg-[var(--muted)] hover:opacity-100 md:inline-flex"
                   aria-label="Eliminar conversación"
                 >
                   <Trash2 className="size-3.5" />
@@ -366,11 +375,11 @@ export function ModuleChat({ agent }: { agent: string }) {
               </li>
             ) : null}
           </ul>
-        ) : null}
+        </div>
       </aside>
 
-      {/* Chat column: header + scroll messages + sticky composer */}
-      <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+      {/* Chat column */}
+      <div className="order-2 flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden md:order-none">
         <header className="shrink-0 border-b border-[var(--border)] px-4 py-3 sm:px-6">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="min-w-0">

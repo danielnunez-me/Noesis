@@ -1,0 +1,274 @@
+"use client";
+
+import Link from "next/link";
+import { usePathname } from "next/navigation";
+import { useEffect, useRef, useState } from "react";
+import { ChevronDown, Menu, X } from "lucide-react";
+import {
+  APP_NAV,
+  isGroupActive,
+  isNavActive,
+  type NavEntry,
+  type NavGroup,
+  type NavLeaf,
+} from "@/lib/nav";
+import { cn } from "@/lib/utils";
+
+function NavLink({
+  item,
+  onNavigate,
+  className,
+}: {
+  item: NavLeaf;
+  onNavigate?: () => void;
+  className?: string;
+}) {
+  const pathname = usePathname();
+  const active = isNavActive(pathname, item);
+  const Icon = item.icon;
+  return (
+    <Link
+      href={item.href}
+      onClick={onNavigate}
+      className={cn(
+        "inline-flex items-center gap-2 rounded-md px-3 py-2 text-sm transition-colors",
+        active
+          ? "bg-[var(--sidebar-active)] text-[var(--foreground)]"
+          : "text-[var(--muted-foreground)] hover:bg-[var(--muted)] hover:text-[var(--foreground)]",
+        className,
+      )}
+    >
+      <Icon className="size-4 shrink-0" aria-hidden />
+      {item.label}
+    </Link>
+  );
+}
+
+function DesktopDropdown({ group }: { group: NavGroup }) {
+  const pathname = usePathname();
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  const active = isGroupActive(pathname, group);
+  const Icon = group.icon;
+
+  useEffect(() => {
+    setOpen(false);
+  }, [pathname]);
+
+  useEffect(() => {
+    function onDoc(e: MouseEvent) {
+      if (!ref.current?.contains(e.target as Node)) setOpen(false);
+    }
+    function onKey(e: KeyboardEvent) {
+      if (e.key === "Escape") setOpen(false);
+    }
+    if (open) {
+      document.addEventListener("mousedown", onDoc);
+      document.addEventListener("keydown", onKey);
+      return () => {
+        document.removeEventListener("mousedown", onDoc);
+        document.removeEventListener("keydown", onKey);
+      };
+    }
+  }, [open]);
+
+  return (
+    <div className="relative" ref={ref}>
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        aria-expanded={open}
+        aria-haspopup="menu"
+        className={cn(
+          "inline-flex items-center gap-1.5 rounded-md px-3 py-2 text-sm transition-colors",
+          active || open
+            ? "bg-[var(--sidebar-active)] text-[var(--foreground)]"
+            : "text-[var(--muted-foreground)] hover:bg-[var(--muted)] hover:text-[var(--foreground)]",
+        )}
+      >
+        <Icon className="size-4 shrink-0" aria-hidden />
+        {group.label}
+        <ChevronDown
+          className={cn("size-3.5 transition-transform", open && "rotate-180")}
+          aria-hidden
+        />
+      </button>
+      {open ? (
+        <div
+          role="menu"
+          className="absolute left-0 top-full z-50 mt-1 min-w-[12rem] rounded-md border border-[var(--border)] bg-[var(--background)] p-1 shadow-lg"
+        >
+          {group.items.map((item) => {
+            const ItemIcon = item.icon;
+            const itemActive = isNavActive(pathname, item);
+            return (
+              <Link
+                key={item.href}
+                href={item.href}
+                role="menuitem"
+                onClick={() => setOpen(false)}
+                className={cn(
+                  "flex items-center gap-2 rounded-md px-3 py-2 text-sm transition-colors",
+                  itemActive
+                    ? "bg-[var(--sidebar-active)] text-[var(--foreground)]"
+                    : "text-[var(--muted-foreground)] hover:bg-[var(--muted)] hover:text-[var(--foreground)]",
+                )}
+              >
+                <ItemIcon className="size-4 shrink-0" aria-hidden />
+                {item.label}
+              </Link>
+            );
+          })}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function MobileGroup({
+  group,
+  onNavigate,
+}: {
+  group: NavGroup;
+  onNavigate: () => void;
+}) {
+  const pathname = usePathname();
+  const [open, setOpen] = useState(() => isGroupActive(pathname, group));
+  const Icon = group.icon;
+
+  return (
+    <div className="rounded-md border border-[var(--border)]/60">
+      <button
+        type="button"
+        onClick={() => setOpen((v) => !v)}
+        className="flex w-full items-center justify-between gap-2 px-3 py-3 text-sm text-[var(--foreground)]"
+        aria-expanded={open}
+      >
+        <span className="inline-flex items-center gap-2">
+          <Icon className="size-4" aria-hidden />
+          {group.label}
+        </span>
+        <ChevronDown
+          className={cn("size-4 transition-transform", open && "rotate-180")}
+          aria-hidden
+        />
+      </button>
+      {open ? (
+        <div className="space-y-0.5 border-t border-[var(--border)]/60 p-1">
+          {group.items.map((item) => (
+            <NavLink
+              key={item.href}
+              item={item}
+              onNavigate={onNavigate}
+              className="w-full"
+            />
+          ))}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function renderDesktopEntry(entry: NavEntry) {
+  if (entry.type === "link") return <NavLink key={entry.href} item={entry} />;
+  return <DesktopDropdown key={entry.id} group={entry} />;
+}
+
+export function TopNav() {
+  const pathname = usePathname();
+  const [mobileOpen, setMobileOpen] = useState(false);
+
+  useEffect(() => {
+    setMobileOpen(false);
+  }, [pathname]);
+
+  useEffect(() => {
+    if (!mobileOpen) return;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMobileOpen(false);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.body.style.overflow = prev;
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [mobileOpen]);
+
+  return (
+    <>
+      <header className="sticky top-0 z-40 shrink-0 border-b border-[var(--border)] bg-[color-mix(in_srgb,var(--sidebar)_92%,transparent)] backdrop-blur-md">
+        <div className="mx-auto flex h-14 max-w-7xl items-center gap-3 px-4 sm:px-6">
+          <Link href="/inicio" className="min-w-0 shrink-0">
+            <p className="font-[family-name:var(--font-display)] text-xl tracking-tight text-[var(--brand)] sm:text-2xl">
+              NOESIS
+            </p>
+          </Link>
+
+          <nav className="ml-2 hidden items-center gap-0.5 md:flex">
+            {APP_NAV.map(renderDesktopEntry)}
+          </nav>
+
+          <div className="ml-auto flex items-center gap-2">
+            <p className="hidden text-xs text-[var(--muted-foreground)] lg:block">
+              Fase 2
+            </p>
+            <button
+              type="button"
+              className="inline-flex size-10 items-center justify-center rounded-md text-[var(--foreground)] hover:bg-[var(--muted)] md:hidden"
+              aria-label="Abrir menú"
+              onClick={() => setMobileOpen(true)}
+            >
+              <Menu className="size-5" aria-hidden />
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {mobileOpen ? (
+        <div className="fixed inset-0 z-50 md:hidden" role="dialog" aria-modal="true">
+          <button
+            type="button"
+            className="absolute inset-0 bg-[color-mix(in_srgb,var(--foreground)_35%,transparent)]"
+            aria-label="Cerrar menú"
+            onClick={() => setMobileOpen(false)}
+          />
+          <div className="absolute inset-y-0 right-0 flex w-[min(20rem,90vw)] flex-col border-l border-[var(--border)] bg-[var(--sidebar)] shadow-lg">
+            <div className="flex items-center justify-between border-b border-[var(--border)] px-4 py-3">
+              <p className="font-[family-name:var(--font-display)] text-lg text-[var(--brand)]">
+                Menú
+              </p>
+              <button
+                type="button"
+                onClick={() => setMobileOpen(false)}
+                className="inline-flex size-10 items-center justify-center rounded-md hover:bg-[var(--muted)]"
+                aria-label="Cerrar menú"
+              >
+                <X className="size-5" aria-hidden />
+              </button>
+            </div>
+            <nav className="flex flex-1 flex-col gap-2 overflow-y-auto p-3">
+              {APP_NAV.map((entry) =>
+                entry.type === "link" ? (
+                  <NavLink
+                    key={entry.href}
+                    item={entry}
+                    onNavigate={() => setMobileOpen(false)}
+                    className="w-full"
+                  />
+                ) : (
+                  <MobileGroup
+                    key={entry.id}
+                    group={entry}
+                    onNavigate={() => setMobileOpen(false)}
+                  />
+                ),
+              )}
+            </nav>
+          </div>
+        </div>
+      ) : null}
+    </>
+  );
+}
