@@ -59,7 +59,8 @@ cp .env.example .env
 docker compose up --build
 ```
 
-Open http://localhost:3000 → redirects to `/chat`.
+Open http://localhost:3000 → redirects to `/inicio` (cuadrícula de módulos ERP).
+Chat: `/chat` o `/chat?agent=ventas` (y similares) desde el hub de cada módulo.
 
 ## Coolify
 
@@ -69,6 +70,20 @@ Open http://localhost:3000 → redirects to `/chat`.
    - `https://<domain>/api/integrations/loyverse/oauth/callback`
    - `https://<domain>/api/webhooks/loyverse`
 4. Run migrations (`npm run db:push` or `db:migrate`) against the Coolify Postgres URL once.
+
+### Secrets (Coolify env / `.env` — never commit)
+
+Gemini and Loyverse credentials are **only** configured via Coolify environment variables or a local `.env` (see `.env.example`). They must never be committed to git.
+
+| Variable | Purpose |
+| --- | --- |
+| `GOOGLE_GENERATIVE_AI_API_KEY` | Gemini via AI SDK (live chat) |
+| `LOYVERSE_CLIENT_ID` | Loyverse OAuth app |
+| `LOYVERSE_CLIENT_SECRET` | Loyverse OAuth app |
+| `LOYVERSE_REDIRECT_URI` | Public HTTPS callback on Coolify |
+| `BETTER_AUTH_SECRET` | Better Auth session secret |
+| `TOKEN_ENCRYPTION_KEY` | AES-256-GCM for Loyverse tokens at rest |
+| `DATABASE_URL` / `REDIS_URL` | Postgres + Redis on Coolify |
 
 ## Required env vars
 
@@ -100,10 +115,19 @@ See `.env.example`. Summary:
 - Webhook stub verifies `X-Loyverse-Signature` (HMAC-SHA1 hex) per official docs
 - Sync jobs: queue `loyverse-sync` (`backfill` / `incremental` / `reconcile` / `webhook-event`)
 
-## AI chat
+## UI (Spanish)
 
-- `POST /api/chat` — Gemini via AI SDK when key present
-- Tools: `query_sales`, `query_inventory`, `sync_status` (tenant-scoped placeholders → “not connected” until sync)
+- **Home:** `/inicio` — responsive grid of ERP modules/agents (Inventario, Contabilidad, Empleados, Clientes, Ventas, Productos, Compras, Gastos, Reportes, Integraciones, Chat).
+- **Module hub:** `/modulos/[slug]` — short description + CTA «Abrir chat» → `/chat?agent=…`.
+- **Shell:** desktop sidebar + mobile top bar / drawer. Brand NOESIS is the primary signal on home.
+
+## AI chat + quota economy
+
+- Default model: `gemini-3.1-pro-preview` (override `GEMINI_MODEL`)
+- `POST /api/chat` — Gemini via AI SDK; optional `agent`; local PAT demo uses tenant `tenant_local_pat`
+- Tools `query_sales` / `query_inventory` / `sync_status` read **Postgres mirrors only** (never Loyverse in the hot path)
+- Loyverse HTTP only during sync / webhook / manual `POST /api/integrations/loyverse/sync`
+- Local PAT: set `LOYVERSE_ACCESS_TOKEN`, then sync into mirrors (BullMQ worker or `?mode=inline`)
 
 ## Roles (MVP)
 

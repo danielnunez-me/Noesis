@@ -1,56 +1,69 @@
 import type { Job } from "bullmq";
 import type { SyncJobData, SyncJobName } from "@/lib/queue/queues";
 import { LOYVERSE_RATE_LIMIT } from "@/modules/integrations/loyverse";
+import { pullLoyverseIntoMirrors } from "@/modules/sync/pull-loyverse";
 
 /**
- * BullMQ job stubs for Loyverse sync.
+ * BullMQ jobs for Loyverse → Postgres mirrors.
  * Respect official rate limit: 300 req / 300s / account.
- * AI tools should read mirrors — not call Loyverse hot.
+ * AI tools must read mirrors — never call Loyverse in the hot path.
  */
 export async function processLoyverseSyncJob(
   job: Job<SyncJobData, unknown, SyncJobName>,
-): Promise<{ ok: boolean; message: string }> {
-  const { tenantId, connectionId, resource } = job.data;
+): Promise<{ ok: boolean; message: string; stats?: Record<string, number> }> {
+  const { tenantId, connectionId } = job.data;
 
   switch (job.name) {
     case "backfill":
-      // Order (planned): merchant → stores → catalog → inventory → receipts
-      console.info("[sync:backfill]", {
+    case "incremental": {
+      console.info(`[sync:${job.name}]`, {
         tenantId,
         connectionId,
-        resource,
         rateLimit: LOYVERSE_RATE_LIMIT,
       });
+      const result = await pullLoyverseIntoMirrors({
+        tenantId,
+        connectionId,
+        kind: job.name === "incremental" ? "incremental" : "backfill",
+      });
       return {
-        ok: true,
-        message:
-          "Backfill stub — connect Loyverse and implement cursor pagination against official endpoints.",
+        ok: result.ok,
+        message: result.message,
+        stats: result.stats,
       };
+    }
 
-    case "incremental":
-      console.info("[sync:incremental]", { tenantId, connectionId, resource });
-      return {
-        ok: true,
-        message: "Incremental sync stub — use updated_at_min watermarks.",
-      };
-
-    case "reconcile":
+    case "reconcile": {
       console.info("[sync:reconcile]", { tenantId, connectionId });
+      const result = await pullLoyverseIntoMirrors({
+        tenantId,
+        connectionId,
+        kind: "incremental",
+      });
       return {
-        ok: true,
-        message: "Daily reconcile stub — close webhook gaps via updated_at filters.",
+        ok: result.ok,
+        message: `Reconcile via incremental: ${result.message}`,
+        stats: result.stats,
       };
+    }
 
-    case "webhook-event":
+    case "webhook-event": {
       console.info("[sync:webhook]", {
         tenantId,
         connectionId,
         type: job.data.webhookType,
       });
+      const result = await pullLoyverseIntoMirrors({
+        tenantId,
+        connectionId,
+        kind: "incremental",
+      });
       return {
-        ok: true,
-        message: "Webhook event stub — enqueue targeted pull/upsert.",
+        ok: result.ok,
+        message: `Webhook → incremental pull: ${result.message}`,
+        stats: result.stats,
       };
+    }
 
     default:
       return { ok: false, message: `Unknown job: ${job.name}` };

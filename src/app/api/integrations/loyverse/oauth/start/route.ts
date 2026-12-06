@@ -9,13 +9,12 @@ import { loyverseConnector } from "@/modules/integrations/loyverse";
  */
 export async function GET() {
   if (!isLoyverseConfigured()) {
-    return NextResponse.json(
-      {
-        error: "Loyverse no configurado",
-        message:
-          "Define LOYVERSE_CLIENT_ID y LOYVERSE_CLIENT_SECRET. La app puede construir sin estas claves.",
-      },
-      { status: 503 },
+    // Browser CTA from Integraciones should land back in UI, not raw JSON.
+    return NextResponse.redirect(
+      new URL(
+        "/settings/integraciones?error=oauth_no_configurado",
+        env.appUrl,
+      ),
     );
   }
 
