@@ -2,10 +2,18 @@ import { createHash, randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { getDb } from "@/lib/db/client";
 import {
+  mirroredCategories,
+  mirroredCustomers,
+  mirroredEmployees,
   mirroredInventoryLevels,
   mirroredItems,
+  mirroredPaymentTypes,
   mirroredReceiptLines,
   mirroredReceipts,
+  mirroredShifts,
+  mirroredSuppliers,
+  mirroredTaxes,
+  mirroredVariants,
   posConnections,
   stores,
   syncCursors,
@@ -36,6 +44,19 @@ function asDate(v: unknown): Date | null {
   if (typeof v !== "string" || !v) return null;
   const d = new Date(v);
   return Number.isNaN(d.getTime()) ? null : d;
+}
+
+function asBool(v: unknown): boolean | null {
+  return typeof v === "boolean" ? v : null;
+}
+
+function asInt(v: unknown): number | null {
+  if (typeof v === "number" && Number.isFinite(v)) return Math.trunc(v);
+  if (typeof v === "string" && v.trim()) {
+    const n = Number.parseInt(v, 10);
+    return Number.isFinite(n) ? n : null;
+  }
+  return null;
 }
 
 async function upsertCursor(params: {
@@ -79,9 +100,39 @@ async function upsertCursor(params: {
   }
 }
 
+async function resourceWatermark(
+  connectionId: string,
+  resource: string,
+  kind: "backfill" | "incremental",
+): Promise<string | undefined> {
+  if (kind !== "incremental") return undefined;
+  const db = getDb();
+  const row = await db.query.syncCursors.findFirst({
+    where: and(
+      eq(syncCursors.connectionId, connectionId),
+      eq(syncCursors.resource, resource),
+    ),
+  });
+  return row?.watermarkAt ? row.watermarkAt.toISOString() : undefined;
+}
+
+function maxUpdated(
+  rows: Record<string, unknown>[],
+  fallback: Date | null,
+): Date | null {
+  let max = fallback;
+  for (const row of rows) {
+    const d = asDate(row.updated_at) ?? asDate(row.created_at);
+    if (d && (!max || d > max)) max = d;
+  }
+  return max ?? new Date();
+}
+
 /**
  * Pull official Loyverse resources into Postgres mirrors.
  * AI chat tools must read mirrors only — never call Loyverse in the hot path.
+ * Endpoints: stores, categories, items(+variants), inventory, receipts,
+ * employees, customers, suppliers, payment_types, taxes, shifts.
  */
 export async function pullLoyverseIntoMirrors(params: {
   tenantId: string;
@@ -115,10 +166,18 @@ export async function pullLoyverseIntoMirrors(params: {
 
   const stats: Record<string, number> = {
     stores: 0,
+    categories: 0,
     items: 0,
+    variants: 0,
     inventory: 0,
     receipts: 0,
     receiptLines: 0,
+    employees: 0,
+    customers: 0,
+    suppliers: 0,
+    paymentTypes: 0,
+    taxes: 0,
+    shifts: 0,
   };
 
   try {
@@ -136,253 +195,782 @@ export async function pullLoyverseIntoMirrors(params: {
         .where(eq(posConnections.id, params.connectionId));
     }
 
-    // Incremental watermark for receipts/inventory/items
-    const receiptCursor = await db.query.syncCursors.findFirst({
-      where: and(
-        eq(syncCursors.connectionId, params.connectionId),
-        eq(syncCursors.resource, "receipts"),
-      ),
-    });
-    const updatedAtMin =
-      kind === "incremental" && receiptCursor?.watermarkAt
-        ? receiptCursor.watermarkAt.toISOString()
-        : undefined;
-
-    const storeRows = await loyverseConnector.listAllPages(
-      accessToken,
-      LOYVERSE_PATHS.stores,
-      "stores",
-    );
-    for (const s of storeRows) {
-      const ext = asString(s.id);
-      if (!ext) continue;
-      const id = stableId("store", params.tenantId, ext);
-      const name = asString(s.name) ?? `Tienda ${ext}`;
-      const existing = await db.query.stores.findFirst({
-        where: and(
-          eq(stores.tenantId, params.tenantId),
-          eq(stores.externalRef, ext),
-        ),
-      });
-      if (!existing) {
-        await db.insert(stores).values({
-          id,
-          tenantId: params.tenantId,
-          businessId: LOCAL_BUSINESS_ID,
-          externalRef: ext,
-          name,
+    // --- stores ---
+    {
+      const storeRows = await loyverseConnector.listAllPages(
+        accessToken,
+        LOYVERSE_PATHS.stores,
+        "stores",
+      );
+      for (const s of storeRows) {
+        const ext = asString(s.id);
+        if (!ext) continue;
+        const id = stableId("store", params.tenantId, ext);
+        const name = asString(s.name) ?? `Tienda ${ext}`;
+        const existing = await db.query.stores.findFirst({
+          where: and(
+            eq(stores.tenantId, params.tenantId),
+            eq(stores.externalRef, ext),
+          ),
         });
-      } else {
-        await db
-          .update(stores)
-          .set({ name, updatedAt: new Date() })
-          .where(eq(stores.id, existing.id));
+        if (!existing) {
+          await db.insert(stores).values({
+            id,
+            tenantId: params.tenantId,
+            businessId: LOCAL_BUSINESS_ID,
+            externalRef: ext,
+            name,
+          });
+        } else {
+          await db
+            .update(stores)
+            .set({ name, updatedAt: new Date() })
+            .where(eq(stores.id, existing.id));
+        }
+        stats.stores += 1;
       }
-      stats.stores += 1;
-    }
-    await upsertCursor({
-      tenantId: params.tenantId,
-      connectionId: params.connectionId,
-      resource: "stores",
-      cursor: null,
-      watermarkAt: new Date(),
-      status: "idle",
-    });
-
-    const itemRows = await loyverseConnector.listAllPages(
-      accessToken,
-      LOYVERSE_PATHS.items,
-      "items",
-      updatedAtMin ? { updated_at_min: updatedAtMin } : undefined,
-    );
-    for (const item of itemRows) {
-      const ext = asString(item.id);
-      if (!ext) continue;
-      const id = stableId("item", params.tenantId, ext);
-      const name = asString(item.item_name) ?? asString(item.name);
-      const payload = {
+      await upsertCursor({
         tenantId: params.tenantId,
         connectionId: params.connectionId,
-        externalId: ext,
-        name: name ?? undefined,
-        categoryExternalId: asString(item.category_id) ?? undefined,
-        raw: item,
-        updatedAt: new Date(),
-      };
-      const existing = await db.query.mirroredItems.findFirst({
-        where: and(
-          eq(mirroredItems.tenantId, params.tenantId),
-          eq(mirroredItems.externalId, ext),
-        ),
+        resource: "stores",
+        cursor: null,
+        watermarkAt: new Date(),
+        status: "idle",
       });
-      if (!existing) {
-        await db.insert(mirroredItems).values({ id, ...payload, createdAt: new Date() });
-      } else {
-        await db
-          .update(mirroredItems)
-          .set(payload)
-          .where(eq(mirroredItems.id, existing.id));
-      }
-      stats.items += 1;
     }
-    await upsertCursor({
-      tenantId: params.tenantId,
-      connectionId: params.connectionId,
-      resource: "items",
-      cursor: null,
-      watermarkAt: new Date(),
-      status: "idle",
-    });
 
-    const invRows = await loyverseConnector.listAllPages(
-      accessToken,
-      LOYVERSE_PATHS.inventory,
-      "inventory_levels",
-      updatedAtMin ? { updated_at_min: updatedAtMin } : undefined,
-    );
-    for (const lvl of invRows) {
-      const variantId = asString(lvl.variant_id);
-      const storeId = asString(lvl.store_id);
-      if (!variantId || !storeId) continue;
-      const id = stableId("inv", params.tenantId, variantId, storeId);
-      const inStock =
-        typeof lvl.in_stock === "number"
-          ? Math.trunc(lvl.in_stock)
-          : typeof lvl.in_stock === "string"
-            ? Number.parseInt(lvl.in_stock, 10)
-            : null;
-      const payload = {
-        tenantId: params.tenantId,
-        connectionId: params.connectionId,
-        variantExternalId: variantId,
-        storeExternalId: storeId,
-        inStock: Number.isFinite(inStock as number) ? (inStock as number) : null,
-        updatedAtExternal: asDate(lvl.updated_at),
-        raw: lvl,
-        updatedAt: new Date(),
-      };
-      const existing = await db.query.mirroredInventoryLevels.findFirst({
-        where: and(
-          eq(mirroredInventoryLevels.tenantId, params.tenantId),
-          eq(mirroredInventoryLevels.variantExternalId, variantId),
-          eq(mirroredInventoryLevels.storeExternalId, storeId),
-        ),
-      });
-      if (!existing) {
-        await db.insert(mirroredInventoryLevels).values({ id, ...payload });
-      } else {
-        await db
-          .update(mirroredInventoryLevels)
-          .set(payload)
-          .where(eq(mirroredInventoryLevels.id, existing.id));
-      }
-      stats.inventory += 1;
-    }
-    await upsertCursor({
-      tenantId: params.tenantId,
-      connectionId: params.connectionId,
-      resource: "inventory",
-      cursor: null,
-      watermarkAt: new Date(),
-      status: "idle",
-    });
-
-    let maxReceiptUpdated: Date | null = receiptCursor?.watermarkAt ?? null;
-    // Bound receipt history for backfill (official created_at_min) to save quota/time.
-    const receiptQuery: Record<string, string | undefined> = updatedAtMin
-      ? { updated_at_min: updatedAtMin }
-      : {
-          created_at_min: new Date(
-            Date.now() - 30 * 24 * 60 * 60 * 1000,
-          ).toISOString(),
+    // --- categories (official list: limit/cursor/show_deleted — no updated_at_min) ---
+    {
+      const rows = await loyverseConnector.listAllPages(
+        accessToken,
+        LOYVERSE_PATHS.categories,
+        "categories",
+      );
+      for (const row of rows) {
+        const ext = asString(row.id);
+        if (!ext) continue;
+        const id = stableId("cat", params.tenantId, ext);
+        const payload = {
+          tenantId: params.tenantId,
+          connectionId: params.connectionId,
+          externalId: ext,
+          name: asString(row.name) ?? undefined,
+          color: asString(row.color) ?? undefined,
+          deletedAt: asDate(row.deleted_at),
+          raw: row,
+          updatedAt: new Date(),
         };
-    const receiptRows = await loyverseConnector.listAllPages(
-      accessToken,
-      LOYVERSE_PATHS.receipts,
-      "receipts",
-      receiptQuery,
-      { maxPages: 8 },
-    );
-    for (const receipt of receiptRows) {
-      const ext =
-        asString(receipt.receipt_number) ??
-        asString(receipt.id) ??
-        asString(receipt.receipt_id);
-      if (!ext) continue;
-      const id = stableId("receipt", params.tenantId, ext);
-      const updated = asDate(receipt.updated_at) ?? asDate(receipt.created_at);
-      if (updated && (!maxReceiptUpdated || updated > maxReceiptUpdated)) {
-        maxReceiptUpdated = updated;
+        const existing = await db.query.mirroredCategories.findFirst({
+          where: and(
+            eq(mirroredCategories.tenantId, params.tenantId),
+            eq(mirroredCategories.externalId, ext),
+          ),
+        });
+        if (!existing) {
+          await db
+            .insert(mirroredCategories)
+            .values({ id, ...payload, createdAt: new Date() });
+        } else {
+          await db
+            .update(mirroredCategories)
+            .set(payload)
+            .where(eq(mirroredCategories.id, existing.id));
+        }
+        stats.categories += 1;
       }
-      const total =
-        asNumberString(
-          (receipt.total_money as { amount?: unknown } | undefined)?.amount,
-        ) ?? asNumberString(receipt.total_money);
-      const payload = {
+      await upsertCursor({
         tenantId: params.tenantId,
         connectionId: params.connectionId,
-        externalId: ext,
-        receiptNumber: asString(receipt.receipt_number) ?? ext,
-        storeExternalId: asString(receipt.store_id) ?? undefined,
-        totalMoney: total ?? undefined,
-        receiptDate: asDate(receipt.receipt_date) ?? asDate(receipt.created_at),
-        raw: receipt,
-        updatedAt: new Date(),
-      };
-      const existing = await db.query.mirroredReceipts.findFirst({
+        resource: "categories",
+        cursor: null,
+        watermarkAt: maxUpdated(rows, null),
+        status: "idle",
+      });
+    }
+
+    // --- items (+ nested variants) ---
+    {
+      const updatedAtMin = await resourceWatermark(
+        params.connectionId,
+        "items",
+        kind,
+      );
+      const itemRows = await loyverseConnector.listAllPages(
+        accessToken,
+        LOYVERSE_PATHS.items,
+        "items",
+        updatedAtMin ? { updated_at_min: updatedAtMin } : undefined,
+      );
+      for (const item of itemRows) {
+        const ext = asString(item.id);
+        if (!ext) continue;
+        const id = stableId("item", params.tenantId, ext);
+        const name = asString(item.item_name) ?? asString(item.name);
+        const payload = {
+          tenantId: params.tenantId,
+          connectionId: params.connectionId,
+          externalId: ext,
+          name: name ?? undefined,
+          description: asString(item.description) ?? undefined,
+          categoryExternalId: asString(item.category_id) ?? undefined,
+          trackStock: asBool(item.track_stock) ?? undefined,
+          deletedAt: asDate(item.deleted_at),
+          raw: item,
+          updatedAt: new Date(),
+        };
+        const existing = await db.query.mirroredItems.findFirst({
+          where: and(
+            eq(mirroredItems.tenantId, params.tenantId),
+            eq(mirroredItems.externalId, ext),
+          ),
+        });
+        if (!existing) {
+          await db
+            .insert(mirroredItems)
+            .values({ id, ...payload, createdAt: new Date() });
+        } else {
+          await db
+            .update(mirroredItems)
+            .set(payload)
+            .where(eq(mirroredItems.id, existing.id));
+        }
+        stats.items += 1;
+
+        const variants = Array.isArray(item.variants)
+          ? (item.variants as Record<string, unknown>[])
+          : [];
+        for (const v of variants) {
+          const vExt = asString(v.variant_id) ?? asString(v.id);
+          if (!vExt) continue;
+          const vid = stableId("variant", params.tenantId, vExt);
+          const vPayload = {
+            tenantId: params.tenantId,
+            connectionId: params.connectionId,
+            externalId: vExt,
+            itemExternalId: asString(v.item_id) ?? ext,
+            sku: asString(v.sku) ?? undefined,
+            barcode: asString(v.barcode) ?? undefined,
+            price: asNumberString(v.default_price) ?? asNumberString(v.price),
+            cost: asNumberString(v.cost),
+            option1Value: asString(v.option1_value) ?? undefined,
+            option2Value: asString(v.option2_value) ?? undefined,
+            option3Value: asString(v.option3_value) ?? undefined,
+            deletedAt: asDate(v.deleted_at),
+            raw: v,
+            updatedAt: new Date(),
+          };
+          const vExisting = await db.query.mirroredVariants.findFirst({
+            where: and(
+              eq(mirroredVariants.tenantId, params.tenantId),
+              eq(mirroredVariants.externalId, vExt),
+            ),
+          });
+          if (!vExisting) {
+            await db
+              .insert(mirroredVariants)
+              .values({ id: vid, ...vPayload, createdAt: new Date() });
+          } else {
+            await db
+              .update(mirroredVariants)
+              .set(vPayload)
+              .where(eq(mirroredVariants.id, vExisting.id));
+          }
+          stats.variants += 1;
+        }
+      }
+      await upsertCursor({
+        tenantId: params.tenantId,
+        connectionId: params.connectionId,
+        resource: "items",
+        cursor: null,
+        watermarkAt: maxUpdated(itemRows, null),
+        status: "idle",
+      });
+    }
+
+    // --- variants endpoint (official /variants) for completeness ---
+    {
+      const updatedAtMin = await resourceWatermark(
+        params.connectionId,
+        "variants",
+        kind,
+      );
+      const rows = await loyverseConnector.listAllPages(
+        accessToken,
+        LOYVERSE_PATHS.variants,
+        "variants",
+        updatedAtMin ? { updated_at_min: updatedAtMin } : undefined,
+      );
+      for (const v of rows) {
+        const vExt = asString(v.variant_id) ?? asString(v.id);
+        if (!vExt) continue;
+        const vid = stableId("variant", params.tenantId, vExt);
+        const vPayload = {
+          tenantId: params.tenantId,
+          connectionId: params.connectionId,
+          externalId: vExt,
+          itemExternalId: asString(v.item_id) ?? undefined,
+          sku: asString(v.sku) ?? undefined,
+          barcode: asString(v.barcode) ?? undefined,
+          price: asNumberString(v.default_price) ?? asNumberString(v.price),
+          cost: asNumberString(v.cost),
+          option1Value: asString(v.option1_value) ?? undefined,
+          option2Value: asString(v.option2_value) ?? undefined,
+          option3Value: asString(v.option3_value) ?? undefined,
+          deletedAt: asDate(v.deleted_at),
+          raw: v,
+          updatedAt: new Date(),
+        };
+        const vExisting = await db.query.mirroredVariants.findFirst({
+          where: and(
+            eq(mirroredVariants.tenantId, params.tenantId),
+            eq(mirroredVariants.externalId, vExt),
+          ),
+        });
+        if (!vExisting) {
+          await db
+            .insert(mirroredVariants)
+            .values({ id: vid, ...vPayload, createdAt: new Date() });
+          stats.variants += 1;
+        } else {
+          await db
+            .update(mirroredVariants)
+            .set(vPayload)
+            .where(eq(mirroredVariants.id, vExisting.id));
+          stats.variants += 1;
+        }
+      }
+      await upsertCursor({
+        tenantId: params.tenantId,
+        connectionId: params.connectionId,
+        resource: "variants",
+        cursor: null,
+        watermarkAt: maxUpdated(rows, null),
+        status: "idle",
+      });
+    }
+
+    // --- inventory ---
+    {
+      const updatedAtMin = await resourceWatermark(
+        params.connectionId,
+        "inventory",
+        kind,
+      );
+      const invRows = await loyverseConnector.listAllPages(
+        accessToken,
+        LOYVERSE_PATHS.inventory,
+        "inventory_levels",
+        updatedAtMin ? { updated_at_min: updatedAtMin } : undefined,
+      );
+      for (const lvl of invRows) {
+        const variantId = asString(lvl.variant_id);
+        const storeId = asString(lvl.store_id);
+        if (!variantId || !storeId) continue;
+        const id = stableId("inv", params.tenantId, variantId, storeId);
+        const inStock = asInt(lvl.in_stock);
+        const payload = {
+          tenantId: params.tenantId,
+          connectionId: params.connectionId,
+          variantExternalId: variantId,
+          storeExternalId: storeId,
+          inStock,
+          updatedAtExternal: asDate(lvl.updated_at),
+          raw: lvl,
+          updatedAt: new Date(),
+        };
+        const existing = await db.query.mirroredInventoryLevels.findFirst({
+          where: and(
+            eq(mirroredInventoryLevels.tenantId, params.tenantId),
+            eq(mirroredInventoryLevels.variantExternalId, variantId),
+            eq(mirroredInventoryLevels.storeExternalId, storeId),
+          ),
+        });
+        if (!existing) {
+          await db.insert(mirroredInventoryLevels).values({ id, ...payload });
+        } else {
+          await db
+            .update(mirroredInventoryLevels)
+            .set(payload)
+            .where(eq(mirroredInventoryLevels.id, existing.id));
+        }
+        stats.inventory += 1;
+      }
+      await upsertCursor({
+        tenantId: params.tenantId,
+        connectionId: params.connectionId,
+        resource: "inventory",
+        cursor: null,
+        watermarkAt: maxUpdated(invRows, null),
+        status: "idle",
+      });
+    }
+
+    // --- employees ---
+    {
+      const updatedAtMin = await resourceWatermark(
+        params.connectionId,
+        "employees",
+        kind,
+      );
+      const rows = await loyverseConnector.listAllPages(
+        accessToken,
+        LOYVERSE_PATHS.employees,
+        "employees",
+        updatedAtMin ? { updated_at_min: updatedAtMin } : undefined,
+      );
+      for (const row of rows) {
+        const ext = asString(row.id);
+        if (!ext) continue;
+        const id = stableId("emp", params.tenantId, ext);
+        const storeIds = Array.isArray(row.stores)
+          ? (row.stores as unknown[]).filter(
+              (s): s is string => typeof s === "string",
+            )
+          : [];
+        const payload = {
+          tenantId: params.tenantId,
+          connectionId: params.connectionId,
+          externalId: ext,
+          name: asString(row.name) ?? undefined,
+          email: asString(row.email) ?? undefined,
+          phoneNumber: asString(row.phone_number) ?? undefined,
+          isOwner: asBool(row.is_owner) ?? undefined,
+          storeExternalIds: storeIds,
+          deletedAt: asDate(row.deleted_at),
+          raw: row,
+          updatedAt: new Date(),
+        };
+        const existing = await db.query.mirroredEmployees.findFirst({
+          where: and(
+            eq(mirroredEmployees.tenantId, params.tenantId),
+            eq(mirroredEmployees.externalId, ext),
+          ),
+        });
+        if (!existing) {
+          await db
+            .insert(mirroredEmployees)
+            .values({ id, ...payload, createdAt: new Date() });
+        } else {
+          await db
+            .update(mirroredEmployees)
+            .set(payload)
+            .where(eq(mirroredEmployees.id, existing.id));
+        }
+        stats.employees += 1;
+      }
+      await upsertCursor({
+        tenantId: params.tenantId,
+        connectionId: params.connectionId,
+        resource: "employees",
+        cursor: null,
+        watermarkAt: maxUpdated(rows, null),
+        status: "idle",
+      });
+    }
+
+    // --- customers ---
+    {
+      const updatedAtMin = await resourceWatermark(
+        params.connectionId,
+        "customers",
+        kind,
+      );
+      const rows = await loyverseConnector.listAllPages(
+        accessToken,
+        LOYVERSE_PATHS.customers,
+        "customers",
+        updatedAtMin ? { updated_at_min: updatedAtMin } : undefined,
+        { maxPages: 40 },
+      );
+      for (const row of rows) {
+        const ext = asString(row.id);
+        if (!ext) continue;
+        const id = stableId("cust", params.tenantId, ext);
+        const payload = {
+          tenantId: params.tenantId,
+          connectionId: params.connectionId,
+          externalId: ext,
+          name: asString(row.name) ?? undefined,
+          email: asString(row.email) ?? undefined,
+          phoneNumber: asString(row.phone_number) ?? undefined,
+          customerCode: asString(row.customer_code) ?? undefined,
+          totalVisits: asInt(row.total_visits),
+          totalSpent: asNumberString(row.total_spent) ?? undefined,
+          totalPoints: asNumberString(row.total_points) ?? undefined,
+          deletedAt: asDate(row.deleted_at),
+          raw: row,
+          updatedAt: new Date(),
+        };
+        const existing = await db.query.mirroredCustomers.findFirst({
+          where: and(
+            eq(mirroredCustomers.tenantId, params.tenantId),
+            eq(mirroredCustomers.externalId, ext),
+          ),
+        });
+        if (!existing) {
+          await db
+            .insert(mirroredCustomers)
+            .values({ id, ...payload, createdAt: new Date() });
+        } else {
+          await db
+            .update(mirroredCustomers)
+            .set(payload)
+            .where(eq(mirroredCustomers.id, existing.id));
+        }
+        stats.customers += 1;
+      }
+      await upsertCursor({
+        tenantId: params.tenantId,
+        connectionId: params.connectionId,
+        resource: "customers",
+        cursor: null,
+        watermarkAt: maxUpdated(rows, null),
+        status: "idle",
+      });
+    }
+
+    // --- suppliers ---
+    {
+      const updatedAtMin = await resourceWatermark(
+        params.connectionId,
+        "suppliers",
+        kind,
+      );
+      const rows = await loyverseConnector.listAllPages(
+        accessToken,
+        LOYVERSE_PATHS.suppliers,
+        "suppliers",
+        updatedAtMin ? { updated_at_min: updatedAtMin } : undefined,
+      );
+      for (const row of rows) {
+        const ext = asString(row.id);
+        if (!ext) continue;
+        const id = stableId("sup", params.tenantId, ext);
+        const payload = {
+          tenantId: params.tenantId,
+          connectionId: params.connectionId,
+          externalId: ext,
+          name: asString(row.name) ?? undefined,
+          contact: asString(row.contact) ?? undefined,
+          email: asString(row.email) ?? undefined,
+          phoneNumber: asString(row.phone_number) ?? undefined,
+          deletedAt: asDate(row.deleted_at),
+          raw: row,
+          updatedAt: new Date(),
+        };
+        const existing = await db.query.mirroredSuppliers.findFirst({
+          where: and(
+            eq(mirroredSuppliers.tenantId, params.tenantId),
+            eq(mirroredSuppliers.externalId, ext),
+          ),
+        });
+        if (!existing) {
+          await db
+            .insert(mirroredSuppliers)
+            .values({ id, ...payload, createdAt: new Date() });
+        } else {
+          await db
+            .update(mirroredSuppliers)
+            .set(payload)
+            .where(eq(mirroredSuppliers.id, existing.id));
+        }
+        stats.suppliers += 1;
+      }
+      await upsertCursor({
+        tenantId: params.tenantId,
+        connectionId: params.connectionId,
+        resource: "suppliers",
+        cursor: null,
+        watermarkAt: maxUpdated(rows, null),
+        status: "idle",
+      });
+    }
+
+    // --- payment_types ---
+    {
+      const updatedAtMin = await resourceWatermark(
+        params.connectionId,
+        "payment_types",
+        kind,
+      );
+      const rows = await loyverseConnector.listAllPages(
+        accessToken,
+        LOYVERSE_PATHS.paymentTypes,
+        "payment_types",
+        updatedAtMin ? { updated_at_min: updatedAtMin } : undefined,
+      );
+      for (const row of rows) {
+        const ext = asString(row.id);
+        if (!ext) continue;
+        const id = stableId("pay", params.tenantId, ext);
+        const payload = {
+          tenantId: params.tenantId,
+          connectionId: params.connectionId,
+          externalId: ext,
+          name: asString(row.name) ?? undefined,
+          type: asString(row.type) ?? undefined,
+          deletedAt: asDate(row.deleted_at),
+          raw: row,
+          updatedAt: new Date(),
+        };
+        const existing = await db.query.mirroredPaymentTypes.findFirst({
+          where: and(
+            eq(mirroredPaymentTypes.tenantId, params.tenantId),
+            eq(mirroredPaymentTypes.externalId, ext),
+          ),
+        });
+        if (!existing) {
+          await db
+            .insert(mirroredPaymentTypes)
+            .values({ id, ...payload, createdAt: new Date() });
+        } else {
+          await db
+            .update(mirroredPaymentTypes)
+            .set(payload)
+            .where(eq(mirroredPaymentTypes.id, existing.id));
+        }
+        stats.paymentTypes += 1;
+      }
+      await upsertCursor({
+        tenantId: params.tenantId,
+        connectionId: params.connectionId,
+        resource: "payment_types",
+        cursor: null,
+        watermarkAt: maxUpdated(rows, null),
+        status: "idle",
+      });
+    }
+
+    // --- taxes ---
+    {
+      const updatedAtMin = await resourceWatermark(
+        params.connectionId,
+        "taxes",
+        kind,
+      );
+      const rows = await loyverseConnector.listAllPages(
+        accessToken,
+        LOYVERSE_PATHS.taxes,
+        "taxes",
+        updatedAtMin ? { updated_at_min: updatedAtMin } : undefined,
+      );
+      for (const row of rows) {
+        const ext = asString(row.id);
+        if (!ext) continue;
+        const id = stableId("tax", params.tenantId, ext);
+        const payload = {
+          tenantId: params.tenantId,
+          connectionId: params.connectionId,
+          externalId: ext,
+          name: asString(row.name) ?? undefined,
+          type: asString(row.type) ?? undefined,
+          rate: asNumberString(row.rate) ?? undefined,
+          deletedAt: asDate(row.deleted_at),
+          raw: row,
+          updatedAt: new Date(),
+        };
+        const existing = await db.query.mirroredTaxes.findFirst({
+          where: and(
+            eq(mirroredTaxes.tenantId, params.tenantId),
+            eq(mirroredTaxes.externalId, ext),
+          ),
+        });
+        if (!existing) {
+          await db
+            .insert(mirroredTaxes)
+            .values({ id, ...payload, createdAt: new Date() });
+        } else {
+          await db
+            .update(mirroredTaxes)
+            .set(payload)
+            .where(eq(mirroredTaxes.id, existing.id));
+        }
+        stats.taxes += 1;
+      }
+      await upsertCursor({
+        tenantId: params.tenantId,
+        connectionId: params.connectionId,
+        resource: "taxes",
+        cursor: null,
+        watermarkAt: maxUpdated(rows, null),
+        status: "idle",
+      });
+    }
+
+    // --- shifts ---
+    {
+      const updatedAtMin = await resourceWatermark(
+        params.connectionId,
+        "shifts",
+        kind,
+      );
+      const rows = await loyverseConnector.listAllPages(
+        accessToken,
+        LOYVERSE_PATHS.shifts,
+        "shifts",
+        updatedAtMin
+          ? { created_at_min: updatedAtMin }
+          : {
+              created_at_min: new Date(
+                Date.now() - 30 * 24 * 60 * 60 * 1000,
+              ).toISOString(),
+            },
+        { maxPages: 8 },
+      );
+      for (const row of rows) {
+        const ext = asString(row.id);
+        if (!ext) continue;
+        const id = stableId("shift", params.tenantId, ext);
+        const payload = {
+          tenantId: params.tenantId,
+          connectionId: params.connectionId,
+          externalId: ext,
+          storeExternalId: asString(row.store_id) ?? undefined,
+          employeeExternalId: asString(row.employee_id) ?? undefined,
+          openedAt: asDate(row.opened_at) ?? asDate(row.created_at),
+          closedAt: asDate(row.closed_at),
+          raw: row,
+          updatedAt: new Date(),
+        };
+        const existing = await db.query.mirroredShifts.findFirst({
+          where: and(
+            eq(mirroredShifts.tenantId, params.tenantId),
+            eq(mirroredShifts.externalId, ext),
+          ),
+        });
+        if (!existing) {
+          await db
+            .insert(mirroredShifts)
+            .values({ id, ...payload, createdAt: new Date() });
+        } else {
+          await db
+            .update(mirroredShifts)
+            .set(payload)
+            .where(eq(mirroredShifts.id, existing.id));
+        }
+        stats.shifts += 1;
+      }
+      await upsertCursor({
+        tenantId: params.tenantId,
+        connectionId: params.connectionId,
+        resource: "shifts",
+        cursor: null,
+        watermarkAt: maxUpdated(rows, null),
+        status: "idle",
+      });
+    }
+
+    // --- receipts ---
+    {
+      const receiptCursor = await db.query.syncCursors.findFirst({
         where: and(
-          eq(mirroredReceipts.tenantId, params.tenantId),
-          eq(mirroredReceipts.externalId, ext),
+          eq(syncCursors.connectionId, params.connectionId),
+          eq(syncCursors.resource, "receipts"),
         ),
       });
-      if (!existing) {
-        await db
-          .insert(mirroredReceipts)
-          .values({ id, ...payload, createdAt: new Date() });
-      } else {
-        await db
-          .update(mirroredReceipts)
-          .set(payload)
-          .where(eq(mirroredReceipts.id, existing.id));
-        // replace lines on update
-        await db
-          .delete(mirroredReceiptLines)
-          .where(eq(mirroredReceiptLines.receiptId, existing.id));
-      }
-      stats.receipts += 1;
-
-      const lineItems = Array.isArray(receipt.line_items)
-        ? (receipt.line_items as Record<string, unknown>[])
-        : [];
-      for (const [idx, line] of lineItems.entries()) {
-        const lineId = stableId("rline", params.tenantId, ext, String(idx));
-        await db.insert(mirroredReceiptLines).values({
-          id: lineId,
+      const updatedAtMin =
+        kind === "incremental" && receiptCursor?.watermarkAt
+          ? receiptCursor.watermarkAt.toISOString()
+          : undefined;
+      let maxReceiptUpdated: Date | null = receiptCursor?.watermarkAt ?? null;
+      const receiptQuery: Record<string, string | undefined> = updatedAtMin
+        ? { updated_at_min: updatedAtMin }
+        : {
+            created_at_min: new Date(
+              Date.now() - 30 * 24 * 60 * 60 * 1000,
+            ).toISOString(),
+          };
+      const receiptRows = await loyverseConnector.listAllPages(
+        accessToken,
+        LOYVERSE_PATHS.receipts,
+        "receipts",
+        receiptQuery,
+        { maxPages: 8 },
+      );
+      for (const receipt of receiptRows) {
+        const ext =
+          asString(receipt.receipt_number) ??
+          asString(receipt.id) ??
+          asString(receipt.receipt_id);
+        if (!ext) continue;
+        const id = stableId("receipt", params.tenantId, ext);
+        const updated =
+          asDate(receipt.updated_at) ?? asDate(receipt.created_at);
+        if (updated && (!maxReceiptUpdated || updated > maxReceiptUpdated)) {
+          maxReceiptUpdated = updated;
+        }
+        const total =
+          asNumberString(
+            (receipt.total_money as { amount?: unknown } | undefined)?.amount,
+          ) ?? asNumberString(receipt.total_money);
+        const payload = {
           tenantId: params.tenantId,
-          receiptId: existing?.id ?? id,
-          externalItemId: asString(line.item_id) ?? undefined,
-          externalVariantId: asString(line.variant_id) ?? undefined,
-          sku: asString(line.sku) ?? undefined,
-          name: asString(line.item_name) ?? asString(line.name) ?? undefined,
-          quantity: asNumberString(line.quantity) ?? undefined,
-          price:
-            asNumberString(
-              (line.price as number | undefined) ??
-                (line.total_money as { amount?: unknown } | undefined)?.amount,
-            ) ?? undefined,
-          raw: line,
+          connectionId: params.connectionId,
+          externalId: ext,
+          receiptNumber: asString(receipt.receipt_number) ?? ext,
+          storeExternalId: asString(receipt.store_id) ?? undefined,
+          totalMoney: total ?? undefined,
+          receiptDate:
+            asDate(receipt.receipt_date) ?? asDate(receipt.created_at),
+          raw: receipt,
+          updatedAt: new Date(),
+        };
+        const existing = await db.query.mirroredReceipts.findFirst({
+          where: and(
+            eq(mirroredReceipts.tenantId, params.tenantId),
+            eq(mirroredReceipts.externalId, ext),
+          ),
         });
-        stats.receiptLines += 1;
+        if (!existing) {
+          await db
+            .insert(mirroredReceipts)
+            .values({ id, ...payload, createdAt: new Date() });
+        } else {
+          await db
+            .update(mirroredReceipts)
+            .set(payload)
+            .where(eq(mirroredReceipts.id, existing.id));
+          await db
+            .delete(mirroredReceiptLines)
+            .where(eq(mirroredReceiptLines.receiptId, existing.id));
+        }
+        stats.receipts += 1;
+
+        const lineItems = Array.isArray(receipt.line_items)
+          ? (receipt.line_items as Record<string, unknown>[])
+          : [];
+        for (const [idx, line] of lineItems.entries()) {
+          const lineId = stableId("rline", params.tenantId, ext, String(idx));
+          await db.insert(mirroredReceiptLines).values({
+            id: lineId,
+            tenantId: params.tenantId,
+            receiptId: existing?.id ?? id,
+            externalItemId: asString(line.item_id) ?? undefined,
+            externalVariantId: asString(line.variant_id) ?? undefined,
+            sku: asString(line.sku) ?? undefined,
+            name: asString(line.item_name) ?? asString(line.name) ?? undefined,
+            quantity: asNumberString(line.quantity) ?? undefined,
+            price:
+              asNumberString(
+                (line.price as number | undefined) ??
+                  (line.total_money as { amount?: unknown } | undefined)
+                    ?.amount,
+              ) ?? undefined,
+            raw: line,
+          });
+          stats.receiptLines += 1;
+        }
       }
+      await upsertCursor({
+        tenantId: params.tenantId,
+        connectionId: params.connectionId,
+        resource: "receipts",
+        cursor: null,
+        watermarkAt: maxReceiptUpdated ?? new Date(),
+        status: "idle",
+      });
     }
-    await upsertCursor({
-      tenantId: params.tenantId,
-      connectionId: params.connectionId,
-      resource: "receipts",
-      cursor: null,
-      watermarkAt: maxReceiptUpdated ?? new Date(),
-      status: "idle",
-    });
 
     await db
       .update(posConnections)

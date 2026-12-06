@@ -28,9 +28,39 @@ export default function SettingsPage() {
         </div>
       </section>
 
+      <section className="mt-8 space-y-3">
+        <h2 className="text-sm font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
+          Administración
+        </h2>
+        <div className="flex items-center justify-between gap-4 border-b border-[var(--border)] py-4">
+          <div>
+            <p className="font-medium">Usuarios</p>
+            <p className="text-sm text-[var(--muted-foreground)]">
+              Invitar / crear cuentas (sin registro público)
+            </p>
+          </div>
+          <Button asChild variant="outline">
+            <Link href="/usuarios">Abrir</Link>
+          </Button>
+        </div>
+        <div className="flex items-center justify-between gap-4 border-b border-[var(--border)] py-4">
+          <div>
+            <p className="font-medium">Datos manuales</p>
+            <p className="text-sm text-[var(--muted-foreground)]">
+              Notas y hechos fuera de Loyverse
+            </p>
+          </div>
+          <Button asChild variant="outline">
+            <Link href="/datos-manuales">Abrir</Link>
+          </Button>
+        </div>
+      </section>
+
       <section className="mt-8 space-y-2 text-sm text-[var(--muted-foreground)]">
         <p>Roles MVP: Owner, Admin, Accountant, Manager, Cashier, Custom.</p>
-        <p>Auth: Better Auth (email/contraseña).</p>
+        <p>
+          Auth: Better Auth (email/contraseña). Registro público desactivado.
+        </p>
       </section>
     </div>
   );

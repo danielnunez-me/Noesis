@@ -96,6 +96,24 @@ export const ERP_MODULES: ErpModule[] = [
     href: "/settings/integraciones",
   },
   {
+    slug: "usuarios",
+    name: "Usuarios",
+    short: "Equipo de la app",
+    description:
+      "Gestiona quién puede entrar a NOESIS. Solo Owner/Admin crean usuarios (sin registro público).",
+    agent: "usuarios",
+    href: "/usuarios",
+  },
+  {
+    slug: "datos-manuales",
+    name: "Datos manuales",
+    short: "Fuera de POS",
+    description:
+      "Notas y hechos del negocio que no vienen de Loyverse. El chat puede consultarlos.",
+    agent: "datos-manuales",
+    href: "/datos-manuales",
+  },
+  {
     slug: "chat",
     name: "Chat",
     short: "Asistente general",
@@ -110,6 +128,21 @@ export function getModuleBySlug(slug: string): ErpModule | undefined {
   return ERP_MODULES.find((m) => m.slug === slug);
 }
 
+/**
+ * Resolve the ERP module for a chat agent id.
+ * Prefer the chat entry for `general`, then slug===agent, then domain hubs
+ * (no secondary href) so settings tiles never steal general/module chat.
+ */
 export function getModuleByAgent(agent: string): ErpModule | undefined {
-  return ERP_MODULES.find((m) => m.agent === agent);
+  const key = agent.trim() || "general";
+  if (key === "general") {
+    return (
+      ERP_MODULES.find((m) => m.slug === "chat") ??
+      ERP_MODULES.find((m) => m.agent === "general")
+    );
+  }
+  const bySlug = ERP_MODULES.find((m) => m.slug === key && m.agent === key);
+  if (bySlug) return bySlug;
+  const matches = ERP_MODULES.filter((m) => m.agent === key);
+  return matches.find((m) => !m.href) ?? matches[0];
 }
