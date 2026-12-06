@@ -3,14 +3,14 @@
 Super Intelligence for Business — multi-tenant ERP with conversational AI and Loyverse POS as the first integration.
 
 **Hosting:** Coolify (Docker) — not Vercel.  
-**Phase 1 scaffold:** foundation only (auth, schema, Loyverse/AI stubs, ES UI shell). Not the full MVP.
+**Phase 2:** Auth gate (no public register), extended Loyverse mirrors + incremental sync, Spanish nav, per-module persisted chat.
 
 ## Stack (locked)
 
 | Layer | Choice |
 | --- | --- |
 | App | Next.js App Router + TypeScript |
-| Auth | Better Auth (email/password MVP) |
+| Auth | Better Auth (email/password; **sign-up público desactivado**) |
 | DB | Postgres + Drizzle (tenant_id + RLS-ready) |
 | Jobs | Redis + BullMQ |
 | AI | Vercel AI SDK + Google Gemini |
@@ -24,15 +24,17 @@ Architecture notes (project store): `docs/noesis-architecture.md`, `plans/noesis
 ```text
 src/
   app/                  # App Router (UI ES + API routes)
-  components/           # Shell + UI primitives
-  lib/                  # db, auth, env, crypto, queue
+  components/           # Shell + chat + UI primitives
+  lib/                  # db, auth, env, crypto, queue, nav
   modules/              # Clean modular boundaries
     tenancy/ rbac/ audit/
     integrations/pos-core/  # PosConnector contract
     integrations/loyverse/  # OAuth, encrypt, official paths
-    sync/jobs/              # BullMQ job stubs
-    ai/                     # Gemini tool placeholders
+    sync/                   # pull into Postgres mirrors
+    ai/                     # Gemini tools (mirrors only)
   worker/               # BullMQ consumer process
+scripts/
+  bootstrap-owner.ts    # First Owner when DB has zero users
 drizzle/                # Migrations / RLS stubs
 Dockerfile              # web
 Dockerfile.worker       # worker
@@ -47,6 +49,7 @@ cp .env.example .env
 docker compose up -d postgres redis
 npm install
 npm run db:push          # applies Drizzle schema (needs DATABASE_URL → localhost)
+npm run bootstrap:owner -- --email owner@example.com --password '********' --name "Dueño"
 npm run dev              # web :3000
 npm run worker           # sync worker (separate terminal)
 ```
@@ -57,10 +60,18 @@ Or full stack:
 cp .env.example .env
 # set secrets in .env
 docker compose up --build
+# then exec bootstrap:owner once against the app container / DB
 ```
 
-Open http://localhost:3000 → redirects to `/inicio` (cuadrícula de módulos ERP).
-Chat: `/chat` o `/chat?agent=ventas` (y similares) desde el hub de cada módulo.
+Open http://localhost:3000 → redirects to `/login` until you authenticate, then `/inicio`.
+
+## Auth (invite-only)
+
+- Better Auth email/password with **`disableSignUp: true`** (no public `/register`).
+- Middleware requires a session cookie for app pages (`/inicio`, `/chat`, `/usuarios`, …).
+- **First Owner:** `npm run bootstrap:owner` (or `POST /api/admin/bootstrap` with `X-Bootstrap-Token` = `BOOTSTRAP_TOKEN` when the user table is empty).
+- Later users: **Usuarios** UI / `POST /api/admin/users` — requires permission `members.manage` (Owner/Admin).
+- Document roles: Owner · Admin · Accountant · Manager · Cashier · Custom.
 
 ## Coolify
 
@@ -70,6 +81,11 @@ Chat: `/chat` o `/chat?agent=ventas` (y similares) desde el hub de cada módulo.
    - `https://<domain>/api/integrations/loyverse/oauth/callback`
    - `https://<domain>/api/webhooks/loyverse`
 4. Run migrations (`npm run db:push` or `db:migrate`) against the Coolify Postgres URL once.
+5. Bootstrap the first Owner once (Coolify one-shot command / exec):
+
+```bash
+npm run bootstrap:owner -- --email you@biz.com --password '********' --name "Dueño"
+```
 
 ### Secrets (Coolify env / `.env` — never commit)
 
@@ -84,54 +100,28 @@ Gemini and Loyverse credentials are **only** configured via Coolify environment 
 | `BETTER_AUTH_SECRET` | Better Auth session secret |
 | `TOKEN_ENCRYPTION_KEY` | AES-256-GCM for Loyverse tokens at rest |
 | `DATABASE_URL` / `REDIS_URL` | Postgres + Redis on Coolify |
+| `BOOTSTRAP_TOKEN` | Optional HTTP one-shot Owner bootstrap |
 
-## Required env vars
+## Loyverse sync (official API only)
 
-See `.env.example`. Summary:
-
-| Variable | Required to build? | Required at runtime |
-| --- | --- | --- |
-| `DATABASE_URL` | No | Yes (auth/DB) |
-| `REDIS_URL` | No | Yes (worker/queues) |
-| `BETTER_AUTH_SECRET` | No | Yes |
-| `BETTER_AUTH_URL` / `APP_URL` | No | Yes |
-| `TOKEN_ENCRYPTION_KEY` | No | Yes (Loyverse connect) |
-| `GOOGLE_GENERATIVE_AI_API_KEY` | No | Chat live answers |
-| `LOYVERSE_CLIENT_ID` / `SECRET` | No | OAuth connect |
-
-**No secrets in git.** Build succeeds without Loyverse/Gemini credentials; chat/OAuth return clear “not connected” / 503 stubs.
-
-## Auth
-
-- Better Auth with **email/password** (pragmatic MVP).
-- Handlers: `/api/auth/[...all]`
-- UI: `/login`, `/register`
-
-## Loyverse module
-
-- Official base: `https://api.loyverse.com/v1.0`
-- OAuth start/callback stubs under `/api/integrations/loyverse/oauth/*`
-- Tokens encrypted AES-256-GCM (`TOKEN_ENCRYPTION_KEY`) — never sent to the browser
-- Webhook stub verifies `X-Loyverse-Signature` (HMAC-SHA1 hex) per official docs
-- Sync jobs: queue `loyverse-sync` (`backfill` / `incremental` / `reconcile` / `webhook-event`)
+- Base: `https://api.loyverse.com/v1.0` — paths from OpenAPI (`LOYVERSE_PATHS`).
+- Mirrors pulled: stores, categories, items (+ nested variants), `/variants`, inventory, receipts (+ lines), employees, customers, suppliers, payment_types, taxes, shifts.
+- Per-resource **incremental watermarks** in `sync_cursors` (`updated_at_min` / `created_at_min` where the official docs allow).
+- Chat tools (`query_sales`, `query_inventory`, `query_products`, `query_customers`, `query_employees`, `query_suppliers`, `query_manual_entries`, `sync_status`) read **Postgres only**.
+- Loyverse HTTP only during sync / webhook / manual `POST /api/integrations/loyverse/sync`.
 
 ## UI (Spanish)
 
-- **Home:** `/inicio` — responsive grid of ERP modules/agents (Inventario, Contabilidad, Empleados, Clientes, Ventas, Productos, Compras, Gastos, Reportes, Integraciones, Chat).
-- **Module hub:** `/modulos/[slug]` — short description + CTA «Abrir chat» → `/chat?agent=…`.
-- **Shell:** desktop sidebar + mobile top bar / drawer. Brand NOESIS is the primary signal on home.
+- **Nav:** Inicio, Chat, Usuarios, Datos manuales, Integraciones, Ajustes.
+- **Home:** `/inicio` — grid de módulos ERP.
+- **Per-module chat:** `/chat?agent=ventas` (etc.) — historial persistido, borrar, exportar JSON, prompts sugeridos, scroll al final.
+- **Usuarios / Datos manuales:** páginas dedicadas en el menú.
 
-## AI chat + quota economy
+## AI chat
 
 - Default model: `gemini-3.1-pro-preview` (override `GEMINI_MODEL`)
-- `POST /api/chat` — Gemini via AI SDK; optional `agent`; local PAT demo uses tenant `tenant_local_pat`
-- Tools `query_sales` / `query_inventory` / `sync_status` read **Postgres mirrors only** (never Loyverse in the hot path)
-- Loyverse HTTP only during sync / webhook / manual `POST /api/integrations/loyverse/sync`
-- Local PAT: set `LOYVERSE_ACCESS_TOKEN`, then sync into mirrors (BullMQ worker or `?mode=inline`)
-
-## Roles (MVP)
-
-Owner · Admin · Accountant · Manager · Cashier · Custom
+- `POST /api/chat` — requiere sesión; Gemini + tools sobre mirrors
+- Conversaciones: `conversations.module_agent` + `messages` en Postgres
 
 ## Scripts
 
@@ -141,9 +131,9 @@ Owner · Admin · Accountant · Manager · Cashier · Custom
 | `npm run build` / `start` | Production web |
 | `npm run worker` | BullMQ worker |
 | `npm run db:push` | Push Drizzle schema |
-| `npm run db:generate` | Generate migrations |
+| `npm run bootstrap:owner` | First Owner when DB empty |
 | `npm run lint` | ESLint |
 
 ## Tenancy
 
-MVP: **1 tenant = 1 business**. Every business table carries `tenant_id`. RLS policy stub lives in `drizzle/rls_ready.stub.sql`; app must set `app.tenant_id` before enabling policies. Schema SQL: `drizzle/0000_pale_lizard.sql`.
+MVP: **1 tenant = 1 business**. Every business table carries `tenant_id`. RLS policy stub lives in `drizzle/rls_ready.stub.sql`; app must set `app.tenant_id` before enabling policies.

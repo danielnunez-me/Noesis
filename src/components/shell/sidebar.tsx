@@ -2,25 +2,8 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { LayoutGrid, MessageSquare, Plug, Settings } from "lucide-react";
+import { APP_NAV, isNavActive } from "@/lib/nav";
 import { cn } from "@/lib/utils";
-
-const NAV = [
-  { href: "/inicio", label: "Inicio", icon: LayoutGrid },
-  { href: "/chat", label: "Chat", icon: MessageSquare },
-  { href: "/settings/integraciones", label: "Integraciones", icon: Plug },
-  { href: "/settings", label: "Ajustes", icon: Settings },
-] as const;
-
-function isActive(pathname: string, href: string) {
-  if (href === "/inicio") {
-    return pathname === "/inicio" || pathname.startsWith("/modulos");
-  }
-  if (href === "/settings") {
-    return pathname === "/settings";
-  }
-  return pathname === href || pathname.startsWith(href);
-}
 
 export function Sidebar() {
   const pathname = usePathname();
@@ -38,8 +21,9 @@ export function Sidebar() {
         </Link>
       </div>
       <nav className="flex flex-1 flex-col gap-1 p-3">
-        {NAV.map(({ href, label, icon: Icon }) => {
-          const active = isActive(pathname, href);
+        {APP_NAV.map((item) => {
+          const { href, label, icon: Icon } = item;
+          const active = isNavActive(pathname, item);
           return (
             <Link
               key={href}
@@ -58,7 +42,7 @@ export function Sidebar() {
         })}
       </nav>
       <div className="border-t border-[var(--border)] p-4 text-xs text-[var(--muted-foreground)]">
-        Fase 1 · agentes ERP
+        Fase 2 · sync · auth · chat
       </div>
     </aside>
   );

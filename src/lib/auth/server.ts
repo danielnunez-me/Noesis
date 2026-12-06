@@ -4,8 +4,9 @@ import { getDb } from "@/lib/db/client";
 import * as schema from "@/lib/db/schema";
 
 /**
- * Better Auth — email/password MVP (pragmatic for Coolify self-host).
- * Magic link can be added later via Better Auth plugins.
+ * Better Auth — email/password MVP (Coolify self-host).
+ * Public sign-up disabled: only bootstrap owner + admins with members.manage
+ * can create users via /api/admin/users (or npm run bootstrap:owner).
  *
  * Lazy init so build without secrets does not crash.
  */
@@ -45,6 +46,7 @@ function createAuth() {
     emailAndPassword: {
       enabled: true,
       minPasswordLength: 8,
+      disableSignUp: true,
     },
     trustedOrigins: [baseURL],
   });

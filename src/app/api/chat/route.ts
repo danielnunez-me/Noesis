@@ -5,18 +5,33 @@ import {
   isGeminiConfigured,
   isLoyversePatConfigured,
 } from "@/lib/env";
+import { getAppSession } from "@/lib/auth/session";
 import { createTenantTools } from "@/modules/ai/tools";
 import { LOCAL_TENANT_ID } from "@/modules/sync/ensure-local-connection";
 
 /**
  * Conversational AI (Spanish) with tool-calling over Postgres mirrors.
  * Loyverse is never called from tools — only via sync jobs / manual sync.
+ * Requires authenticated session (middleware + session check).
  */
 export async function POST(req: NextRequest) {
+  const session = await getAppSession();
+  if (!session) {
+    return NextResponse.json(
+      {
+        role: "assistant",
+        content: "Debes iniciar sesión para usar el chat.",
+        status: "unauthorized",
+      },
+      { status: 401 },
+    );
+  }
+
   const body = (await req.json().catch(() => null)) as {
     messages?: { role: string; content: string }[];
     tenantId?: string | null;
     agent?: string | null;
+    conversationId?: string | null;
   } | null;
 
   const messages = (body?.messages ?? []).filter(
@@ -24,9 +39,9 @@ export async function POST(req: NextRequest) {
   );
   const agent = body?.agent?.trim() || "general";
 
-  // Prefer explicit tenant; for local PAT demo use stable local tenant.
   const tenantId =
     body?.tenantId ??
+    session.tenantId ??
     (isLoyversePatConfigured() ? LOCAL_TENANT_ID : null);
 
   if (!isGeminiConfigured()) {
@@ -58,8 +73,8 @@ export async function POST(req: NextRequest) {
       system: [
         "Eres NOESIS, asistente ERP de negocio. Responde en español.",
         `Contexto de módulo/agente activo: ${agent}.`,
-        "Usa las herramientas para hechos de ventas, inventario o sync.",
-        "Las herramientas leen SOLO mirrors en Postgres (no Loyverse en caliente).",
+        "Usa las herramientas para hechos de ventas, inventario, productos, clientes, empleados, proveedores, datos manuales o sync.",
+        "Las herramientas leen SOLO mirrors/manual en Postgres (no Loyverse en caliente).",
         "Si el mirror está vacío, indica que hay que ejecutar sync.",
         "Nunca inventes cifras de ventas o inventario.",
       ].join(" "),
@@ -90,6 +105,7 @@ export async function POST(req: NextRequest) {
       status: "ok",
       model: modelId,
       tenantId,
+      conversationId: body?.conversationId ?? null,
       steps: result.steps?.length ?? 0,
     });
   } catch (err) {
