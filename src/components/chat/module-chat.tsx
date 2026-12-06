@@ -300,6 +300,16 @@ export function ModuleChat({ agent }: { agent: string }) {
           <div className="flex shrink-0 items-center gap-0.5">
             <button
               type="button"
+              onClick={() => createConversation()}
+              className={iconBtn}
+              aria-label="Nuevo chat"
+              title="Nuevo chat"
+              disabled={bootstrapping || loading}
+            >
+              <Plus className="size-4" aria-hidden />
+            </button>
+            <button
+              type="button"
               onClick={toggleHistory}
               className={cn(
                 iconBtn,
@@ -339,19 +349,10 @@ export function ModuleChat({ agent }: { agent: string }) {
         {/* Historial compacto bajo el nombre del módulo */}
         {!historyCollapsed ? (
           <div className="mt-3 max-h-28 overflow-y-auto rounded-md border border-[var(--border)] bg-[var(--muted)]/25">
-            <div className="sticky top-0 z-10 flex items-center justify-between gap-2 border-b border-[var(--border)]/70 bg-[color-mix(in_srgb,var(--background)_88%,transparent)] px-2 py-1.5 backdrop-blur-sm">
+            <div className="sticky top-0 z-10 border-b border-[var(--border)]/70 bg-[color-mix(in_srgb,var(--background)_88%,transparent)] px-2 py-1.5 backdrop-blur-sm">
               <p className="text-[0.65rem] font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
                 Historial
               </p>
-              <button
-                type="button"
-                onClick={() => createConversation()}
-                className="inline-flex size-7 items-center justify-center rounded-md text-[var(--muted-foreground)] hover:bg-[var(--muted)] hover:text-[var(--foreground)]"
-                aria-label="Nueva conversación"
-                title="Nueva"
-              >
-                <Plus className="size-3.5" aria-hidden />
-              </button>
             </div>
             <ul className="divide-y divide-[var(--border)]/50">
               {conversations.map((c) => (
