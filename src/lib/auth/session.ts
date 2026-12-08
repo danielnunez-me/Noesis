@@ -11,6 +11,7 @@ import {
 import type { SystemRoleKey } from "@/lib/db/schema/rbac";
 import { LOCAL_TENANT_ID } from "@/modules/sync/ensure-local-connection";
 import { isLoyversePatConfigured } from "@/lib/env";
+import { resolveDataTenantId } from "@/lib/tenancy/data-tenant";
 
 export type AppSession = {
   userId: string;
@@ -58,6 +59,17 @@ export async function getAppSession(): Promise<AppSession | null> {
     }
 
     if (!tenantId) return null;
+
+    // PAT demo: mirrors live under LOCAL_TENANT_ID — prefer that for all data reads.
+    const dataTenantId = resolveDataTenantId(tenantId);
+    if (dataTenantId !== tenantId) {
+      const localTenant = await db.query.tenants.findFirst({
+        where: eq(tenants.id, dataTenantId),
+      });
+      if (localTenant) {
+        tenantId = dataTenantId;
+      }
+    }
 
     return {
       userId: session.user.id,

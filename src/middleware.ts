@@ -32,7 +32,9 @@ export function middleware(request: NextRequest) {
     pathname.startsWith("/modulos") ||
     pathname.startsWith("/settings") ||
     pathname.startsWith("/usuarios") ||
-    pathname.startsWith("/datos-manuales");
+    pathname.startsWith("/datos-manuales") ||
+    pathname.startsWith("/settings/datos") ||
+    pathname.startsWith("/settings/presets");
 
   if (!isAppPage) {
     return NextResponse.next();

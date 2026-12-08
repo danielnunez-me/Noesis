@@ -45,13 +45,24 @@ export default function SettingsPage() {
         </div>
         <div className="flex items-center justify-between gap-4 border-b border-[var(--border)] py-4">
           <div>
-            <p className="font-medium">Datos manuales</p>
+            <p className="font-medium">Gestión de datos</p>
             <p className="text-sm text-[var(--muted-foreground)]">
-              Notas y hechos fuera de Loyverse
+              Tablas Postgres: mirrors Loyverse (lectura) y registros manuales
             </p>
           </div>
           <Button asChild variant="outline">
-            <Link href="/datos-manuales">Abrir</Link>
+            <Link href="/settings/datos">Abrir</Link>
+          </Button>
+        </div>
+        <div className="flex items-center justify-between gap-4 border-b border-[var(--border)] py-4">
+          <div>
+            <p className="font-medium">Sugerencias del chat</p>
+            <p className="text-sm text-[var(--muted-foreground)]">
+              Editar prompts sugeridos por módulo
+            </p>
+          </div>
+          <Button asChild variant="outline">
+            <Link href="/settings/presets">Abrir</Link>
           </Button>
         </div>
       </section>

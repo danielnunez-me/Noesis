@@ -44,12 +44,6 @@ export const APP_NAV: NavEntry[] = [
     icon: MessageSquare,
   },
   {
-    type: "link",
-    href: "/datos-manuales",
-    label: "Datos manuales",
-    icon: ClipboardList,
-  },
-  {
     type: "group",
     id: "ajustes",
     label: "Ajustes",
@@ -60,6 +54,16 @@ export const APP_NAV: NavEntry[] = [
         href: "/settings/integraciones",
         label: "Integraciones",
         icon: Plug,
+      },
+      {
+        href: "/settings/datos",
+        label: "Gestión de datos",
+        icon: ClipboardList,
+      },
+      {
+        href: "/settings/presets",
+        label: "Sugerencias chat",
+        icon: MessageSquare,
       },
       { href: "/settings", label: "General", icon: Settings, exact: true },
     ],

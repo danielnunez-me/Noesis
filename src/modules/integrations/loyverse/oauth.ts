@@ -90,11 +90,17 @@ export class LoyverseConnector implements PosConnector {
     collectionKey: string,
     query?: Record<string, string | undefined>,
     opts?: { maxPages?: number },
-  ): Promise<Record<string, unknown>[]> {
+  ): Promise<{
+    rows: Record<string, unknown>[];
+    nextCursor: string | null;
+    pages: number;
+  }> {
     const items: Record<string, unknown>[] = [];
     let cursor: string | undefined;
-    const maxPages = opts?.maxPages ?? 20;
+    // Official page size ≤ 250; raise page budget so large catalogs finish.
+    const maxPages = opts?.maxPages ?? 40;
     let pageCount = 0;
+    let nextCursor: string | null = null;
     do {
       pageCount += 1;
       const page = (await this.apiGet(path, accessToken, {
@@ -114,8 +120,9 @@ export class LoyverseConnector implements PosConnector {
         typeof page.cursor === "string" && page.cursor.length > 0
           ? page.cursor
           : undefined;
+      nextCursor = cursor ?? null;
     } while (cursor && pageCount < maxPages);
-    return items;
+    return { rows: items, nextCursor, pages: pageCount };
   }
 
   /**

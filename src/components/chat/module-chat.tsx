@@ -37,7 +37,9 @@ export function ModuleChat({ agent }: { agent: string }) {
       ? `Hola. Soy el agente de **${mod.name}** en NOESIS. ${mod.short}. Puedo consultar mirrors de Postgres (Loyverse sync) y datos manuales.`
       : "Hola. Soy NOESIS. Pregunta por ventas, inventario, clientes o el estado de sync.";
 
-  const presets = promptsForAgent(agentKey, isGeneral ? null : mod);
+  const [presets, setPresets] = useState<string[]>(() =>
+    promptsForAgent(agentKey, isGeneral ? null : mod),
+  );
   const [conversations, setConversations] = useState<ConvSummary[]>([]);
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [messages, setMessages] = useState<Msg[]>([
@@ -51,6 +53,32 @@ export function ModuleChat({ agent }: { agent: string }) {
   const [presetsOpen, setPresetsOpen] = useState(false);
   const bottomRef = useRef<HTMLDivElement>(null);
   const presetsRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    const fallback = promptsForAgent(agentKey, isGeneral ? null : mod);
+    setPresets(fallback);
+    (async () => {
+      try {
+        const res = await fetch(
+          `/api/settings/presets?agent=${encodeURIComponent(agentKey)}`,
+        );
+        if (!res.ok) return;
+        const data = (await res.json()) as {
+          presets?: { agent: string; prompts: string[] }[];
+        };
+        const row = data.presets?.find((p) => p.agent === agentKey);
+        if (!cancelled && row?.prompts?.length) {
+          setPresets(row.prompts);
+        }
+      } catch {
+        /* keep defaults */
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [agentKey, isGeneral, mod]);
 
   useEffect(() => {
     try {
@@ -437,12 +465,14 @@ export function ModuleChat({ agent }: { agent: string }) {
               size="sm"
               disabled={loading || bootstrapping || !presets.length}
               onClick={() => setPresetsOpen((o) => !o)}
-              className="gap-1.5"
+              className="gap-1.5 px-2 sm:px-3"
               aria-expanded={presetsOpen}
               aria-haspopup="menu"
+              aria-label="Sugerencias"
+              title="Sugerencias"
             >
               <Lightbulb className="size-3.5" aria-hidden />
-              Sugerencias
+              <span className="hidden sm:inline">Sugerencias</span>
             </Button>
             {presetsOpen ? (
               <div
