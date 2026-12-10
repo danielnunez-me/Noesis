@@ -185,6 +185,23 @@ export class LoyverseConnector implements PosConnector {
     };
   }
 
+  /**
+   * Official write: POST to collection path creates or updates when `id` is set.
+   * Never invent bodies — callers must send documented fields only.
+   */
+  async apiPost(
+    path: string,
+    accessToken: string,
+    body: Record<string, unknown>,
+  ): Promise<unknown> {
+    return this.apiWrite("POST", path, accessToken, body);
+  }
+
+  /** Official soft-delete: DELETE /{resource}/{id}. */
+  async apiDelete(path: string, accessToken: string): Promise<unknown> {
+    return this.apiWrite("DELETE", path, accessToken);
+  }
+
   private async apiGet(
     path: string,
     accessToken: string,
@@ -208,6 +225,42 @@ export class LoyverseConnector implements PosConnector {
         throw new Error(`Loyverse API ${path} ${res.status}: ${text}`);
       }
       return res.json();
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  private async apiWrite(
+    method: "POST" | "DELETE",
+    path: string,
+    accessToken: string,
+    body?: Record<string, unknown>,
+  ): Promise<unknown> {
+    const url = `${LOYVERSE_API_BASE}${path}`;
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), 25_000);
+    try {
+      const res = await fetch(url, {
+        method,
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          ...(body ? { "Content-Type": "application/json" } : {}),
+        },
+        body: body ? JSON.stringify(body) : undefined,
+        signal: controller.signal,
+      });
+      if (!res.ok) {
+        const text = await res.text();
+        throw new Error(`Loyverse API ${method} ${path} ${res.status}: ${text}`);
+      }
+      if (res.status === 204) return { ok: true };
+      const text = await res.text();
+      if (!text) return { ok: true };
+      try {
+        return JSON.parse(text) as unknown;
+      } catch {
+        return { ok: true, raw: text };
+      }
     } finally {
       clearTimeout(timer);
     }

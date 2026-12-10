@@ -1,25 +1,45 @@
 import { NextRequest, NextResponse } from "next/server";
 import { randomUUID } from "node:crypto";
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { getAppSession } from "@/lib/auth/session";
 import { getDb } from "@/lib/db/client";
 import {
   manualEntries,
+  mirroredCategories,
   mirroredCustomers,
+  mirroredDiscounts,
   mirroredEmployees,
   mirroredInventoryLevels,
   mirroredItems,
+  mirroredModifiers,
+  mirroredPaymentTypes,
+  mirroredPosDevices,
   mirroredReceipts,
+  mirroredShifts,
+  mirroredSuppliers,
+  mirroredTaxes,
   mirroredVariants,
+  stores,
 } from "@/lib/db/schema";
 import { resolveDataTenantId } from "@/lib/tenancy/data-tenant";
 
+/**
+ * Top-level browser resources. Variants + inventory nest under productos
+ * (not separate module tiles).
+ */
 const RESOURCES = [
   "productos",
-  "variantes",
+  "categorias",
   "clientes",
   "empleados",
-  "inventario",
+  "proveedores",
+  "descuentos",
+  "modificadores",
+  "tipos_pago",
+  "impuestos",
+  "dispositivos_pos",
+  "tiendas",
+  "turnos",
   "recibos",
   "manuales",
 ] as const;
@@ -30,7 +50,6 @@ function isResource(v: string): v is Resource {
   return (RESOURCES as readonly string[]).includes(v);
 }
 
-/** Table-style browser over Postgres store data (mirrors + manuales). */
 export async function GET(req: NextRequest) {
   const session = await getAppSession();
   if (!session) {
@@ -44,6 +63,8 @@ export async function GET(req: NextRequest) {
     100,
     Math.max(1, Number(req.nextUrl.searchParams.get("limit") ?? 50) || 50),
   );
+  const includeDeleted =
+    req.nextUrl.searchParams.get("includeDeleted") === "1";
 
   if (!isResource(resource)) {
     return NextResponse.json(
@@ -56,7 +77,7 @@ export async function GET(req: NextRequest) {
   const needle = q ? `%${q}%` : null;
 
   if (resource === "productos") {
-    const rows = await db
+    const items = await db
       .select({
         id: mirroredItems.id,
         externalId: mirroredItems.externalId,
@@ -64,12 +85,14 @@ export async function GET(req: NextRequest) {
         description: mirroredItems.description,
         categoryExternalId: mirroredItems.categoryExternalId,
         trackStock: mirroredItems.trackStock,
+        deletedAt: mirroredItems.deletedAt,
         updatedAt: mirroredItems.updatedAt,
       })
       .from(mirroredItems)
       .where(
         and(
           eq(mirroredItems.tenantId, tenantId),
+          includeDeleted ? undefined : sql`${mirroredItems.deletedAt} is null`,
           needle
             ? sql`lower(coalesce(${mirroredItems.name}, '')) like ${needle}`
             : undefined,
@@ -77,45 +100,102 @@ export async function GET(req: NextRequest) {
       )
       .orderBy(mirroredItems.name)
       .limit(limit);
+
+    const itemIds = items.map((i) => i.externalId);
+    const variants =
+      itemIds.length === 0
+        ? []
+        : await db
+            .select({
+              id: mirroredVariants.id,
+              externalId: mirroredVariants.externalId,
+              itemExternalId: mirroredVariants.itemExternalId,
+              sku: mirroredVariants.sku,
+              barcode: mirroredVariants.barcode,
+              price: mirroredVariants.price,
+              cost: mirroredVariants.cost,
+              deletedAt: mirroredVariants.deletedAt,
+            })
+            .from(mirroredVariants)
+            .where(
+              and(
+                eq(mirroredVariants.tenantId, tenantId),
+                inArray(mirroredVariants.itemExternalId, itemIds),
+              ),
+            );
+
+    const variantIds = variants.map((v) => v.externalId);
+    const levels =
+      variantIds.length === 0
+        ? []
+        : await db
+            .select({
+              variantExternalId: mirroredInventoryLevels.variantExternalId,
+              storeExternalId: mirroredInventoryLevels.storeExternalId,
+              inStock: mirroredInventoryLevels.inStock,
+            })
+            .from(mirroredInventoryLevels)
+            .where(
+              and(
+                eq(mirroredInventoryLevels.tenantId, tenantId),
+                inArray(mirroredInventoryLevels.variantExternalId, variantIds),
+              ),
+            );
+
+    const rows = items.map((item) => {
+      const itemVariants = variants.filter(
+        (v) => v.itemExternalId === item.externalId,
+      );
+      return {
+        ...item,
+        variants: itemVariants.map((v) => ({
+          ...v,
+          inventory: levels.filter((l) => l.variantExternalId === v.externalId),
+        })),
+        variantCount: itemVariants.length,
+      };
+    });
+
     return NextResponse.json({
       tenantId,
       resource,
       editable: false,
+      nested: ["variants", "inventory"],
+      writableResource: "items",
       rows,
     });
   }
 
-  if (resource === "variantes") {
+  if (resource === "categorias") {
     const rows = await db
       .select({
-        id: mirroredVariants.id,
-        externalId: mirroredVariants.externalId,
-        itemExternalId: mirroredVariants.itemExternalId,
-        sku: mirroredVariants.sku,
-        barcode: mirroredVariants.barcode,
-        price: mirroredVariants.price,
-        cost: mirroredVariants.cost,
-        updatedAt: mirroredVariants.updatedAt,
+        id: mirroredCategories.id,
+        externalId: mirroredCategories.externalId,
+        name: mirroredCategories.name,
+        color: mirroredCategories.color,
+        deletedAt: mirroredCategories.deletedAt,
       })
-      .from(mirroredVariants)
+      .from(mirroredCategories)
       .where(
         and(
-          eq(mirroredVariants.tenantId, tenantId),
+          eq(mirroredCategories.tenantId, tenantId),
+          includeDeleted
+            ? undefined
+            : sql`${mirroredCategories.deletedAt} is null`,
           needle
-            ? sql`(lower(coalesce(${mirroredVariants.sku}, '')) like ${needle} or lower(coalesce(${mirroredVariants.barcode}, '')) like ${needle})`
+            ? sql`lower(coalesce(${mirroredCategories.name}, '')) like ${needle}`
             : undefined,
         ),
       )
-      .orderBy(mirroredVariants.sku)
       .limit(limit);
     return NextResponse.json({
       tenantId,
       resource,
       editable: false,
+      writableResource: "categories",
       rows,
     });
   }
-
   if (resource === "clientes") {
     const rows = await db
       .select({
@@ -126,11 +206,15 @@ export async function GET(req: NextRequest) {
         phoneNumber: mirroredCustomers.phoneNumber,
         totalVisits: mirroredCustomers.totalVisits,
         totalSpent: mirroredCustomers.totalSpent,
+        deletedAt: mirroredCustomers.deletedAt,
       })
       .from(mirroredCustomers)
       .where(
         and(
           eq(mirroredCustomers.tenantId, tenantId),
+          includeDeleted
+            ? undefined
+            : sql`${mirroredCustomers.deletedAt} is null`,
           needle
             ? sql`(lower(coalesce(${mirroredCustomers.name}, '')) like ${needle} or lower(coalesce(${mirroredCustomers.email}, '')) like ${needle})`
             : undefined,
@@ -142,10 +226,10 @@ export async function GET(req: NextRequest) {
       tenantId,
       resource,
       editable: false,
+      writableResource: "customers",
       rows,
     });
   }
-
   if (resource === "empleados") {
     const rows = await db
       .select({
@@ -154,11 +238,15 @@ export async function GET(req: NextRequest) {
         name: mirroredEmployees.name,
         email: mirroredEmployees.email,
         isOwner: mirroredEmployees.isOwner,
+        deletedAt: mirroredEmployees.deletedAt,
       })
       .from(mirroredEmployees)
       .where(
         and(
           eq(mirroredEmployees.tenantId, tenantId),
+          includeDeleted
+            ? undefined
+            : sql`${mirroredEmployees.deletedAt} is null`,
           needle
             ? sql`lower(coalesce(${mirroredEmployees.name}, '')) like ${needle}`
             : undefined,
@@ -169,43 +257,52 @@ export async function GET(req: NextRequest) {
       tenantId,
       resource,
       editable: false,
+      writableResource: null,
       rows,
     });
   }
-
-  if (resource === "inventario") {
+  if (resource === "proveedores") {
     const rows = await db
-      .select({
-        id: mirroredInventoryLevels.id,
-        variantExternalId: mirroredInventoryLevels.variantExternalId,
-        storeExternalId: mirroredInventoryLevels.storeExternalId,
-        inStock: mirroredInventoryLevels.inStock,
-        itemName: mirroredItems.name,
-        sku: mirroredVariants.sku,
-      })
-      .from(mirroredInventoryLevels)
-      .leftJoin(
-        mirroredVariants,
-        and(
-          eq(mirroredVariants.tenantId, tenantId),
-          eq(
-            mirroredVariants.externalId,
-            mirroredInventoryLevels.variantExternalId,
-          ),
-        ),
-      )
-      .leftJoin(
-        mirroredItems,
-        and(
-          eq(mirroredItems.tenantId, tenantId),
-          eq(mirroredItems.externalId, mirroredVariants.itemExternalId),
-        ),
-      )
+      .select()
+      .from(mirroredSuppliers)
       .where(
         and(
-          eq(mirroredInventoryLevels.tenantId, tenantId),
+          eq(mirroredSuppliers.tenantId, tenantId),
+          includeDeleted
+            ? undefined
+            : sql`${mirroredSuppliers.deletedAt} is null`,
+        ),
+      )
+      .limit(limit);
+    return NextResponse.json({
+      tenantId,
+      resource,
+      editable: false,
+      writableResource: "suppliers",
+      rows,
+    });
+  }
+  if (resource === "descuentos") {
+    const rows = await db
+      .select({
+        id: mirroredDiscounts.id,
+        externalId: mirroredDiscounts.externalId,
+        name: mirroredDiscounts.name,
+        type: mirroredDiscounts.type,
+        discountAmount: mirroredDiscounts.discountAmount,
+        discountPercent: mirroredDiscounts.discountPercent,
+        deletedAt: mirroredDiscounts.deletedAt,
+        updatedAt: mirroredDiscounts.updatedAt,
+      })
+      .from(mirroredDiscounts)
+      .where(
+        and(
+          eq(mirroredDiscounts.tenantId, tenantId),
+          includeDeleted
+            ? undefined
+            : sql`${mirroredDiscounts.deletedAt} is null`,
           needle
-            ? sql`(lower(coalesce(${mirroredItems.name}, '')) like ${needle} or lower(coalesce(${mirroredVariants.sku}, '')) like ${needle})`
+            ? sql`lower(coalesce(${mirroredDiscounts.name}, '')) like ${needle}`
             : undefined,
         ),
       )
@@ -214,10 +311,113 @@ export async function GET(req: NextRequest) {
       tenantId,
       resource,
       editable: false,
+      writableResource: "discounts",
       rows,
     });
   }
-
+  if (resource === "modificadores") {
+    const rows = await db
+      .select({
+        id: mirroredModifiers.id,
+        externalId: mirroredModifiers.externalId,
+        name: mirroredModifiers.name,
+        position: mirroredModifiers.position,
+        deletedAt: mirroredModifiers.deletedAt,
+      })
+      .from(mirroredModifiers)
+      .where(
+        and(
+          eq(mirroredModifiers.tenantId, tenantId),
+          includeDeleted
+            ? undefined
+            : sql`${mirroredModifiers.deletedAt} is null`,
+        ),
+      )
+      .limit(limit);
+    return NextResponse.json({
+      tenantId,
+      resource,
+      editable: false,
+      writableResource: "modifiers",
+      rows,
+    });
+  }
+  if (resource === "tipos_pago") {
+    const rows = await db
+      .select()
+      .from(mirroredPaymentTypes)
+      .where(eq(mirroredPaymentTypes.tenantId, tenantId))
+      .limit(limit);
+    return NextResponse.json({
+      tenantId,
+      resource,
+      editable: false,
+      writableResource: null,
+      rows,
+    });
+  }
+  if (resource === "impuestos") {
+    const rows = await db
+      .select()
+      .from(mirroredTaxes)
+      .where(eq(mirroredTaxes.tenantId, tenantId))
+      .limit(limit);
+    return NextResponse.json({
+      tenantId,
+      resource,
+      editable: false,
+      writableResource: "taxes",
+      rows,
+    });
+  }
+  if (resource === "dispositivos_pos") {
+    const rows = await db
+      .select()
+      .from(mirroredPosDevices)
+      .where(eq(mirroredPosDevices.tenantId, tenantId))
+      .limit(limit);
+    return NextResponse.json({
+      tenantId,
+      resource,
+      editable: false,
+      writableResource: "pos_devices",
+      rows,
+    });
+  }
+  if (resource === "tiendas") {
+    const rows = await db
+      .select({
+        id: stores.id,
+        name: stores.name,
+        externalRef: stores.externalRef,
+        updatedAt: stores.updatedAt,
+      })
+      .from(stores)
+      .where(eq(stores.tenantId, tenantId))
+      .limit(limit);
+    return NextResponse.json({
+      tenantId,
+      resource,
+      editable: false,
+      writableResource: null,
+      rows,
+    });
+  }
+  if (resource === "turnos") {
+    const rows = await db
+      .select()
+      .from(mirroredShifts)
+      .where(eq(mirroredShifts.tenantId, tenantId))
+      .orderBy(desc(mirroredShifts.openedAt))
+      .limit(limit);
+    return NextResponse.json({
+      tenantId,
+      resource,
+      editable: false,
+      writableResource: null,
+      rows,
+    });
+  }
   if (resource === "recibos") {
     const rows = await db
       .select({
@@ -236,6 +436,7 @@ export async function GET(req: NextRequest) {
       tenantId,
       resource,
       editable: false,
+      writableResource: null,
       rows,
     });
   }
@@ -258,11 +459,11 @@ export async function GET(req: NextRequest) {
     tenantId,
     resource,
     editable: true,
+    writableResource: null,
     rows,
   });
 }
 
-/** Create or update a manual entry (editable resource only). */
 export async function POST(req: NextRequest) {
   const session = await getAppSession();
   if (!session) {
