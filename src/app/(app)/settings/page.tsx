@@ -1,19 +1,24 @@
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
+import {
+  SETTINGS_CONTENT_TOP,
+  SETTINGS_STICKY_HEADER,
+  SETTINGS_SUBTITLE,
+} from "@/components/settings/settings-chrome";
 
 export default function SettingsPage() {
   return (
     <div className="w-full">
-      <header className="sticky top-0 z-10 -mx-4 border-b border-[var(--border)] bg-[var(--background)]/95 px-4 py-4 backdrop-blur sm:-mx-6 sm:px-6">
+      <header className={SETTINGS_STICKY_HEADER}>
         <h1 className="font-[family-name:var(--font-display)] text-2xl">
           Ajustes
         </h1>
-        <p className="mt-2 text-sm text-[var(--muted-foreground)]">
+        <p className={SETTINGS_SUBTITLE}>
           Configuración del negocio y conexiones. Idioma por defecto: español.
         </p>
       </header>
 
-      <section className="mt-8 space-y-3">
+      <section className={`${SETTINGS_CONTENT_TOP} space-y-3`}>
         <h2 className="text-sm font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
           Integraciones
         </h2>
@@ -30,7 +35,7 @@ export default function SettingsPage() {
         </div>
       </section>
 
-      <section className="mt-8 space-y-3">
+      <section className="mt-6 space-y-3">
         <h2 className="text-sm font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
           Administración
         </h2>

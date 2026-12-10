@@ -4,6 +4,11 @@ import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { SyncButton } from "@/components/integrations/sync-button";
+import {
+  SETTINGS_CONTENT_TOP,
+  SETTINGS_STICKY_HEADER,
+  SETTINGS_SUBTITLE,
+} from "@/components/settings/settings-chrome";
 import { cn } from "@/lib/utils";
 
 type CategoryId = "pos" | "ai" | "messaging" | "other";
@@ -129,17 +134,17 @@ export function IntegrationsPanel({
 
   return (
     <div className="w-full">
-      <header className="sticky top-0 z-10 -mx-4 border-b border-[var(--border)] bg-[var(--background)]/95 px-4 py-4 backdrop-blur sm:-mx-6 sm:px-6">
+      <header className={SETTINGS_STICKY_HEADER}>
         <h1 className="font-[family-name:var(--font-display)] text-2xl">
           Integraciones
         </h1>
-        <p className="mt-1 text-sm text-[var(--muted-foreground)]">
+        <p className={SETTINGS_SUBTITLE}>
           Organizadas por categoría. Editar configuración no reinicia el estado
           de conexión.
         </p>
 
         <nav
-          className="mt-4 flex gap-1 overflow-x-auto pb-1"
+          className="mt-3 flex gap-1 overflow-x-auto pb-1"
           aria-label="Categorías de integración"
         >
           {categories.map((c) => (
@@ -183,11 +188,13 @@ export function IntegrationsPanel({
         <p className="mt-4 text-sm text-red-700">{error}</p>
       ) : null}
       {loading ? (
-        <p className="mt-8 text-sm text-[var(--muted-foreground)]">Cargando…</p>
+        <p className={`${SETTINGS_CONTENT_TOP} text-sm text-[var(--muted-foreground)]`}>
+          Cargando…
+        </p>
       ) : null}
 
       {!loading && tab === "pos" && loy ? (
-        <section className="mt-8 pt-6">
+        <section className={SETTINGS_CONTENT_TOP}>
           <h2 className="text-lg font-medium">Loyverse</h2>
           <p className="mt-1 text-sm text-[var(--muted-foreground)]">
             Categoría POS · API oficial v1.0 · OAuth (producción) · PAT local
@@ -269,7 +276,7 @@ export function IntegrationsPanel({
       ) : null}
 
       {!loading && tab === "ai" && gem ? (
-        <section className="mt-8 pt-6">
+        <section className={SETTINGS_CONTENT_TOP}>
           <h2 className="text-lg font-medium">Google Gemini</h2>
           <p className="mt-1 text-sm text-[var(--muted-foreground)]">
             Categoría IA · AI SDK. La API key permanece en el servidor.
@@ -320,7 +327,7 @@ export function IntegrationsPanel({
       ) : null}
 
       {!loading && tab === "messaging" ? (
-        <section className="mt-8 pt-6">
+        <section className={SETTINGS_CONTENT_TOP}>
           <h2 className="text-lg font-medium">Mensajería</h2>
           <p className="mt-1 text-sm text-[var(--muted-foreground)]">
             Canales futuros (WhatsApp, Telegram). Notas internas por tenant.
@@ -346,7 +353,7 @@ export function IntegrationsPanel({
       ) : null}
 
       {!loading && tab === "other" ? (
-        <section className="mt-8 pt-6">
+        <section className={SETTINGS_CONTENT_TOP}>
           <h2 className="text-lg font-medium">Otros</h2>
           <p className="mt-2 text-sm text-[var(--muted-foreground)]">
             Aún no hay integraciones en esta categoría. Loyverse está en POS;

@@ -2,6 +2,11 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
+import {
+  SETTINGS_CONTENT_TOP,
+  SETTINGS_STICKY_HEADER,
+  SETTINGS_SUBTITLE,
+} from "@/components/settings/settings-chrome";
 import { cn } from "@/lib/utils";
 
 type TabId = "usuarios" | "roles";
@@ -340,16 +345,16 @@ export default function UsuariosPage() {
 
   return (
     <div className="w-full">
-      <header className="sticky top-0 z-10 -mx-4 border-b border-[var(--border)] bg-[var(--background)]/95 px-4 py-4 backdrop-blur sm:-mx-6 sm:px-6">
+      <header className={SETTINGS_STICKY_HEADER}>
         <h1 className="font-[family-name:var(--font-display)] text-2xl">
           Usuarios y roles
         </h1>
-        <p className="mt-1 text-sm text-[var(--muted-foreground)]">
+        <p className={SETTINGS_SUBTITLE}>
           Invita o crea cuentas del tenant. Define títulos y permisos por
           función. Sin registro público.
         </p>
         <nav
-          className="mt-4 flex gap-1 overflow-x-auto pb-1"
+          className="mt-3 flex gap-1 overflow-x-auto pb-1"
           aria-label="Secciones de usuarios"
         >
           {(
@@ -380,7 +385,7 @@ export default function UsuariosPage() {
       </header>
 
       {forbidden ? (
-        <p className="mt-8 rounded-md border border-[var(--border)] bg-[var(--muted)]/40 px-4 py-3 text-sm">
+        <p className={`${SETTINGS_CONTENT_TOP} rounded-md border border-[var(--border)] bg-[var(--muted)]/40 px-4 py-3 text-sm`}>
           No tienes permiso para gestionar usuarios (
           <code>members.manage</code>).
         </p>
@@ -397,7 +402,7 @@ export default function UsuariosPage() {
 
       {!forbidden && tab === "usuarios" ? (
         <>
-          <div className="mt-8">
+          <div className={SETTINGS_CONTENT_TOP}>
             {!createOpen ? (
               <Button
                 type="button"
@@ -663,7 +668,7 @@ export default function UsuariosPage() {
       ) : null}
 
       {!forbidden && tab === "roles" ? (
-        <div className="mt-8 space-y-6">
+        <div className={`${SETTINGS_CONTENT_TOP} space-y-6`}>
           <form
             onSubmit={onSaveRole}
             className="rounded-lg border border-[var(--border)] p-4 sm:p-5"

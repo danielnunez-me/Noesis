@@ -2,6 +2,11 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
+import {
+  SETTINGS_CONTENT_TOP,
+  SETTINGS_STICKY_HEADER,
+  SETTINGS_SUBTITLE,
+} from "@/components/settings/settings-chrome";
 
 type PresetRow = {
   agent: string;
@@ -93,11 +98,11 @@ export default function PresetsSettingsPage() {
 
   return (
     <div className="w-full">
-      <header className="sticky top-0 z-10 -mx-4 border-b border-[var(--border)] bg-[var(--background)]/95 px-4 py-4 backdrop-blur sm:-mx-6 sm:px-6">
+      <header className={SETTINGS_STICKY_HEADER}>
         <h1 className="font-[family-name:var(--font-display)] text-2xl">
           Sugerencias del chat
         </h1>
-        <p className="mt-2 text-sm text-[var(--muted-foreground)]">
+        <p className={SETTINGS_SUBTITLE}>
           Edita las preguntas sugeridas por módulo. Se guardan por negocio
           (tenant) en Postgres; el chat las usa en lugar de los valores por
           defecto.
@@ -105,11 +110,11 @@ export default function PresetsSettingsPage() {
       </header>
 
       {loading ? (
-        <p className="mt-8 text-sm text-[var(--muted-foreground)]">
+        <p className={`${SETTINGS_CONTENT_TOP} text-sm text-[var(--muted-foreground)]`}>
           Cargando…
         </p>
       ) : (
-        <form onSubmit={onSave} className="mt-8 space-y-4">
+        <form onSubmit={onSave} className={`${SETTINGS_CONTENT_TOP} space-y-4`}>
           <label className="block text-sm">
             Módulo / agente
             <select

@@ -3,6 +3,11 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import {
+  SETTINGS_CONTENT_TOP,
+  SETTINGS_STICKY_HEADER,
+  SETTINGS_SUBTITLE,
+} from "@/components/settings/settings-chrome";
 import { cn } from "@/lib/utils";
 
 const RESOURCES = [
@@ -190,17 +195,17 @@ export default function DatosSettingsPage() {
 
   return (
     <div className="flex w-full flex-1 flex-col">
-      <header className="sticky top-0 z-10 -mx-4 border-b border-[var(--border)] bg-[var(--background)]/95 px-4 py-4 backdrop-blur sm:-mx-6 sm:px-6">
+      <header className={SETTINGS_STICKY_HEADER}>
         <h1 className="font-[family-name:var(--font-display)] text-2xl">
           Gestión de datos
         </h1>
-        <p className="mt-2 max-w-2xl text-sm text-[var(--muted-foreground)]">
+        <p className={`${SETTINGS_SUBTITLE} max-w-2xl`}>
           Tablas Postgres del negocio. Variantes e inventario viven anidados bajo
           Productos. Los mirrors Loyverse se actualizan con sync; el write-back
           usa solo endpoints oficiales.
         </p>
 
-        <div className="mt-4 flex gap-1 overflow-x-auto pb-1">
+        <div className="mt-3 flex gap-1 overflow-x-auto pb-1">
           {RESOURCES.map((r) => (
             <button
               key={r.id}
@@ -223,7 +228,7 @@ export default function DatosSettingsPage() {
         </div>
       </header>
 
-      <div className="mt-4 flex flex-wrap items-center gap-2">
+      <div className={`${SETTINGS_CONTENT_TOP} flex flex-wrap items-center gap-2`}>
         <input
           value={q}
           onChange={(e) => setQ(e.target.value)}
