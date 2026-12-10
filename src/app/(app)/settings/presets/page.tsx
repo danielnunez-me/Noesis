@@ -92,7 +92,7 @@ export default function PresetsSettingsPage() {
   const current = presets.find((p) => p.agent === agent);
 
   return (
-    <div className="mx-auto w-full max-w-3xl px-4 py-8 sm:px-6">
+    <div className="w-full">
       <header className="sticky top-0 z-10 -mx-4 border-b border-[var(--border)] bg-[var(--background)]/95 px-4 py-4 backdrop-blur sm:-mx-6 sm:px-6">
         <h1 className="font-[family-name:var(--font-display)] text-2xl">
           Sugerencias del chat

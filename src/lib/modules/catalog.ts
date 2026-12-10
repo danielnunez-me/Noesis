@@ -102,7 +102,7 @@ export const ERP_MODULES: ErpModule[] = [
     description:
       "Gestiona quién puede entrar a NOESIS. Solo Owner/Admin crean usuarios (sin registro público).",
     agent: "usuarios",
-    href: "/usuarios",
+    href: "/settings/usuarios",
   },
   {
     slug: "chat",

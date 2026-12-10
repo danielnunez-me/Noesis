@@ -3,8 +3,8 @@ import { Button } from "@/components/ui/button";
 
 export default function SettingsPage() {
   return (
-    <div className="mx-auto max-w-2xl px-6 py-10">
-      <header className="sticky top-0 z-10 -mx-6 border-b border-[var(--border)] bg-[var(--background)]/95 px-6 py-4 backdrop-blur">
+    <div className="w-full">
+      <header className="sticky top-0 z-10 -mx-4 border-b border-[var(--border)] bg-[var(--background)]/95 px-4 py-4 backdrop-blur sm:-mx-6 sm:px-6">
         <h1 className="font-[family-name:var(--font-display)] text-2xl">
           Ajustes
         </h1>
@@ -42,7 +42,7 @@ export default function SettingsPage() {
             </p>
           </div>
           <Button asChild variant="outline">
-            <Link href="/usuarios">Abrir</Link>
+            <Link href="/settings/usuarios">Abrir</Link>
           </Button>
         </div>
         <div className="flex items-center justify-between gap-4 border-b border-[var(--border)] py-4">

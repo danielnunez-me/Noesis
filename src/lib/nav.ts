@@ -49,7 +49,7 @@ export const APP_NAV: NavEntry[] = [
     label: "Ajustes",
     icon: Settings,
     items: [
-      { href: "/usuarios", label: "Usuarios", icon: Users },
+      { href: "/settings/usuarios", label: "Usuarios", icon: Users },
       {
         href: "/settings/integraciones",
         label: "Integraciones",

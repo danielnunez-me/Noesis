@@ -1,5 +1,6 @@
 /**
- * Settings subtree: ensure sticky headers + nested pages scroll inside the app shell.
+ * Settings subtree: shared width + scroll inside the app shell.
+ * All settings derivatives use the same container so layouts match.
  */
 export default function SettingsLayout({
   children,
@@ -8,7 +9,9 @@ export default function SettingsLayout({
 }) {
   return (
     <div className="flex min-h-0 w-full flex-1 flex-col">
-      <div className="min-h-0 flex-1">{children}</div>
+      <div className="mx-auto flex min-h-0 w-full max-w-6xl flex-1 flex-col px-4 py-8 sm:px-6">
+        {children}
+      </div>
     </div>
   );
 }

@@ -186,7 +186,7 @@ function filterNav(entries: NavEntry[], can: MeCan | null): NavEntry[] {
     .map((entry) => {
       if (entry.type === "link") return entry;
       const items = entry.items.filter((item) => {
-        if (item.href === "/usuarios") return Boolean(can.membersManage);
+        if (item.href === "/settings/usuarios") return Boolean(can.membersManage);
         if (item.href === "/settings/datos") return Boolean(can.dataManage || can.settingsManage);
         if (item.href === "/settings/presets") {
           return Boolean(can.settingsManage || can.membersManage);
