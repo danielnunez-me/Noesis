@@ -190,36 +190,38 @@ export default function DatosSettingsPage() {
 
   return (
     <div className="mx-auto flex w-full max-w-6xl flex-1 flex-col px-4 py-8 sm:px-6">
-      <h1 className="font-[family-name:var(--font-display)] text-2xl">
-        Gestión de datos
-      </h1>
-      <p className="mt-2 max-w-2xl text-sm text-[var(--muted-foreground)]">
-        Tablas Postgres del negocio. Variantes e inventario viven anidados bajo
-        Productos. Los mirrors Loyverse se actualizan con sync; el write-back
-        usa solo endpoints oficiales.
-      </p>
+      <header className="sticky top-0 z-10 -mx-4 border-b border-[var(--border)] bg-[var(--background)]/95 px-4 py-4 backdrop-blur sm:-mx-6 sm:px-6">
+        <h1 className="font-[family-name:var(--font-display)] text-2xl">
+          Gestión de datos
+        </h1>
+        <p className="mt-2 max-w-2xl text-sm text-[var(--muted-foreground)]">
+          Tablas Postgres del negocio. Variantes e inventario viven anidados bajo
+          Productos. Los mirrors Loyverse se actualizan con sync; el write-back
+          usa solo endpoints oficiales.
+        </p>
 
-      <div className="mt-6 flex gap-1 overflow-x-auto border-b border-[var(--border)] pb-2">
-        {RESOURCES.map((r) => (
-          <button
-            key={r.id}
-            type="button"
-            onClick={() => {
-              setResource(r.id);
-              setEditing(null);
-              setExpanded({});
-            }}
-            className={cn(
-              "shrink-0 rounded-md px-3 py-1.5 text-sm",
-              resource === r.id
-                ? "bg-[var(--muted)] text-[var(--foreground)]"
+        <div className="mt-4 flex gap-1 overflow-x-auto pb-1">
+          {RESOURCES.map((r) => (
+            <button
+              key={r.id}
+              type="button"
+              onClick={() => {
+                setResource(r.id);
+                setEditing(null);
+                setExpanded({});
+              }}
+              className={cn(
+                "shrink-0 rounded-md px-3 py-1.5 text-sm",
+                resource === r.id
+                  ? "bg-[var(--muted)] text-[var(--foreground)]"
                 : "text-[var(--muted-foreground)] hover:bg-[var(--muted)]/60",
             )}
           >
             {r.label}
           </button>
         ))}
-      </div>
+        </div>
+      </header>
 
       <div className="mt-4 flex flex-wrap items-center gap-2">
         <input

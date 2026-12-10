@@ -174,9 +174,55 @@ function renderDesktopEntry(entry: NavEntry) {
   return <DesktopDropdown key={entry.id} group={entry} />;
 }
 
+type MeCan = {
+  membersManage?: boolean;
+  settingsManage?: boolean;
+  dataManage?: boolean;
+};
+
+function filterNav(entries: NavEntry[], can: MeCan | null): NavEntry[] {
+  if (!can) return entries;
+  return entries
+    .map((entry) => {
+      if (entry.type === "link") return entry;
+      const items = entry.items.filter((item) => {
+        if (item.href === "/usuarios") return Boolean(can.membersManage);
+        if (item.href === "/settings/datos") return Boolean(can.dataManage || can.settingsManage);
+        if (item.href === "/settings/presets") {
+          return Boolean(can.settingsManage || can.membersManage);
+        }
+        return true;
+      });
+      return { ...entry, items };
+    })
+    .filter((entry) => entry.type === "link" || entry.items.length > 0);
+}
+
 export function TopNav() {
   const pathname = usePathname();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const [can, setCan] = useState<MeCan | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    void fetch("/api/me")
+      .then(async (res) => {
+        if (!res.ok) return null;
+        const data = (await res.json()) as { can?: MeCan };
+        return data.can ?? null;
+      })
+      .then((next) => {
+        if (!cancelled) setCan(next);
+      })
+      .catch(() => {
+        if (!cancelled) setCan(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const nav = filterNav(APP_NAV, can);
 
   useEffect(() => {
     setMobileOpen(false);
@@ -207,7 +253,7 @@ export function TopNav() {
           </Link>
 
           <nav className="ml-2 hidden items-center gap-0.5 md:flex">
-            {APP_NAV.map(renderDesktopEntry)}
+            {nav.map(renderDesktopEntry)}
           </nav>
 
           <div className="ml-auto flex items-center gap-2">
@@ -249,7 +295,7 @@ export function TopNav() {
               </button>
             </div>
             <nav className="flex flex-1 flex-col gap-2 overflow-y-auto p-3">
-              {APP_NAV.map((entry) =>
+              {nav.map((entry) =>
                 entry.type === "link" ? (
                   <NavLink
                     key={entry.href}

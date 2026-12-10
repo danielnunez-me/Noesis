@@ -93,14 +93,16 @@ export default function PresetsSettingsPage() {
 
   return (
     <div className="mx-auto w-full max-w-3xl px-4 py-8 sm:px-6">
-      <h1 className="font-[family-name:var(--font-display)] text-2xl">
-        Sugerencias del chat
-      </h1>
-      <p className="mt-2 text-sm text-[var(--muted-foreground)]">
-        Edita las preguntas sugeridas por módulo. Se guardan por negocio
-        (tenant) en Postgres; el chat las usa en lugar de los valores por
-        defecto.
-      </p>
+      <header className="sticky top-0 z-10 -mx-4 border-b border-[var(--border)] bg-[var(--background)]/95 px-4 py-4 backdrop-blur sm:-mx-6 sm:px-6">
+        <h1 className="font-[family-name:var(--font-display)] text-2xl">
+          Sugerencias del chat
+        </h1>
+        <p className="mt-2 text-sm text-[var(--muted-foreground)]">
+          Edita las preguntas sugeridas por módulo. Se guardan por negocio
+          (tenant) en Postgres; el chat las usa en lugar de los valores por
+          defecto.
+        </p>
+      </header>
 
       {loading ? (
         <p className="mt-8 text-sm text-[var(--muted-foreground)]">

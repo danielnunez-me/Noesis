@@ -202,10 +202,62 @@ export async function assignMembership(params: {
     tenantId: params.tenantId,
     userId: params.userId,
     roleId: role.id,
+    status: "active",
     createdAt: now,
     updatedAt: now,
   });
   return { membershipId };
+}
+
+/** Replace permission grants for the tenant `custom` role (function-level RBAC). */
+export async function setCustomRolePermissions(params: {
+  tenantId: string;
+  permissionKeys: string[];
+}): Promise<void> {
+  const db = getDb();
+  await ensureRbacSeed(params.tenantId);
+  const roleId = `role_${params.tenantId}_custom`;
+  const role = await db.query.roles.findFirst({ where: eq(roles.id, roleId) });
+  if (!role) {
+    throw new Error("Rol personalizado no encontrado");
+  }
+
+  const allowed = new Set(Object.values(PERMISSIONS));
+  const keys = params.permissionKeys.filter((k) => allowed.has(k as never));
+
+  const existing = await db
+    .select()
+    .from(rolePermissions)
+    .where(eq(rolePermissions.roleId, roleId));
+  for (const row of existing) {
+    await db.delete(rolePermissions).where(eq(rolePermissions.id, row.id));
+  }
+
+  for (const pk of keys) {
+    const perm = await db.query.permissions.findFirst({
+      where: eq(permissions.key, pk),
+    });
+    if (!perm) continue;
+    const rpId = `rp_${roleId}_${perm.id}`;
+    await db.insert(rolePermissions).values({
+      id: rpId,
+      roleId,
+      permissionId: perm.id,
+    });
+  }
+}
+
+export async function getCustomRolePermissionKeys(
+  tenantId: string,
+): Promise<string[]> {
+  const db = getDb();
+  const roleId = `role_${tenantId}_custom`;
+  const rows = await db
+    .select({ key: permissions.key })
+    .from(rolePermissions)
+    .innerJoin(permissions, eq(rolePermissions.permissionId, permissions.id))
+    .where(eq(rolePermissions.roleId, roleId));
+  return rows.map((r) => r.key);
 }
 
 export async function countUsers(): Promise<number> {

@@ -5,13 +5,14 @@ import { getDb } from "@/lib/db/client";
 import { memberships, roles, tenants } from "@/lib/db/schema";
 import {
   PERMISSIONS,
-  roleHasPermission,
+  permissionsForRole,
   type PermissionKey,
 } from "@/modules/rbac/permissions";
 import type { SystemRoleKey } from "@/lib/db/schema/rbac";
 import { LOCAL_TENANT_ID } from "@/modules/sync/ensure-local-connection";
 import { isLoyversePatConfigured } from "@/lib/env";
 import { resolveDataTenantId } from "@/lib/tenancy/data-tenant";
+import { getCustomRolePermissionKeys } from "@/modules/rbac/bootstrap";
 
 export type AppSession = {
   userId: string;
@@ -20,6 +21,8 @@ export type AppSession = {
   tenantId: string;
   roleKey: SystemRoleKey;
   membershipId: string | null;
+  /** Effective function permissions (seed roles or tenant custom grants). */
+  permissions: PermissionKey[];
 };
 
 export async function getAppSession(): Promise<AppSession | null> {
@@ -40,6 +43,9 @@ export async function getAppSession(): Promise<AppSession | null> {
     const membershipId: string | null = membership?.id ?? null;
 
     if (membership) {
+      if (membership.status === "disabled") {
+        return null;
+      }
       const role = await db.query.roles.findFirst({
         where: eq(roles.id, membership.roleId),
       });
@@ -71,6 +77,13 @@ export async function getAppSession(): Promise<AppSession | null> {
       }
     }
 
+    let permissions: PermissionKey[] = permissionsForRole(roleKey);
+    if (roleKey === "custom") {
+      const keys = await getCustomRolePermissionKeys(tenantId);
+      const allowed = new Set(Object.values(PERMISSIONS));
+      permissions = keys.filter((k): k is PermissionKey => allowed.has(k as PermissionKey));
+    }
+
     return {
       userId: session.user.id,
       email: session.user.email,
@@ -78,6 +91,7 @@ export async function getAppSession(): Promise<AppSession | null> {
       tenantId,
       roleKey,
       membershipId,
+      permissions,
     };
   } catch {
     return null;
@@ -96,7 +110,7 @@ export function sessionHasPermission(
   session: AppSession,
   permission: PermissionKey,
 ): boolean {
-  return roleHasPermission(session.roleKey, permission);
+  return session.permissions.includes(permission);
 }
 
 export function canManageMembers(session: AppSession): boolean {

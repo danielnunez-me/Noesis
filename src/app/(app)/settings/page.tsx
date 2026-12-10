@@ -4,12 +4,14 @@ import { Button } from "@/components/ui/button";
 export default function SettingsPage() {
   return (
     <div className="mx-auto max-w-2xl px-6 py-10">
-      <h1 className="font-[family-name:var(--font-display)] text-2xl">
-        Ajustes
-      </h1>
-      <p className="mt-2 text-sm text-[var(--muted-foreground)]">
-        Configuración del negocio y conexiones. Idioma por defecto: español.
-      </p>
+      <header className="sticky top-0 z-10 -mx-6 border-b border-[var(--border)] bg-[var(--background)]/95 px-6 py-4 backdrop-blur">
+        <h1 className="font-[family-name:var(--font-display)] text-2xl">
+          Ajustes
+        </h1>
+        <p className="mt-2 text-sm text-[var(--muted-foreground)]">
+          Configuración del negocio y conexiones. Idioma por defecto: español.
+        </p>
+      </header>
 
       <section className="mt-8 space-y-3">
         <h2 className="text-sm font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
@@ -17,9 +19,9 @@ export default function SettingsPage() {
         </h2>
         <div className="flex items-center justify-between gap-4 border-b border-[var(--border)] py-4">
           <div>
-            <p className="font-medium">Loyverse POS</p>
+            <p className="font-medium">Integraciones (por categoría)</p>
             <p className="text-sm text-[var(--muted-foreground)]">
-              OAuth multi-comercio · tokens cifrados · sync vía BullMQ
+              POS · IA · Mensajería — editar config sin reiniciar conexiones
             </p>
           </div>
           <Button asChild variant="outline">

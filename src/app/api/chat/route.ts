@@ -62,8 +62,17 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  const { getTenantSetting, TENANT_SETTING_KEYS } = await import(
+    "@/modules/settings/tenant-settings"
+  );
+  const storedModel = await getTenantSetting(
+    tenantId,
+    TENANT_SETTING_KEYS.AI_GEMINI_MODEL,
+  );
   const modelId =
-    process.env.GEMINI_MODEL?.trim() || "gemini-3.1-pro-preview";
+    (typeof storedModel === "string" && storedModel.trim()) ||
+    process.env.GEMINI_MODEL?.trim() ||
+    "gemini-3.1-pro-preview";
 
   try {
     const result = await generateText({

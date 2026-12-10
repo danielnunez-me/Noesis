@@ -1,7 +1,11 @@
 import { NextRequest, NextResponse } from "next/server";
 import { randomUUID } from "node:crypto";
 import { and, desc, eq, inArray, sql } from "drizzle-orm";
-import { getAppSession } from "@/lib/auth/session";
+import {
+  getAppSession,
+  sessionHasPermission,
+} from "@/lib/auth/session";
+import { PERMISSIONS } from "@/modules/rbac/permissions";
 import { getDb } from "@/lib/db/client";
 import {
   manualEntries,
@@ -54,6 +58,13 @@ export async function GET(req: NextRequest) {
   const session = await getAppSession();
   if (!session) {
     return NextResponse.json({ error: "No autenticado" }, { status: 401 });
+  }
+  if (
+    !sessionHasPermission(session, PERMISSIONS.DATA_MANAGE) &&
+    !sessionHasPermission(session, PERMISSIONS.SETTINGS_MANAGE) &&
+    !sessionHasPermission(session, PERMISSIONS.AUDIT_READ)
+  ) {
+    return NextResponse.json({ error: "Sin permiso" }, { status: 403 });
   }
   const tenantId = resolveDataTenantId(session.tenantId);
   const resource = (req.nextUrl.searchParams.get("resource") ??
@@ -469,6 +480,12 @@ export async function POST(req: NextRequest) {
   if (!session) {
     return NextResponse.json({ error: "No autenticado" }, { status: 401 });
   }
+  if (
+    !sessionHasPermission(session, PERMISSIONS.DATA_MANAGE) &&
+    !sessionHasPermission(session, PERMISSIONS.SETTINGS_MANAGE)
+  ) {
+    return NextResponse.json({ error: "Sin permiso" }, { status: 403 });
+  }
   const tenantId = resolveDataTenantId(session.tenantId);
   const body = (await req.json().catch(() => null)) as {
     id?: string;
@@ -521,6 +538,12 @@ export async function DELETE(req: NextRequest) {
   const session = await getAppSession();
   if (!session) {
     return NextResponse.json({ error: "No autenticado" }, { status: 401 });
+  }
+  if (
+    !sessionHasPermission(session, PERMISSIONS.DATA_MANAGE) &&
+    !sessionHasPermission(session, PERMISSIONS.SETTINGS_MANAGE)
+  ) {
+    return NextResponse.json({ error: "Sin permiso" }, { status: 403 });
   }
   const tenantId = resolveDataTenantId(session.tenantId);
   const id = req.nextUrl.searchParams.get("id");

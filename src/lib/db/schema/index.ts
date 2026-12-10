@@ -6,4 +6,5 @@ export * from "./mirrors";
 export * from "./chat";
 export * from "./manual";
 export * from "./presets";
+export * from "./settings";
 export * from "./audit";

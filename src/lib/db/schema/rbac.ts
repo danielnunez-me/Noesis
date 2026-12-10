@@ -60,6 +60,8 @@ export const memberships = pgTable(
     roleId: text("role_id")
       .notNull()
       .references(() => roles.id),
+    /** active | disabled — tenant-scoped access (Better Auth account may still exist). */
+    status: text("status").notNull().default("active"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
