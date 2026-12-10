@@ -4,14 +4,15 @@ import {
   getAppSession,
 } from "@/lib/auth/session";
 import {
+  createTenantRole,
   listTenantRoles,
   setRoleLabel,
   setRolePermissions,
+  tenantHasRole,
 } from "@/modules/rbac/bootstrap";
 import {
   PERMISSIONS,
   PERMISSION_LABELS,
-  isSystemRoleKey,
   type PermissionKey,
 } from "@/modules/rbac/permissions";
 
@@ -46,6 +47,48 @@ export async function GET() {
   }
 }
 
+/** Create a new tenant-defined role. */
+export async function POST(req: NextRequest) {
+  try {
+    const session = await getAppSession();
+    if (!session) {
+      return NextResponse.json({ error: "No autenticado" }, { status: 401 });
+    }
+    if (!canManageMembers(session)) {
+      return NextResponse.json({ error: "Sin permiso" }, { status: 403 });
+    }
+
+    const body = (await req.json().catch(() => null)) as {
+      name?: string;
+      key?: string;
+      permissionKeys?: string[];
+    } | null;
+
+    const name = body?.name?.trim();
+    if (!name) {
+      return NextResponse.json(
+        { error: "El título del rol es obligatorio" },
+        { status: 400 },
+      );
+    }
+
+    const created = await createTenantRole({
+      tenantId: session.tenantId,
+      name,
+      key: body?.key,
+      permissionKeys: Array.isArray(body?.permissionKeys)
+        ? body.permissionKeys
+        : [],
+    });
+
+    const roles = await listTenantRoles(session.tenantId);
+    return NextResponse.json({ ok: true, role: created, roles });
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "error";
+    return NextResponse.json({ error: message }, { status: 400 });
+  }
+}
+
 export async function PATCH(req: NextRequest) {
   try {
     const session = await getAppSession();
@@ -63,8 +106,13 @@ export async function PATCH(req: NextRequest) {
     } | null;
 
     const roleKey = body?.roleKey?.trim();
-    if (!roleKey || !isSystemRoleKey(roleKey)) {
+    if (!roleKey) {
       return NextResponse.json({ error: "roleKey inválido" }, { status: 400 });
+    }
+
+    const exists = await tenantHasRole(session.tenantId, roleKey);
+    if (!exists) {
+      return NextResponse.json({ error: "Rol no encontrado" }, { status: 404 });
     }
 
     if (roleKey === "owner" && session.roleKey !== "owner") {

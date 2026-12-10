@@ -21,6 +21,7 @@ type RoleInfo = {
   label: string;
   permissions: string[];
   editable?: boolean;
+  isPreset?: boolean;
 };
 
 type PermInfo = { key: string; label: string };
@@ -57,7 +58,8 @@ export default function UsuariosPage() {
   const [forbidden, setForbidden] = useState(false);
   const [loading, setLoading] = useState(true);
 
-  // Create user
+  // Create user (collapsed by default)
+  const [createOpen, setCreateOpen] = useState(false);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -70,15 +72,27 @@ export default function UsuariosPage() {
   // Edit user
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState("");
+  const [editEmail, setEditEmail] = useState("");
   const [editRole, setEditRole] = useState("cashier");
   const [editStatus, setEditStatus] = useState<"active" | "disabled">("active");
   const [editSaving, setEditSaving] = useState(false);
 
-  // Roles tab
+  // Roles tab — form above list; mode create | edit
+  const [roleMode, setRoleMode] = useState<"edit" | "create">("edit");
   const [selectedRoleKey, setSelectedRoleKey] = useState("admin");
   const [roleTitle, setRoleTitle] = useState("");
+  const [roleKeyInput, setRoleKeyInput] = useState("");
   const [rolePerms, setRolePerms] = useState<string[]>([]);
   const [roleSaving, setRoleSaving] = useState(false);
+
+  const applyRoleToForm = useCallback((role: RoleInfo | undefined) => {
+    if (!role) return;
+    setSelectedRoleKey(role.key);
+    setRoleTitle(role.label);
+    setRoleKeyInput(role.key);
+    setRolePerms(role.permissions);
+    setRoleMode("edit");
+  }, []);
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -135,12 +149,7 @@ export default function UsuariosPage() {
 
     setSelectedRoleKey((prev) => {
       const pick = roleList.find((r) => r.key === prev) ?? roleList[0];
-      if (pick) {
-        setRoleTitle(pick.label);
-        setRolePerms(pick.permissions);
-        return pick.key;
-      }
-      return prev;
+      return pick?.key ?? prev;
     });
     setLoading(false);
   }, []);
@@ -149,24 +158,37 @@ export default function UsuariosPage() {
     void load();
   }, [load]);
 
+  // Keep edit form in sync when the selected role or catalog changes (not while creating).
+  useEffect(() => {
+    if (roleMode !== "edit") return;
+    const role = roles.find((r) => r.key === selectedRoleKey);
+    if (!role) return;
+    setRoleTitle(role.label);
+    setRoleKeyInput(role.key);
+    setRolePerms(role.permissions);
+  }, [roles, selectedRoleKey, roleMode]);
+
   const roleOptions = useMemo(
-    () =>
-      roles.map((r) => ({
-        value: r.key,
-        label: r.label,
-      })),
+    () => roles.map((r) => ({ value: r.key, label: r.label })),
     [roles],
   );
 
   const selectedRole = roles.find((r) => r.key === selectedRoleKey);
   const roleLocked =
-    selectedRoleKey === "owner" && !canEditOwnerRole;
+    roleMode === "edit" && selectedRoleKey === "owner" && !canEditOwnerRole;
+
+  function startCreateRole() {
+    setRoleMode("create");
+    setRoleTitle("");
+    setRoleKeyInput("");
+    setRolePerms([]);
+    setMessage(null);
+    setError(null);
+  }
 
   function selectRole(key: string) {
     const role = roles.find((r) => r.key === key);
-    setSelectedRoleKey(key);
-    setRoleTitle(role?.label ?? "");
-    setRolePerms(role?.permissions ?? []);
+    applyRoleToForm(role);
     setMessage(null);
     setError(null);
   }
@@ -205,6 +227,7 @@ export default function UsuariosPage() {
     setPassword("");
     setRoleKey("cashier");
     setCreateStatus("active");
+    setCreateOpen(false);
     setMessage("Usuario creado.");
     await load();
   }
@@ -212,6 +235,7 @@ export default function UsuariosPage() {
   function startEdit(u: UserRow) {
     setEditingId(u.id);
     setEditName(u.name);
+    setEditEmail(u.email);
     setEditRole(u.roleKey ?? "cashier");
     setEditStatus(u.status === "disabled" ? "disabled" : "active");
     setError(null);
@@ -229,6 +253,7 @@ export default function UsuariosPage() {
       body: JSON.stringify({
         userId: editingId,
         name: editName,
+        email: editEmail,
         roleKey: editRole,
         status: editStatus,
       }),
@@ -250,6 +275,38 @@ export default function UsuariosPage() {
     setRoleSaving(true);
     setError(null);
     setMessage(null);
+
+    if (roleMode === "create") {
+      const res = await fetch("/api/admin/roles", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          name: roleTitle,
+          key: roleKeyInput.trim() || undefined,
+          permissionKeys: rolePerms,
+        }),
+      });
+      const data = (await res.json()) as {
+        error?: string;
+        roles?: RoleInfo[];
+        role?: RoleInfo;
+      };
+      setRoleSaving(false);
+      if (!res.ok) {
+        setError(data.error ?? "No se pudo crear el rol");
+        return;
+      }
+      if (data.roles) setRoles(data.roles);
+      if (data.role) applyRoleToForm(data.role);
+      setMessage("Rol creado.");
+      const usersRes = await fetch("/api/admin/users");
+      if (usersRes.ok) {
+        const usersData = (await usersRes.json()) as { users?: UserRow[] };
+        setUsers(usersData.users ?? []);
+      }
+      return;
+    }
+
     const res = await fetch("/api/admin/roles", {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
@@ -271,17 +328,9 @@ export default function UsuariosPage() {
     if (data.roles) {
       setRoles(data.roles);
       const updated = data.roles.find((r) => r.key === selectedRoleKey);
-      if (updated) {
-        setRoleTitle(updated.label);
-        setRolePerms(updated.permissions);
-      }
+      if (updated) applyRoleToForm(updated);
     }
-    setMessage(
-      selectedRoleKey === "custom"
-        ? "Rol personalizado guardado. Se aplica a todos los usuarios con ese rol."
-        : "Permisos y título del rol guardados.",
-    );
-    // Refresh users so role names update in the list
+    setMessage("Rol actualizado.");
     const usersRes = await fetch("/api/admin/users");
     if (usersRes.ok) {
       const usersData = (await usersRes.json()) as { users?: UserRow[] };
@@ -348,102 +397,134 @@ export default function UsuariosPage() {
 
       {!forbidden && tab === "usuarios" ? (
         <>
-          <form
-            onSubmit={onCreate}
-            className="mt-8 rounded-lg border border-[var(--border)] p-4 sm:p-5"
-          >
-            <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <h2 className="text-sm font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
-                Crear / invitar usuario
-              </h2>
-              <p className="text-xs text-[var(--muted-foreground)]">
-                Contraseña temporal · el usuario inicia sesión con email
-              </p>
-            </div>
-            <div className="mt-4 grid gap-3 sm:grid-cols-2">
-              <label className="block text-sm">
-                Nombre
-                <input
-                  required
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  className="mt-1 w-full rounded-md border border-[var(--border)] bg-transparent px-3 py-2"
-                  placeholder="Ana Pérez"
-                />
-              </label>
-              <label className="block text-sm">
-                Email
-                <input
-                  type="email"
-                  required
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  className="mt-1 w-full rounded-md border border-[var(--border)] bg-transparent px-3 py-2"
-                  placeholder="ana@negocio.com"
-                />
-              </label>
-              <label className="block text-sm">
-                Contraseña temporal
-                <input
-                  type="password"
-                  required
-                  minLength={8}
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  className="mt-1 w-full rounded-md border border-[var(--border)] bg-transparent px-3 py-2"
-                  placeholder="mín. 8 caracteres"
-                />
-              </label>
-              <label className="block text-sm">
-                Rol
-                <select
-                  value={roleKey}
-                  onChange={(e) => setRoleKey(e.target.value)}
-                  className="mt-1 w-full rounded-md border border-[var(--border)] bg-transparent px-3 py-2"
-                >
-                  {(roleOptions.length
-                    ? roleOptions
-                    : [{ value: "cashier", label: "Cajero" }]
-                  ).map((r) => (
-                    <option key={r.value} value={r.value}>
-                      {r.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-              <label className="block text-sm">
-                Estado inicial
-                <select
-                  value={createStatus}
-                  onChange={(e) =>
-                    setCreateStatus(
-                      e.target.value === "disabled" ? "disabled" : "active",
-                    )
-                  }
-                  className="mt-1 w-full rounded-md border border-[var(--border)] bg-transparent px-3 py-2"
-                >
-                  <option value="active">Activo</option>
-                  <option value="disabled">Desactivado</option>
-                </select>
-              </label>
-            </div>
-            <p className="mt-3 text-xs text-[var(--muted-foreground)]">
-              Los permisos del rol se configuran en la pestaña{" "}
-              <button
+          <div className="mt-8">
+            {!createOpen ? (
+              <Button
                 type="button"
-                className="underline"
-                onClick={() => setTab("roles")}
+                onClick={() => {
+                  setCreateOpen(true);
+                  setMessage(null);
+                  setError(null);
+                }}
               >
-                Roles
-              </button>
-              .
-            </p>
-            <div className="mt-4">
-              <Button type="submit" disabled={saving || loading}>
-                {saving ? "Creando…" : "Crear usuario"}
+                Crear usuario
               </Button>
-            </div>
-          </form>
+            ) : (
+              <form
+                onSubmit={onCreate}
+                className="rounded-lg border border-[var(--border)] p-4 sm:p-5"
+              >
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <h2 className="text-sm font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
+                    Crear / invitar usuario
+                  </h2>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => setCreateOpen(false)}
+                  >
+                    Ocultar
+                  </Button>
+                </div>
+                <p className="mt-1 text-xs text-[var(--muted-foreground)]">
+                  Contraseña temporal · el usuario inicia sesión con email
+                </p>
+                <div className="mt-4 grid gap-3 sm:grid-cols-2">
+                  <label className="block text-sm">
+                    Nombre
+                    <input
+                      required
+                      value={name}
+                      onChange={(e) => setName(e.target.value)}
+                      className="mt-1 w-full rounded-md border border-[var(--border)] bg-transparent px-3 py-2"
+                      placeholder="Ana Pérez"
+                    />
+                  </label>
+                  <label className="block text-sm">
+                    Email
+                    <input
+                      type="email"
+                      required
+                      value={email}
+                      onChange={(e) => setEmail(e.target.value)}
+                      className="mt-1 w-full rounded-md border border-[var(--border)] bg-transparent px-3 py-2"
+                      placeholder="ana@negocio.com"
+                    />
+                  </label>
+                  <label className="block text-sm">
+                    Contraseña temporal
+                    <input
+                      type="password"
+                      required
+                      minLength={8}
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      className="mt-1 w-full rounded-md border border-[var(--border)] bg-transparent px-3 py-2"
+                      placeholder="mín. 8 caracteres"
+                    />
+                  </label>
+                  <label className="block text-sm">
+                    Rol
+                    <select
+                      value={roleKey}
+                      onChange={(e) => setRoleKey(e.target.value)}
+                      className="mt-1 w-full rounded-md border border-[var(--border)] bg-transparent px-3 py-2"
+                    >
+                      {(roleOptions.length
+                        ? roleOptions
+                        : [{ value: "cashier", label: "Cajero" }]
+                      ).map((r) => (
+                        <option key={r.value} value={r.value}>
+                          {r.label}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="block text-sm">
+                    Estado inicial
+                    <select
+                      value={createStatus}
+                      onChange={(e) =>
+                        setCreateStatus(
+                          e.target.value === "disabled"
+                            ? "disabled"
+                            : "active",
+                        )
+                      }
+                      className="mt-1 w-full rounded-md border border-[var(--border)] bg-transparent px-3 py-2"
+                    >
+                      <option value="active">Activo</option>
+                      <option value="disabled">Desactivado</option>
+                    </select>
+                  </label>
+                </div>
+                <p className="mt-3 text-xs text-[var(--muted-foreground)]">
+                  Los permisos del rol se configuran en la pestaña{" "}
+                  <button
+                    type="button"
+                    className="underline"
+                    onClick={() => setTab("roles")}
+                  >
+                    Roles
+                  </button>
+                  .
+                </p>
+                <div className="mt-4 flex flex-wrap gap-2">
+                  <Button type="submit" disabled={saving || loading}>
+                    {saving ? "Creando…" : "Crear usuario"}
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => setCreateOpen(false)}
+                  >
+                    Cancelar
+                  </Button>
+                </div>
+              </form>
+            )}
+          </div>
 
           <section className="mt-8">
             <div className="flex items-baseline justify-between gap-2">
@@ -468,7 +549,7 @@ export default function UsuariosPage() {
                         onSubmit={onSaveEdit}
                         className="grid gap-3 sm:grid-cols-2"
                       >
-                        <label className="block text-sm sm:col-span-2">
+                        <label className="block text-sm">
                           Nombre
                           <input
                             required
@@ -477,10 +558,21 @@ export default function UsuariosPage() {
                             className="mt-1 w-full rounded-md border border-[var(--border)] bg-transparent px-3 py-2"
                           />
                         </label>
-                        <p className="sm:col-span-2 text-[var(--muted-foreground)]">
-                          {u.email}
-                          {u.id === currentUserId ? " · tú" : ""}
-                        </p>
+                        <label className="block text-sm">
+                          Email
+                          <input
+                            type="email"
+                            required
+                            value={editEmail}
+                            onChange={(e) => setEditEmail(e.target.value)}
+                            className="mt-1 w-full rounded-md border border-[var(--border)] bg-transparent px-3 py-2"
+                          />
+                        </label>
+                        {u.id === currentUserId ? (
+                          <p className="sm:col-span-2 text-xs text-[var(--muted-foreground)]">
+                            Estás editando tu propia cuenta
+                          </p>
+                        ) : null}
                         <label className="block text-sm">
                           Rol
                           <select
@@ -561,7 +653,7 @@ export default function UsuariosPage() {
                 ))}
                 {!users.length ? (
                   <li className="px-4 py-6 text-sm text-[var(--muted-foreground)] sm:px-5">
-                    Aún no hay miembros. Crea el primero arriba.
+                    Aún no hay miembros. Usa «Crear usuario» arriba.
                   </li>
                 ) : null}
               </ul>
@@ -571,53 +663,57 @@ export default function UsuariosPage() {
       ) : null}
 
       {!forbidden && tab === "roles" ? (
-        <div className="mt-8 grid gap-6 lg:grid-cols-[14rem_minmax(0,1fr)]">
-          <aside>
-            <h2 className="text-sm font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
-              Roles del negocio
-            </h2>
-            <ul className="mt-3 space-y-1">
-              {roles.map((r) => (
-                <li key={r.key}>
-                  <button
-                    type="button"
-                    onClick={() => selectRole(r.key)}
-                    className={cn(
-                      "w-full rounded-md px-3 py-2 text-left text-sm transition-colors",
-                      selectedRoleKey === r.key
-                        ? "bg-[var(--sidebar-active)] text-[var(--foreground)]"
-                        : "text-[var(--muted-foreground)] hover:bg-[var(--muted)]",
-                    )}
-                  >
-                    <span className="font-medium">{r.label}</span>
-                    <span className="mt-0.5 block text-xs opacity-70">
-                      {r.key}
-                      {r.key === "custom" ? " · editable" : ""}
-                    </span>
-                  </button>
-                </li>
-              ))}
-            </ul>
-          </aside>
-
+        <div className="mt-8 space-y-6">
           <form
             onSubmit={onSaveRole}
             className="rounded-lg border border-[var(--border)] p-4 sm:p-5"
           >
-            {loading || !selectedRole ? (
-              <p className="text-sm text-[var(--muted-foreground)]">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <h2 className="font-[family-name:var(--font-display)] text-xl">
+                {roleMode === "create"
+                  ? "Nuevo rol"
+                  : selectedRole?.label ?? "Editar rol"}
+              </h2>
+              <div className="flex flex-wrap gap-2">
+                {roleMode === "edit" ? (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={startCreateRole}
+                  >
+                    Nuevo rol
+                  </Button>
+                ) : (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    onClick={() =>
+                      applyRoleToForm(
+                        roles.find((r) => r.key === selectedRoleKey) ??
+                          roles[0],
+                      )
+                    }
+                  >
+                    Volver a editar
+                  </Button>
+                )}
+              </div>
+            </div>
+
+            {loading && roleMode === "edit" && !selectedRole ? (
+              <p className="mt-4 text-sm text-[var(--muted-foreground)]">
                 Cargando roles…
               </p>
             ) : (
               <>
-                <h2 className="font-[family-name:var(--font-display)] text-xl">
-                  {selectedRole.label}
-                </h2>
                 <p className="mt-1 text-sm text-[var(--muted-foreground)]">
-                  Clave interna: <code>{selectedRole.key}</code>
-                  {selectedRoleKey === "custom"
-                    ? " — permisos y título totalmente editables."
-                    : " — puedes ajustar título y permisos por defecto del tenant."}
+                  {roleMode === "create"
+                    ? "Crea un rol adicional del negocio con título y permisos propios."
+                    : selectedRole?.isPreset === false
+                      ? "Rol personalizado del tenant."
+                      : "Preset del sistema — puedes ajustar título y permisos."}
                 </p>
 
                 {roleLocked ? (
@@ -634,8 +730,25 @@ export default function UsuariosPage() {
                     disabled={roleLocked}
                     onChange={(e) => setRoleTitle(e.target.value)}
                     className="mt-1 w-full rounded-md border border-[var(--border)] bg-transparent px-3 py-2"
+                    placeholder="Ej. Supervisor de turno"
                   />
                 </label>
+
+                {roleMode === "create" ? (
+                  <label className="mt-3 block text-sm">
+                    Clave interna (opcional)
+                    <input
+                      value={roleKeyInput}
+                      onChange={(e) => setRoleKeyInput(e.target.value)}
+                      className="mt-1 w-full rounded-md border border-[var(--border)] bg-transparent px-3 py-2 font-mono text-sm"
+                      placeholder="se genera desde el título"
+                    />
+                  </label>
+                ) : (
+                  <p className="mt-2 text-xs text-[var(--muted-foreground)]">
+                    Clave: <code>{selectedRoleKey}</code>
+                  </p>
+                )}
 
                 <fieldset className="mt-5">
                   <legend className="text-sm font-medium">
@@ -666,24 +779,74 @@ export default function UsuariosPage() {
 
                 <div className="mt-5 flex flex-wrap gap-2">
                   <Button type="submit" disabled={roleSaving || roleLocked}>
-                    {roleSaving ? "Guardando…" : "Guardar rol"}
+                    {roleSaving
+                      ? "Guardando…"
+                      : roleMode === "create"
+                        ? "Crear rol"
+                        : "Guardar rol"}
                   </Button>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    disabled={roleLocked}
-                    onClick={() => {
-                      const role = roles.find((r) => r.key === selectedRoleKey);
-                      setRoleTitle(role?.label ?? "");
-                      setRolePerms(role?.permissions ?? []);
-                    }}
-                  >
-                    Descartar
-                  </Button>
+                  {roleMode === "edit" ? (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      disabled={roleLocked}
+                      onClick={() => {
+                        const role = roles.find(
+                          (r) => r.key === selectedRoleKey,
+                        );
+                        setRoleTitle(role?.label ?? "");
+                        setRolePerms(role?.permissions ?? []);
+                      }}
+                    >
+                      Descartar
+                    </Button>
+                  ) : null}
                 </div>
               </>
             )}
           </form>
+
+          <section>
+            <h2 className="text-sm font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
+              Roles del negocio
+            </h2>
+            <ul className="mt-3 divide-y divide-[var(--border)] rounded-lg border border-[var(--border)]">
+              {roles.map((r) => (
+                <li key={r.key}>
+                  <button
+                    type="button"
+                    onClick={() => selectRole(r.key)}
+                    className={cn(
+                      "flex w-full items-start justify-between gap-3 px-4 py-3 text-left text-sm transition-colors sm:px-5",
+                      roleMode === "edit" && selectedRoleKey === r.key
+                        ? "bg-[var(--sidebar-active)]"
+                        : "hover:bg-[var(--muted)]/50",
+                    )}
+                  >
+                    <span>
+                      <span className="font-medium">{r.label}</span>
+                      <span className="mt-0.5 block text-xs text-[var(--muted-foreground)]">
+                        {r.key}
+                        {r.isPreset === false
+                          ? " · personalizado"
+                          : " · preset"}
+                        {" · "}
+                        {r.permissions.length} permisos
+                      </span>
+                    </span>
+                    <span className="shrink-0 text-xs text-[var(--muted-foreground)]">
+                      Editar
+                    </span>
+                  </button>
+                </li>
+              ))}
+              {!roles.length ? (
+                <li className="px-4 py-4 text-sm text-[var(--muted-foreground)]">
+                  Sin roles
+                </li>
+              ) : null}
+            </ul>
+          </section>
         </div>
       ) : null}
     </div>

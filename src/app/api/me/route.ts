@@ -24,9 +24,13 @@ export async function GET() {
 
   const roleLabel =
     session.roleLabel ??
-    (await getRoleLabel(session.tenantId, session.roleKey).catch(
-      () => ROLE_LABELS[session.roleKey],
-    ));
+    (await getRoleLabel(session.tenantId, session.roleKey).catch(() => {
+      const preset =
+        session.roleKey in ROLE_LABELS
+          ? ROLE_LABELS[session.roleKey as keyof typeof ROLE_LABELS]
+          : null;
+      return preset ?? session.roleKey;
+    }));
 
   return NextResponse.json({
     userId: session.userId,

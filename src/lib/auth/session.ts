@@ -19,7 +19,8 @@ export type AppSession = {
   email: string;
   name: string;
   tenantId: string;
-  roleKey: SystemRoleKey;
+  /** System preset or tenant-defined role key. */
+  roleKey: string;
   membershipId: string | null;
   /** Effective function permissions (tenant role grants, seed fallback). */
   permissions: PermissionKey[];
@@ -40,7 +41,7 @@ export async function getAppSession(): Promise<AppSession | null> {
     });
 
     let tenantId = membership?.tenantId;
-    let roleKey: SystemRoleKey = "cashier";
+    let roleKey = "cashier";
     const membershipId: string | null = membership?.id ?? null;
     /** Tenant that owns the membership/roles (before data-tenant PAT override). */
     let rbacTenantId: string | undefined = membership?.tenantId;
@@ -53,7 +54,7 @@ export async function getAppSession(): Promise<AppSession | null> {
       const role = await db.query.roles.findFirst({
         where: eq(roles.id, membership.roleId),
       });
-      if (role?.key && isSystemRole(role.key)) {
+      if (role?.key) {
         roleKey = role.key;
       }
       if (role?.name) roleLabel = role.name;
@@ -85,7 +86,9 @@ export async function getAppSession(): Promise<AppSession | null> {
 
     const permissions: PermissionKey[] = rbacTenantId
       ? await getEffectiveRolePermissions(rbacTenantId, roleKey)
-      : permissionsForRole(roleKey);
+      : isSystemRole(roleKey)
+        ? permissionsForRole(roleKey)
+        : [];
 
     return {
       userId: session.user.id,
@@ -142,7 +145,7 @@ function isSystemRole(key: string): key is SystemRoleKey {
 export async function getMembershipRoleKey(
   userId: string,
   tenantId: string,
-): Promise<SystemRoleKey | null> {
+): Promise<string | null> {
   const db = getDb();
   const membership = await db.query.memberships.findFirst({
     where: and(
@@ -154,6 +157,5 @@ export async function getMembershipRoleKey(
   const role = await db.query.roles.findFirst({
     where: eq(roles.id, membership.roleId),
   });
-  if (!role?.key || !isSystemRole(role.key)) return null;
-  return role.key;
+  return role?.key ?? null;
 }

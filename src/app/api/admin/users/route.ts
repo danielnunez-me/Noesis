@@ -7,16 +7,15 @@ import {
 } from "@/lib/auth/session";
 import { getDb } from "@/lib/db/client";
 import { memberships, profiles, roles, user } from "@/lib/db/schema";
-import type { SystemRoleKey } from "@/lib/db/schema/rbac";
 import {
   assignMembership,
   createUserWithPassword,
   listTenantRoles,
+  tenantHasRole,
 } from "@/modules/rbac/bootstrap";
 import {
   PERMISSIONS,
   PERMISSION_LABELS,
-  isSystemRoleKey,
   type PermissionKey,
 } from "@/modules/rbac/permissions";
 
@@ -100,7 +99,7 @@ export async function POST(req: NextRequest) {
     const email = body?.email?.trim().toLowerCase();
     const name = body?.name?.trim();
     const password = body?.password;
-    const roleKey = (body?.roleKey ?? "cashier") as SystemRoleKey;
+    const roleKey = (body?.roleKey ?? "cashier").trim();
     const status = (body?.status ?? "active") as MembershipStatus;
 
     if (!email || !name || !password) {
@@ -115,7 +114,7 @@ export async function POST(req: NextRequest) {
         { status: 400 },
       );
     }
-    if (!isSystemRoleKey(roleKey)) {
+    if (!(await tenantHasRole(session.tenantId, roleKey))) {
       return NextResponse.json(
         { error: "roleKey inválido" },
         { status: 400 },
@@ -179,6 +178,7 @@ export async function PATCH(req: NextRequest) {
     const body = (await req.json().catch(() => null)) as {
       userId?: string;
       name?: string;
+      email?: string;
       roleKey?: string;
       status?: string;
     } | null;
@@ -219,6 +219,33 @@ export async function PATCH(req: NextRequest) {
       await db
         .update(profiles)
         .set({ name, updatedAt: now })
+        .where(eq(profiles.id, userId));
+    }
+
+    if (typeof body?.email === "string") {
+      const email = body.email.trim().toLowerCase();
+      if (!email || !email.includes("@")) {
+        return NextResponse.json(
+          { error: "Email inválido" },
+          { status: 400 },
+        );
+      }
+      const clash = await db.query.user.findFirst({
+        where: eq(user.email, email),
+      });
+      if (clash && clash.id !== userId) {
+        return NextResponse.json(
+          { error: `Ya existe un usuario con email ${email}` },
+          { status: 400 },
+        );
+      }
+      await db
+        .update(user)
+        .set({ email, updatedAt: now })
+        .where(eq(user.id, userId));
+      await db
+        .update(profiles)
+        .set({ email, updatedAt: now })
         .where(eq(profiles.id, userId));
     }
 
@@ -267,13 +294,14 @@ export async function PATCH(req: NextRequest) {
     }
 
     if (typeof body?.roleKey === "string") {
-      if (!isSystemRoleKey(body.roleKey)) {
+      const nextRole = body.roleKey.trim();
+      if (!(await tenantHasRole(session.tenantId, nextRole))) {
         return NextResponse.json(
           { error: "roleKey inválido" },
           { status: 400 },
         );
       }
-      if (body.roleKey === "owner" && session.roleKey !== "owner") {
+      if (nextRole === "owner" && session.roleKey !== "owner") {
         return NextResponse.json(
           { error: "Solo el propietario puede asignar rol owner" },
           { status: 403 },
@@ -284,7 +312,7 @@ export async function PATCH(req: NextRequest) {
       });
       if (
         currentRole?.key === "owner" &&
-        body.roleKey !== "owner" &&
+        nextRole !== "owner" &&
         userId === session.userId
       ) {
         const ownerCount = await db
@@ -308,7 +336,7 @@ export async function PATCH(req: NextRequest) {
       await assignMembership({
         tenantId: session.tenantId,
         userId,
-        roleKey: body.roleKey,
+        roleKey: nextRole,
       });
     }
 
