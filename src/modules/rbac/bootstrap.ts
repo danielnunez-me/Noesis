@@ -209,17 +209,18 @@ export async function assignMembership(params: {
   return { membershipId };
 }
 
-/** Replace permission grants for the tenant `custom` role (function-level RBAC). */
-export async function setCustomRolePermissions(params: {
+/** Replace permission grants for a tenant role (function-level RBAC). */
+export async function setRolePermissions(params: {
   tenantId: string;
+  roleKey: SystemRoleKey;
   permissionKeys: string[];
 }): Promise<void> {
   const db = getDb();
   await ensureRbacSeed(params.tenantId);
-  const roleId = `role_${params.tenantId}_custom`;
+  const roleId = `role_${params.tenantId}_${params.roleKey}`;
   const role = await db.query.roles.findFirst({ where: eq(roles.id, roleId) });
   if (!role) {
-    throw new Error("Rol personalizado no encontrado");
+    throw new Error(`Rol no encontrado: ${params.roleKey}`);
   }
 
   const allowed = new Set(Object.values(PERMISSIONS));
@@ -247,17 +248,115 @@ export async function setCustomRolePermissions(params: {
   }
 }
 
-export async function getCustomRolePermissionKeys(
+/** @deprecated Prefer setRolePermissions — kept for older call sites. */
+export async function setCustomRolePermissions(params: {
+  tenantId: string;
+  permissionKeys: string[];
+}): Promise<void> {
+  return setRolePermissions({
+    tenantId: params.tenantId,
+    roleKey: "custom",
+    permissionKeys: params.permissionKeys,
+  });
+}
+
+export async function getRolePermissionKeys(
   tenantId: string,
+  roleKey: SystemRoleKey,
 ): Promise<string[]> {
   const db = getDb();
-  const roleId = `role_${tenantId}_custom`;
+  await ensureRbacSeed(tenantId);
+  const roleId = `role_${tenantId}_${roleKey}`;
   const rows = await db
     .select({ key: permissions.key })
     .from(rolePermissions)
     .innerJoin(permissions, eq(rolePermissions.permissionId, permissions.id))
     .where(eq(rolePermissions.roleId, roleId));
-  return rows.map((r) => r.key);
+  if (rows.length > 0) {
+    return rows.map((r) => r.key);
+  }
+  // Fallback to seed if tenant role has no grants yet.
+  return ROLE_PERMISSION_SEED[roleKey] ?? [];
+}
+
+export async function getCustomRolePermissionKeys(
+  tenantId: string,
+): Promise<string[]> {
+  return getRolePermissionKeys(tenantId, "custom");
+}
+
+export async function getRoleLabel(
+  tenantId: string,
+  roleKey: SystemRoleKey,
+): Promise<string> {
+  const db = getDb();
+  await ensureRbacSeed(tenantId);
+  const role = await db.query.roles.findFirst({
+    where: eq(roles.id, `role_${tenantId}_${roleKey}`),
+  });
+  return role?.name?.trim() || SYSTEM_ROLE_NAMES[roleKey];
+}
+
+export async function setRoleLabel(params: {
+  tenantId: string;
+  roleKey: SystemRoleKey;
+  name: string;
+}): Promise<void> {
+  const db = getDb();
+  await ensureRbacSeed(params.tenantId);
+  const name = params.name.trim();
+  if (!name) {
+    throw new Error("El título del rol no puede estar vacío");
+  }
+  const roleId = `role_${params.tenantId}_${params.roleKey}`;
+  const role = await db.query.roles.findFirst({ where: eq(roles.id, roleId) });
+  if (!role) {
+    throw new Error(`Rol no encontrado: ${params.roleKey}`);
+  }
+  await db.update(roles).set({ name }).where(eq(roles.id, roleId));
+}
+
+export async function listTenantRoles(tenantId: string): Promise<
+  Array<{
+    key: SystemRoleKey;
+    label: string;
+    permissions: string[];
+    editable: boolean;
+  }>
+> {
+  await ensureRbacSeed(tenantId);
+  const out: Array<{
+    key: SystemRoleKey;
+    label: string;
+    permissions: string[];
+    editable: boolean;
+  }> = [];
+  for (const key of Object.keys(ROLE_PERMISSION_SEED) as SystemRoleKey[]) {
+    const [label, permissions] = await Promise.all([
+      getRoleLabel(tenantId, key),
+      getRolePermissionKeys(tenantId, key),
+    ]);
+    out.push({
+      key,
+      label,
+      permissions,
+      editable: true,
+    });
+  }
+  return out;
+}
+
+/** Effective permissions for a role in a tenant (DB overlay, seed fallback). */
+export async function getEffectiveRolePermissions(
+  tenantId: string,
+  roleKey: SystemRoleKey,
+): Promise<(typeof PERMISSIONS)[keyof typeof PERMISSIONS][]> {
+  const allowed = new Set(Object.values(PERMISSIONS));
+  const keys = await getRolePermissionKeys(tenantId, roleKey);
+  return keys.filter(
+    (k): k is (typeof PERMISSIONS)[keyof typeof PERMISSIONS] =>
+      allowed.has(k as never),
+  );
 }
 
 export async function countUsers(): Promise<number> {

@@ -8,36 +8,20 @@ import {
 import { getDb } from "@/lib/db/client";
 import { memberships, profiles, roles, user } from "@/lib/db/schema";
 import type { SystemRoleKey } from "@/lib/db/schema/rbac";
-import { SYSTEM_ROLE_KEYS } from "@/lib/db/schema/rbac";
 import {
   assignMembership,
   createUserWithPassword,
-  getCustomRolePermissionKeys,
-  setCustomRolePermissions,
+  listTenantRoles,
 } from "@/modules/rbac/bootstrap";
 import {
   PERMISSIONS,
   PERMISSION_LABELS,
-  ROLE_LABELS,
-  ROLE_PERMISSION_SEED,
   isSystemRoleKey,
-  permissionsForRole,
   type PermissionKey,
 } from "@/modules/rbac/permissions";
 
 const MEMBERSHIP_STATUSES = ["active", "disabled"] as const;
 type MembershipStatus = (typeof MEMBERSHIP_STATUSES)[number];
-
-function roleCatalog(customPermissions: string[]) {
-  return SYSTEM_ROLE_KEYS.map((key) => ({
-    key,
-    label: ROLE_LABELS[key],
-    permissions:
-      key === "custom"
-        ? customPermissions
-        : permissionsForRole(key),
-  }));
-}
 
 function permissionCatalog() {
   return (Object.values(PERMISSIONS) as PermissionKey[]).map((key) => ({
@@ -74,18 +58,14 @@ export async function GET() {
       .leftJoin(roles, eq(memberships.roleId, roles.id))
       .where(eq(memberships.tenantId, session.tenantId));
 
-    const customPermissions = await getCustomRolePermissionKeys(
-      session.tenantId,
-    );
+    const roleList = await listTenantRoles(session.tenantId);
 
     return NextResponse.json({
       users: rows,
       tenantId: session.tenantId,
       currentUserId: session.userId,
-      roles: roleCatalog(customPermissions),
+      roles: roleList,
       permissions: permissionCatalog(),
-      customPermissions,
-      rolePermissionSeed: ROLE_PERMISSION_SEED,
     });
   } catch (err) {
     const message = err instanceof Error ? err.message : "error";
@@ -103,7 +83,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         {
           error:
-            "Solo Owner/Admin (members.manage) pueden crear usuarios. No hay registro público.",
+            "Solo quienes tienen members.manage pueden crear usuarios. No hay registro público.",
         },
         { status: 403 },
       );
@@ -114,13 +94,14 @@ export async function POST(req: NextRequest) {
       name?: string;
       password?: string;
       roleKey?: string;
-      permissionKeys?: string[];
+      status?: string;
     } | null;
 
     const email = body?.email?.trim().toLowerCase();
     const name = body?.name?.trim();
     const password = body?.password;
     const roleKey = (body?.roleKey ?? "cashier") as SystemRoleKey;
+    const status = (body?.status ?? "active") as MembershipStatus;
 
     if (!email || !name || !password) {
       return NextResponse.json(
@@ -146,12 +127,11 @@ export async function POST(req: NextRequest) {
         { status: 403 },
       );
     }
-
-    if (roleKey === "custom" && Array.isArray(body?.permissionKeys)) {
-      await setCustomRolePermissions({
-        tenantId: session.tenantId,
-        permissionKeys: body.permissionKeys,
-      });
+    if (!MEMBERSHIP_STATUSES.includes(status)) {
+      return NextResponse.json(
+        { error: "status inválido (active|disabled)" },
+        { status: 400 },
+      );
     }
 
     const { userId } = await createUserWithPassword({ email, name, password });
@@ -161,13 +141,21 @@ export async function POST(req: NextRequest) {
       roleKey,
     });
 
+    if (status !== "active") {
+      const db = getDb();
+      await db
+        .update(memberships)
+        .set({ status, updatedAt: new Date() })
+        .where(eq(memberships.id, membershipId));
+    }
+
     return NextResponse.json({
       ok: true,
       userId,
       membershipId,
       email,
       roleKey,
-      status: "active",
+      status,
     });
   } catch (err) {
     if (err instanceof AuthRequiredError) {
@@ -193,7 +181,6 @@ export async function PATCH(req: NextRequest) {
       name?: string;
       roleKey?: string;
       status?: string;
-      permissionKeys?: string[];
     } | null;
 
     const userId = body?.userId?.trim();
@@ -323,23 +310,6 @@ export async function PATCH(req: NextRequest) {
         userId,
         roleKey: body.roleKey,
       });
-    }
-
-    if (Array.isArray(body?.permissionKeys)) {
-      const effectiveRole =
-        typeof body.roleKey === "string" && isSystemRoleKey(body.roleKey)
-          ? body.roleKey
-          : (
-              await db.query.roles.findFirst({
-                where: eq(roles.id, membership.roleId),
-              })
-            )?.key;
-      if (effectiveRole === "custom") {
-        await setCustomRolePermissions({
-          tenantId: session.tenantId,
-          permissionKeys: body.permissionKeys,
-        });
-      }
     }
 
     return NextResponse.json({ ok: true, userId });

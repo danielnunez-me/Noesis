@@ -7,9 +7,9 @@ import {
   PERMISSIONS,
   PERMISSION_LABELS,
   ROLE_LABELS,
-  permissionsForRole,
   type PermissionKey,
 } from "@/modules/rbac/permissions";
+import { getRoleLabel } from "@/modules/rbac/bootstrap";
 
 export async function GET() {
   const session = await getAppSession();
@@ -22,13 +22,19 @@ export async function GET() {
     sessionHasPermission(session, p),
   );
 
+  const roleLabel =
+    session.roleLabel ??
+    (await getRoleLabel(session.tenantId, session.roleKey).catch(
+      () => ROLE_LABELS[session.roleKey],
+    ));
+
   return NextResponse.json({
     userId: session.userId,
     email: session.email,
     name: session.name,
     tenantId: session.tenantId,
     roleKey: session.roleKey,
-    roleLabel: ROLE_LABELS[session.roleKey],
+    roleLabel,
     permissions: granted,
     permissionLabels: Object.fromEntries(
       granted.map((k) => [k, PERMISSION_LABELS[k]]),
@@ -42,6 +48,6 @@ export async function GET() {
       posConnect: sessionHasPermission(session, PERMISSIONS.POS_CONNECT),
       posWrite: sessionHasPermission(session, PERMISSIONS.POS_WRITE),
     },
-    roleDefaults: permissionsForRole(session.roleKey),
+    roleDefaults: granted,
   });
 }

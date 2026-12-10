@@ -12,7 +12,7 @@ import type { SystemRoleKey } from "@/lib/db/schema/rbac";
 import { LOCAL_TENANT_ID } from "@/modules/sync/ensure-local-connection";
 import { isLoyversePatConfigured } from "@/lib/env";
 import { resolveDataTenantId } from "@/lib/tenancy/data-tenant";
-import { getCustomRolePermissionKeys } from "@/modules/rbac/bootstrap";
+import { getEffectiveRolePermissions } from "@/modules/rbac/bootstrap";
 
 export type AppSession = {
   userId: string;
@@ -21,8 +21,9 @@ export type AppSession = {
   tenantId: string;
   roleKey: SystemRoleKey;
   membershipId: string | null;
-  /** Effective function permissions (seed roles or tenant custom grants). */
+  /** Effective function permissions (tenant role grants, seed fallback). */
   permissions: PermissionKey[];
+  roleLabel?: string;
 };
 
 export async function getAppSession(): Promise<AppSession | null> {
@@ -41,6 +42,9 @@ export async function getAppSession(): Promise<AppSession | null> {
     let tenantId = membership?.tenantId;
     let roleKey: SystemRoleKey = "cashier";
     const membershipId: string | null = membership?.id ?? null;
+    /** Tenant that owns the membership/roles (before data-tenant PAT override). */
+    let rbacTenantId: string | undefined = membership?.tenantId;
+    let roleLabel: string | undefined;
 
     if (membership) {
       if (membership.status === "disabled") {
@@ -52,9 +56,11 @@ export async function getAppSession(): Promise<AppSession | null> {
       if (role?.key && isSystemRole(role.key)) {
         roleKey = role.key;
       }
+      if (role?.name) roleLabel = role.name;
     } else if (isLoyversePatConfigured()) {
       // Local PAT demo: allow session without membership against local tenant.
       tenantId = LOCAL_TENANT_ID;
+      rbacTenantId = LOCAL_TENANT_ID;
       roleKey = "owner";
       const localTenant = await db.query.tenants.findFirst({
         where: eq(tenants.id, LOCAL_TENANT_ID),
@@ -77,12 +83,9 @@ export async function getAppSession(): Promise<AppSession | null> {
       }
     }
 
-    let permissions: PermissionKey[] = permissionsForRole(roleKey);
-    if (roleKey === "custom") {
-      const keys = await getCustomRolePermissionKeys(tenantId);
-      const allowed = new Set(Object.values(PERMISSIONS));
-      permissions = keys.filter((k): k is PermissionKey => allowed.has(k as PermissionKey));
-    }
+    const permissions: PermissionKey[] = rbacTenantId
+      ? await getEffectiveRolePermissions(rbacTenantId, roleKey)
+      : permissionsForRole(roleKey);
 
     return {
       userId: session.user.id,
@@ -92,6 +95,7 @@ export async function getAppSession(): Promise<AppSession | null> {
       roleKey,
       membershipId,
       permissions,
+      roleLabel,
     };
   } catch {
     return null;

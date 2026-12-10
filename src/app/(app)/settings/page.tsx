@@ -36,9 +36,9 @@ export default function SettingsPage() {
         </h2>
         <div className="flex items-center justify-between gap-4 border-b border-[var(--border)] py-4">
           <div>
-            <p className="font-medium">Usuarios</p>
+            <p className="font-medium">Usuarios y roles</p>
             <p className="text-sm text-[var(--muted-foreground)]">
-              Invitar / crear cuentas (sin registro público)
+              Cuentas, estado y permisos por rol (sin registro público)
             </p>
           </div>
           <Button asChild variant="outline">
