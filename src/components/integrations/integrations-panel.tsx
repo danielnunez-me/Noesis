@@ -130,13 +130,7 @@ export function IntegrationsPanel({
   return (
     <div className="w-full">
       <header className="sticky top-0 z-10 -mx-4 border-b border-[var(--border)] bg-[var(--background)]/95 px-4 py-4 backdrop-blur sm:-mx-6 sm:px-6">
-        <p className="text-sm text-[var(--muted-foreground)]">
-          <Link href="/settings" className="hover:underline">
-            Ajustes
-          </Link>{" "}
-          / Integraciones
-        </p>
-        <h1 className="mt-2 font-[family-name:var(--font-display)] text-2xl">
+        <h1 className="font-[family-name:var(--font-display)] text-2xl">
           Integraciones
         </h1>
         <p className="mt-1 text-sm text-[var(--muted-foreground)]">
