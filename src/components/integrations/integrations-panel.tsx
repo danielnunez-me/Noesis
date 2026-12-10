@@ -187,7 +187,7 @@ export function IntegrationsPanel({
       ) : null}
 
       {!loading && tab === "pos" && loy ? (
-        <section className="mt-8 border-t border-[var(--border)] pt-6">
+        <section className="mt-8 pt-6">
           <h2 className="text-lg font-medium">Loyverse</h2>
           <p className="mt-1 text-sm text-[var(--muted-foreground)]">
             Categoría POS · API oficial v1.0 · OAuth (producción) · PAT local
@@ -269,7 +269,7 @@ export function IntegrationsPanel({
       ) : null}
 
       {!loading && tab === "ai" && gem ? (
-        <section className="mt-8 border-t border-[var(--border)] pt-6">
+        <section className="mt-8 pt-6">
           <h2 className="text-lg font-medium">Google Gemini</h2>
           <p className="mt-1 text-sm text-[var(--muted-foreground)]">
             Categoría IA · AI SDK. La API key permanece en el servidor.
@@ -320,7 +320,7 @@ export function IntegrationsPanel({
       ) : null}
 
       {!loading && tab === "messaging" ? (
-        <section className="mt-8 border-t border-[var(--border)] pt-6">
+        <section className="mt-8 pt-6">
           <h2 className="text-lg font-medium">Mensajería</h2>
           <p className="mt-1 text-sm text-[var(--muted-foreground)]">
             Canales futuros (WhatsApp, Telegram). Notas internas por tenant.
@@ -346,7 +346,7 @@ export function IntegrationsPanel({
       ) : null}
 
       {!loading && tab === "other" ? (
-        <section className="mt-8 border-t border-[var(--border)] pt-6">
+        <section className="mt-8 pt-6">
           <h2 className="text-lg font-medium">Otros</h2>
           <p className="mt-2 text-sm text-[var(--muted-foreground)]">
             Aún no hay integraciones en esta categoría. Loyverse está en POS;
