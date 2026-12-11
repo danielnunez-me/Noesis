@@ -97,6 +97,10 @@ function generatePassword(length = 14) {
   return Array.from(bytes, (b) => alphabet[b % alphabet.length]).join("");
 }
 
+function permCountLabel(n: number) {
+  return n === 1 ? "1 permiso" : `${n} permisos`;
+}
+
 function StatusPill({ status }: { status: string }) {
   const active = status !== "disabled";
   return (
@@ -217,6 +221,15 @@ export default function UsuariosPage() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  useEffect(() => {
+    if (!drawerMode) return;
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === "Escape") closeDrawer();
+    }
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [drawerMode]);
 
   useEffect(() => {
     if (roleMode !== "edit") return;
@@ -681,7 +694,7 @@ export default function UsuariosPage() {
                 onClick={startCreateRole}
               >
                 <Plus className="size-3.5" aria-hidden />
-                Nuevo
+                Nuevo rol
               </Button>
             </div>
             <ul className="max-h-[28rem] overflow-y-auto p-1.5">
@@ -702,7 +715,7 @@ export default function UsuariosPage() {
                         {r.label}
                       </span>
                       <span className="text-xs text-[var(--muted-foreground)]">
-                        {r.permissions.length} permisos
+                        {permCountLabel(r.permissions.length)}
                         {r.isPreset === false ? " · extra" : ""}
                       </span>
                     </span>
@@ -935,7 +948,7 @@ export default function UsuariosPage() {
                             <span className="flex items-center justify-between gap-2">
                               <span className="font-medium">{r.label}</span>
                               <span className="text-xs text-[var(--muted-foreground)]">
-                                {r.permissions.length} permisos
+                                {permCountLabel(r.permissions.length)}
                               </span>
                             </span>
                             <span className="mt-0.5 block text-xs text-[var(--muted-foreground)]">
