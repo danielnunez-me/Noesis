@@ -1,12 +1,20 @@
 import { NextRequest, NextResponse } from "next/server";
 import { and, eq, sql } from "drizzle-orm";
+import { hashPassword } from "better-auth/crypto";
 import {
   AuthRequiredError,
   canManageMembers,
   getAppSession,
 } from "@/lib/auth/session";
 import { getDb } from "@/lib/db/client";
-import { memberships, profiles, roles, user } from "@/lib/db/schema";
+import {
+  account,
+  memberships,
+  profiles,
+  roles,
+  session as authSession,
+  user,
+} from "@/lib/db/schema";
 import {
   assignMembership,
   createUserWithPassword,
@@ -40,6 +48,17 @@ export async function GET() {
     }
 
     const db = getDb();
+    const lastAccess = db
+      .select({
+        userId: authSession.userId,
+        lastAccessAt: sql<Date>`max(${authSession.updatedAt})`.as(
+          "last_access_at",
+        ),
+      })
+      .from(authSession)
+      .groupBy(authSession.userId)
+      .as("last_access");
+
     const rows = await db
       .select({
         id: user.id,
@@ -51,10 +70,12 @@ export async function GET() {
         roleId: memberships.roleId,
         roleKey: roles.key,
         roleName: roles.name,
+        lastAccessAt: lastAccess.lastAccessAt,
       })
       .from(memberships)
       .innerJoin(user, eq(memberships.userId, user.id))
       .leftJoin(roles, eq(memberships.roleId, roles.id))
+      .leftJoin(lastAccess, eq(lastAccess.userId, user.id))
       .where(eq(memberships.tenantId, session.tenantId));
 
     const roleList = await listTenantRoles(session.tenantId);
@@ -181,6 +202,7 @@ export async function PATCH(req: NextRequest) {
       email?: string;
       roleKey?: string;
       status?: string;
+      password?: string;
     } | null;
 
     const userId = body?.userId?.trim();
@@ -247,6 +269,32 @@ export async function PATCH(req: NextRequest) {
         .update(profiles)
         .set({ email, updatedAt: now })
         .where(eq(profiles.id, userId));
+    }
+
+    if (typeof body?.password === "string" && body.password.length > 0) {
+      if (body.password.length < 8) {
+        return NextResponse.json(
+          { error: "password mínimo 8 caracteres" },
+          { status: 400 },
+        );
+      }
+      const hashed = await hashPassword(body.password);
+      const cred = await db.query.account.findFirst({
+        where: and(
+          eq(account.userId, userId),
+          eq(account.providerId, "credential"),
+        ),
+      });
+      if (!cred) {
+        return NextResponse.json(
+          { error: "Cuenta de contraseña no encontrada" },
+          { status: 400 },
+        );
+      }
+      await db
+        .update(account)
+        .set({ password: hashed, updatedAt: now })
+        .where(eq(account.id, cred.id));
     }
 
     if (typeof body?.status === "string") {
