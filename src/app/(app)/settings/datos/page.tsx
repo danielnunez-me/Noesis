@@ -20,6 +20,7 @@ import {
 } from "@/components/settings/settings-chrome";
 import {
   applyDatosFilters,
+  collectProductosFilterOptions,
   countActiveDatosFilters,
   DatosFilterDrawer,
   EMPTY_DATOS_FILTERS,
@@ -107,6 +108,26 @@ function stripHtml(input: string): string {
     .replace(/&quot;/gi, '"')
     .replace(/\s+/g, " ")
     .trim();
+}
+
+/** One store → qty only; multiple → "Store: qty". */
+function formatInventoryLevels(
+  levels: Array<{ storeName?: unknown; storeExternalId?: unknown; inStock?: unknown }>,
+): string {
+  if (!levels.length) return "—";
+  if (levels.length === 1) {
+    const n = levels[0]?.inStock;
+    return n == null || n === "" ? "—" : String(n);
+  }
+  return (
+    levels
+      .map((inv) => {
+        const store = inv.storeName ?? inv.storeExternalId;
+        const qty = inv.inStock == null || inv.inStock === "" ? "—" : String(inv.inStock);
+        return `${store ?? "—"}: ${qty}`;
+      })
+      .join(" · ") || "—"
+  );
 }
 
 function isDescriptionKey(key: string) {
@@ -425,6 +446,14 @@ export default function DatosSettingsPage() {
   }, [visibleCols, allColumns]);
 
   const activeFilterCount = countActiveDatosFilters(filters, resource);
+
+  const productosFilterOptions = useMemo(
+    () =>
+      resource === "productos"
+        ? collectProductosFilterOptions(rows as Record<string, unknown>[])
+        : { categories: [], stores: [] },
+    [resource, rows],
+  );
 
   const filteredSorted = useMemo(() => {
     let list = applyDatosFilters(rows, filters, resource) as ProductRow[];
@@ -912,6 +941,9 @@ export default function DatosSettingsPage() {
         onApply={applyFilterDrawer}
         onClear={clearFilterDrawer}
         onClose={closeFilterDrawer}
+        filterOptions={
+          resource === "productos" ? productosFilterOptions : undefined
+        }
       />
 
       {drawerOpen ? (
@@ -1174,7 +1206,7 @@ function FragmentRow(props: {
                     <th className="px-2 py-1">SKU</th>
                     <th className="px-2 py-1">Precio</th>
                     <th className="px-2 py-1">Costo</th>
-                    <th className="px-2 py-1">Inventario por tienda</th>
+                    <th className="px-2 py-1">Inventario</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -1193,13 +1225,7 @@ function FragmentRow(props: {
                         {formatCell("cost", v.cost)}
                       </td>
                       <td className="px-2 py-1">
-                        {(v.inventory ?? [])
-                          .map((inv) => {
-                            const store =
-                              inv.storeName ?? inv.storeExternalId;
-                            return `${formatCell("store", store)}: ${formatCell("stock", inv.inStock)}`;
-                          })
-                          .join(" · ") || "—"}
+                        {formatInventoryLevels(v.inventory ?? [])}
                       </td>
                     </tr>
                   ))}

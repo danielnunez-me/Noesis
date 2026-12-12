@@ -296,10 +296,15 @@ export async function GET(req: NextRequest) {
         }
       }
       const inventory = Array.from(inventoryCollapsed.values());
+      // One store → quantity only; multiple stores → "Store: qty".
       const inventoryLabel =
-        inventory
-          .map((inv) => `${inv.storeName}: ${inv.inStock ?? "—"}`)
-          .join(" · ") || "—";
+        inventory.length === 0
+          ? "—"
+          : inventory.length === 1
+            ? String(inventory[0]!.inStock ?? "—")
+            : inventory
+                .map((inv) => `${inv.storeName}: ${inv.inStock ?? "—"}`)
+                .join(" · ");
 
       const taxNames = (item.taxExternalIds ?? [])
         .map((id) => taxNameById.get(id) ?? id)

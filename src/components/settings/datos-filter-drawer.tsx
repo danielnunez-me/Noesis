@@ -14,9 +14,17 @@ export type DatosFilters = {
   trackStock: TriState;
   hasCategory: TriState;
   hasVariants: TriState;
+  hasSku: TriState;
+  hasBarcode: TriState;
+  hasTaxes: TriState;
+  hasModifiers: TriState;
   stockLevel: "any" | "with_stock" | "sin_stock" | "bajo";
   minPrice: string;
   maxPrice: string;
+  minCost: string;
+  maxCost: string;
+  categoryName: string;
+  storeName: string;
   hasEmail: TriState;
   hasPhone: TriState;
   isOwner: TriState;
@@ -38,9 +46,17 @@ export const EMPTY_DATOS_FILTERS: DatosFilters = {
   trackStock: "any",
   hasCategory: "any",
   hasVariants: "any",
+  hasSku: "any",
+  hasBarcode: "any",
+  hasTaxes: "any",
+  hasModifiers: "any",
   stockLevel: "any",
   minPrice: "",
   maxPrice: "",
+  minCost: "",
+  maxCost: "",
+  categoryName: "",
+  storeName: "",
   hasEmail: "any",
   hasPhone: "any",
   isOwner: "any",
@@ -53,6 +69,11 @@ export const EMPTY_DATOS_FILTERS: DatosFilters = {
   minTotal: "",
   maxTotal: "",
   manualCategory: "",
+};
+
+export type DatosFilterOptions = {
+  categories: string[];
+  stores: string[];
 };
 
 type ResourceId =
@@ -99,20 +120,25 @@ function numOf(v: unknown): number | null {
   return Number.isFinite(n) ? n : null;
 }
 
-function matchesTri(
-  value: boolean,
-  state: TriState,
-): boolean {
+function matchesTri(value: boolean, state: TriState): boolean {
   if (state === "any") return true;
   return state === "yes" ? value : !value;
+}
+
+function isPresentLabel(v: unknown): boolean {
+  if (v == null) return false;
+  const s = String(v).trim();
+  return Boolean(s) && s !== "—";
 }
 
 function productPriceRange(row: Record<string, unknown>): {
   min: number | null;
   max: number | null;
 } {
-  const variants = Array.isArray(row.variants) ? row.variants : [];
   const prices: number[] = [];
+  const itemPrice = numOf(row.price);
+  if (itemPrice != null) prices.push(itemPrice);
+  const variants = Array.isArray(row.variants) ? row.variants : [];
   for (const v of variants) {
     if (!v || typeof v !== "object") continue;
     const p = numOf((v as Record<string, unknown>).price);
@@ -122,24 +148,102 @@ function productPriceRange(row: Record<string, unknown>): {
   return { min: Math.min(...prices), max: Math.max(...prices) };
 }
 
-function productStockTotal(row: Record<string, unknown>): number | null {
+function productCostRange(row: Record<string, unknown>): {
+  min: number | null;
+  max: number | null;
+} {
+  const costs: number[] = [];
+  const itemCost = numOf(row.cost);
+  if (itemCost != null) costs.push(itemCost);
   const variants = Array.isArray(row.variants) ? row.variants : [];
-  let total = 0;
-  let found = false;
+  for (const v of variants) {
+    if (!v || typeof v !== "object") continue;
+    const c = numOf((v as Record<string, unknown>).cost);
+    if (c != null) costs.push(c);
+  }
+  if (!costs.length) return { min: null, max: null };
+  return { min: Math.min(...costs), max: Math.max(...costs) };
+}
+
+function inventoryLevels(
+  row: Record<string, unknown>,
+): { storeName: string; inStock: number | null }[] {
+  const byStore = Array.isArray(row.inventoryByStore)
+    ? row.inventoryByStore
+    : [];
+  if (byStore.length) {
+    return byStore
+      .filter((level): level is Record<string, unknown> =>
+        Boolean(level && typeof level === "object"),
+      )
+      .map((level) => ({
+        storeName: String(level.storeName ?? level.storeExternalId ?? ""),
+        inStock: numOf(level.inStock),
+      }));
+  }
+  const variants = Array.isArray(row.variants) ? row.variants : [];
+  const levels: { storeName: string; inStock: number | null }[] = [];
   for (const v of variants) {
     if (!v || typeof v !== "object") continue;
     const inv = (v as Record<string, unknown>).inventory;
     if (!Array.isArray(inv)) continue;
     for (const level of inv) {
       if (!level || typeof level !== "object") continue;
-      const n = numOf((level as Record<string, unknown>).inStock);
-      if (n != null) {
-        total += n;
-        found = true;
-      }
+      const rec = level as Record<string, unknown>;
+      levels.push({
+        storeName: String(rec.storeName ?? rec.storeExternalId ?? ""),
+        inStock: numOf(rec.inStock),
+      });
+    }
+  }
+  return levels;
+}
+
+function productStockTotal(row: Record<string, unknown>): number | null {
+  const levels = inventoryLevels(row);
+  if (!levels.length) return null;
+  let total = 0;
+  let found = false;
+  for (const level of levels) {
+    if (level.inStock != null) {
+      total += level.inStock;
+      found = true;
     }
   }
   return found ? total : null;
+}
+
+function productHasRealVariants(row: Record<string, unknown>): boolean {
+  if (typeof row.hasRealVariants === "boolean") return row.hasRealVariants;
+  const variantCount =
+    typeof row.variantCount === "number"
+      ? row.variantCount
+      : Array.isArray(row.variants)
+        ? row.variants.length
+        : 0;
+  return variantCount > 0;
+}
+
+export function collectProductosFilterOptions(
+  rows: Record<string, unknown>[],
+): DatosFilterOptions {
+  const categories = new Set<string>();
+  const stores = new Set<string>();
+  for (const row of rows) {
+    const cat = textOf(row, ["category"]).trim();
+    if (cat && cat !== "—") categories.add(cat);
+    for (const level of inventoryLevels(row)) {
+      if (level.storeName.trim()) stores.add(level.storeName.trim());
+    }
+  }
+  return {
+    categories: Array.from(categories).sort((a, b) =>
+      a.localeCompare(b, "es", { sensitivity: "base" }),
+    ),
+    stores: Array.from(stores).sort((a, b) =>
+      a.localeCompare(b, "es", { sensitivity: "base" }),
+    ),
+  };
 }
 
 export function countActiveDatosFilters(
@@ -161,12 +265,20 @@ function relevantKeys(resource: ResourceId): (keyof DatosFilters)[] {
       return [
         "hasName",
         "hasDescription",
+        "hasSku",
+        "hasBarcode",
         "trackStock",
         "hasCategory",
+        "categoryName",
         "hasVariants",
+        "hasTaxes",
+        "hasModifiers",
         "stockLevel",
+        "storeName",
         "minPrice",
         "maxPrice",
+        "minCost",
+        "maxCost",
       ];
     case "categorias":
       return ["hasName", "hasColor"];
@@ -207,13 +319,19 @@ export function applyDatosFilters(
   resource: ResourceId,
 ): Record<string, unknown>[] {
   return rows.filter((row) => {
-    if (!matchesTri(Boolean(textOf(row, ["name", "Nombre", "title"]).trim()), filters.hasName)) {
+    if (
+      !matchesTri(
+        Boolean(textOf(row, ["name", "Nombre", "title"]).trim()),
+        filters.hasName,
+      )
+    ) {
       return false;
     }
 
     if (
       !matchesTri(
-        stripHtml(textOf(row, ["description", "Descripcion", "body"])).length > 0,
+        stripHtml(textOf(row, ["description", "Descripcion", "body"])).length >
+          0,
         filters.hasDescription,
       )
     ) {
@@ -232,21 +350,30 @@ export function applyDatosFilters(
     if (!matchesTri(Boolean(row.trackStock), filters.trackStock)) return false;
 
     if (
-      !matchesTri(
-        Boolean(textOf(row, ["categoryExternalId", "category"]).trim()),
-        filters.hasCategory,
-      )
+      !matchesTri(isPresentLabel(textOf(row, ["category"])), filters.hasCategory)
     ) {
       return false;
     }
 
-    const variantCount =
-      typeof row.variantCount === "number"
-        ? row.variantCount
-        : Array.isArray(row.variants)
-          ? row.variants.length
-          : 0;
-    if (!matchesTri(variantCount > 0, filters.hasVariants)) return false;
+    if (filters.categoryName) {
+      if (textOf(row, ["category"]).trim() !== filters.categoryName) {
+        return false;
+      }
+    }
+
+    if (!matchesTri(isPresentLabel(row.sku), filters.hasSku)) return false;
+    if (!matchesTri(isPresentLabel(row.barcode), filters.hasBarcode)) {
+      return false;
+    }
+
+    if (!matchesTri(productHasRealVariants(row), filters.hasVariants)) {
+      return false;
+    }
+
+    if (!matchesTri(isPresentLabel(row.taxes), filters.hasTaxes)) return false;
+    if (!matchesTri(isPresentLabel(row.modifiers), filters.hasModifiers)) {
+      return false;
+    }
 
     if (filters.stockLevel !== "any") {
       const stock = productStockTotal(row);
@@ -256,9 +383,22 @@ export function applyDatosFilters(
       if (filters.stockLevel === "sin_stock" && !(stock != null && stock <= 0)) {
         return false;
       }
-      if (filters.stockLevel === "bajo" && !(stock != null && stock > 0 && stock < 5)) {
+      if (
+        filters.stockLevel === "bajo" &&
+        !(stock != null && stock > 0 && stock < 5)
+      ) {
         return false;
       }
+    }
+
+    if (filters.storeName) {
+      const levels = inventoryLevels(row);
+      const hit = levels.some(
+        (level) =>
+          level.storeName.trim() === filters.storeName &&
+          level.inStock != null,
+      );
+      if (!hit) return false;
     }
 
     const { min: priceMin, max: priceMax } = productPriceRange(row);
@@ -269,6 +409,16 @@ export function applyDatosFilters(
     }
     if (maxPrice != null) {
       if (priceMin == null || priceMin > maxPrice) return false;
+    }
+
+    const { min: costMin, max: costMax } = productCostRange(row);
+    const minCost = numOf(filters.minCost);
+    const maxCost = numOf(filters.maxCost);
+    if (minCost != null) {
+      if (costMax == null || costMax < minCost) return false;
+    }
+    if (maxCost != null) {
+      if (costMin == null || costMin > maxCost) return false;
     }
 
     if (
@@ -288,7 +438,9 @@ export function applyDatosFilters(
 
     const visits = numOf(row.totalVisits);
     const minVisits = numOf(filters.minVisits);
-    if (minVisits != null && (visits == null || visits < minVisits)) return false;
+    if (minVisits != null && (visits == null || visits < minVisits)) {
+      return false;
+    }
 
     const spent = numOf(row.totalSpent);
     const minSpent = numOf(filters.minSpent);
@@ -315,9 +467,6 @@ export function applyDatosFilters(
       if (String(row.category ?? "") !== filters.manualCategory) return false;
     }
 
-    // Only enforce keys relevant to this resource — fields left at defaults
-    // for other resources are ignored via relevantKeys in the UI; unused
-    // defaults stay "any"/"" so they never reject rows above.
     void resource;
     return true;
   });
@@ -446,14 +595,39 @@ export function DatosFilterDrawer(props: {
   onApply: () => void;
   onClear: () => void;
   onClose: () => void;
+  filterOptions?: DatosFilterOptions;
 }) {
-  const { open, resource, resourceLabel, draft, onDraftChange, onApply, onClear, onClose } =
-    props;
+  const {
+    open,
+    resource,
+    resourceLabel,
+    draft,
+    onDraftChange,
+    onApply,
+    onClear,
+    onClose,
+    filterOptions,
+  } = props;
   if (!open) return null;
 
   function set<K extends keyof DatosFilters>(key: K, value: DatosFilters[K]) {
     onDraftChange({ ...draft, [key]: value });
   }
+
+  const categoryOptions = [
+    { value: "", label: "Cualquiera" },
+    ...(filterOptions?.categories ?? []).map((c) => ({
+      value: c,
+      label: c,
+    })),
+  ];
+  const storeOptions = [
+    { value: "", label: "Cualquiera" },
+    ...(filterOptions?.stores ?? []).map((s) => ({
+      value: s,
+      label: s,
+    })),
+  ];
 
   return (
     <div className="fixed inset-0 z-50 flex justify-end">
@@ -513,8 +687,7 @@ export function DatosFilterDrawer(props: {
                 yesLabel="Con nombre"
                 noLabel="Sin nombre"
               />
-              {(resource === "productos" ||
-                resource === "manuales") && (
+              {(resource === "productos" || resource === "manuales") && (
                 <TriField
                   label="Descripción"
                   value={draft.hasDescription}
@@ -522,6 +695,24 @@ export function DatosFilterDrawer(props: {
                   yesLabel="Con texto"
                   noLabel="Vacía"
                 />
+              )}
+              {resource === "productos" && (
+                <>
+                  <TriField
+                    label="SKU"
+                    value={draft.hasSku}
+                    onChange={(v) => set("hasSku", v)}
+                    yesLabel="Con SKU"
+                    noLabel="Sin SKU"
+                  />
+                  <TriField
+                    label="Código de barras"
+                    value={draft.hasBarcode}
+                    onChange={(v) => set("hasBarcode", v)}
+                    yesLabel="Con barcode"
+                    noLabel="Sin barcode"
+                  />
+                </>
               )}
               {resource === "categorias" && (
                 <TriField
@@ -566,23 +757,40 @@ export function DatosFilterDrawer(props: {
                   yesLabel="Con categoría"
                   noLabel="Sin categoría"
                 />
+                <SelectField
+                  label="Categoría (nombre)"
+                  value={draft.categoryName}
+                  onChange={(v) => set("categoryName", v)}
+                  options={categoryOptions}
+                />
                 <TriField
-                  label="Variantes"
+                  label="Variantes reales"
                   value={draft.hasVariants}
                   onChange={(v) => set("hasVariants", v)}
-                  yesLabel="Con variantes"
-                  noLabel="Sin variantes"
+                  yesLabel="Multi / opciones"
+                  noLabel="Producto simple"
+                />
+                <TriField
+                  label="Impuestos"
+                  value={draft.hasTaxes}
+                  onChange={(v) => set("hasTaxes", v)}
+                  yesLabel="Con impuestos"
+                  noLabel="Sin impuestos"
+                />
+                <TriField
+                  label="Modificadores"
+                  value={draft.hasModifiers}
+                  onChange={(v) => set("hasModifiers", v)}
+                  yesLabel="Con mods"
+                  noLabel="Sin mods"
                 />
               </Section>
-              <Section title="Inventario y precio">
+              <Section title="Inventario, precio y costo">
                 <SelectField
                   label="Nivel de stock"
                   value={draft.stockLevel}
                   onChange={(v) =>
-                    set(
-                      "stockLevel",
-                      v as DatosFilters["stockLevel"],
-                    )
+                    set("stockLevel", v as DatosFilters["stockLevel"])
                   }
                   options={[
                     { value: "any", label: "Cualquiera" },
@@ -590,6 +798,12 @@ export function DatosFilterDrawer(props: {
                     { value: "sin_stock", label: "Sin existencias" },
                     { value: "bajo", label: "Stock bajo (< 5)" },
                   ]}
+                />
+                <SelectField
+                  label="Tienda (inventario)"
+                  value={draft.storeName}
+                  onChange={(v) => set("storeName", v)}
+                  options={storeOptions}
                 />
                 <div className="grid grid-cols-2 gap-3">
                   <NumberField
@@ -602,6 +816,20 @@ export function DatosFilterDrawer(props: {
                     label="Precio máximo"
                     value={draft.maxPrice}
                     onChange={(v) => set("maxPrice", v)}
+                    placeholder="—"
+                  />
+                </div>
+                <div className="grid grid-cols-2 gap-3">
+                  <NumberField
+                    label="Costo mínimo"
+                    value={draft.minCost}
+                    onChange={(v) => set("minCost", v)}
+                    placeholder="0"
+                  />
+                  <NumberField
+                    label="Costo máximo"
+                    value={draft.maxCost}
+                    onChange={(v) => set("maxCost", v)}
                     placeholder="—"
                   />
                 </div>
