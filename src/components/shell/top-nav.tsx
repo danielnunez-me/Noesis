@@ -2,8 +2,8 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useRef, useState } from "react";
-import { ChevronDown, Menu, Moon, Sun, X } from "lucide-react";
+import { useEffect, useId, useRef, useState } from "react";
+import { Bell, ChevronDown, Menu, Moon, Sun, X } from "lucide-react";
 import { useTheme } from "@/components/theme/theme-provider";
 import {
   APP_NAV,
@@ -194,6 +194,9 @@ type MeUser = {
   email?: string | null;
 };
 
+const iconBtnClass =
+  "inline-flex size-9 items-center justify-center rounded-md text-[var(--foreground)] hover:bg-[var(--muted)]";
+
 function filterNav(entries: NavEntry[], can: MeCan | null): NavEntry[] {
   if (!can) return entries;
   return entries
@@ -212,9 +215,124 @@ function filterNav(entries: NavEntry[], can: MeCan | null): NavEntry[] {
     .filter((entry) => entry.type === "link" || entry.items.length > 0);
 }
 
+function NotificationsButton({
+  className,
+  align = "right",
+}: {
+  className?: string;
+  align?: "left" | "right";
+}) {
+  const [open, setOpen] = useState(false);
+  const ref = useRef<HTMLDivElement>(null);
+  const panelId = useId();
+
+  useEffect(() => {
+    function onDoc(e: MouseEvent) {
+      if (!ref.current?.contains(e.target as Node)) setOpen(false);
+    }
+    function onKey(e: KeyboardEvent) {
+      if (e.key === "Escape") setOpen(false);
+    }
+    if (open) {
+      document.addEventListener("mousedown", onDoc);
+      document.addEventListener("keydown", onKey);
+      return () => {
+        document.removeEventListener("mousedown", onDoc);
+        document.removeEventListener("keydown", onKey);
+      };
+    }
+  }, [open]);
+
+  return (
+    <div className="relative" ref={ref}>
+      <button
+        type="button"
+        className={cn(iconBtnClass, className)}
+        aria-label="Notificaciones"
+        aria-expanded={open}
+        aria-controls={panelId}
+        title="Notificaciones"
+        onClick={() => setOpen((v) => !v)}
+      >
+        <Bell className="size-4" aria-hidden />
+      </button>
+      {open ? (
+        <div
+          id={panelId}
+          role="dialog"
+          aria-label="Notificaciones"
+          className={cn(
+            "absolute top-full z-50 mt-1 w-64 rounded-md border border-[var(--border)] bg-[var(--background)] p-3 shadow-lg",
+            align === "right" ? "right-0" : "left-0",
+          )}
+        >
+          <p className="text-sm font-medium text-[var(--foreground)]">
+            Notificaciones
+          </p>
+          <p className="mt-1 text-xs text-[var(--muted-foreground)]">
+            No hay notificaciones por ahora.
+          </p>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+function ThemeToggleButton({ className }: { className?: string }) {
+  const { theme, toggleTheme } = useTheme();
+  const themeLabel =
+    theme === "dark" ? "Cambiar a modo claro" : "Cambiar a modo oscuro";
+  return (
+    <button
+      type="button"
+      onClick={toggleTheme}
+      className={cn(iconBtnClass, className)}
+      aria-label={themeLabel}
+      title={themeLabel}
+    >
+      {theme === "dark" ? (
+        <Sun className="size-4" aria-hidden />
+      ) : (
+        <Moon className="size-4" aria-hidden />
+      )}
+    </button>
+  );
+}
+
+function AvatarLink({
+  initials,
+  label,
+  onNavigate,
+  className,
+}: {
+  initials: string;
+  label: string;
+  onNavigate?: () => void;
+  className?: string;
+}) {
+  const pathname = usePathname();
+  const active = pathname.startsWith("/perfil");
+  return (
+    <Link
+      href="/perfil"
+      onClick={onNavigate}
+      className={cn(
+        iconBtnClass,
+        active && "bg-[var(--sidebar-active)]",
+        className,
+      )}
+      aria-label={`Mi perfil: ${label}`}
+      title="Mi perfil"
+    >
+      <span className="inline-flex size-6 items-center justify-center rounded-full bg-[var(--primary)] text-[10px] font-semibold leading-none text-[var(--primary-foreground)]">
+        {initials}
+      </span>
+    </Link>
+  );
+}
+
 export function TopNav() {
   const pathname = usePathname();
-  const { theme, toggleTheme } = useTheme();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [can, setCan] = useState<MeCan | null>(null);
   const [me, setMe] = useState<MeUser | null>(null);
@@ -240,12 +358,11 @@ export function TopNav() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [pathname]);
 
   const nav = filterNav(APP_NAV, can);
   const initials = userInitials(me?.name, me?.email);
-  const themeLabel =
-    theme === "dark" ? "Cambiar a modo claro" : "Cambiar a modo oscuro";
+  const userLabel = me?.name || me?.email || "Usuario";
 
   useEffect(() => {
     setMobileOpen(false);
@@ -279,36 +396,15 @@ export function TopNav() {
             {nav.map(renderDesktopEntry)}
           </nav>
 
-          <div className="ml-auto flex items-center gap-1.5 sm:gap-2">
+          <div className="ml-auto flex items-center gap-1">
+            <div className="hidden items-center gap-1 md:flex">
+              <ThemeToggleButton />
+              <NotificationsButton />
+              <AvatarLink initials={initials} label={userLabel} />
+            </div>
             <button
               type="button"
-              onClick={toggleTheme}
-              className="inline-flex size-9 items-center justify-center rounded-md text-[var(--foreground)] hover:bg-[var(--muted)]"
-              aria-label={themeLabel}
-              title={themeLabel}
-            >
-              {theme === "dark" ? (
-                <Sun className="size-4" aria-hidden />
-              ) : (
-                <Moon className="size-4" aria-hidden />
-              )}
-            </button>
-            <span
-              className="inline-flex size-9 items-center justify-center rounded-full bg-[var(--primary)] text-xs font-semibold text-[var(--primary-foreground)]"
-              title={me?.name || me?.email || "Usuario"}
-              aria-label={
-                me?.name
-                  ? `Usuario: ${me.name}`
-                  : me?.email
-                    ? `Usuario: ${me.email}`
-                    : "Usuario"
-              }
-            >
-              {initials}
-            </span>
-            <button
-              type="button"
-              className="inline-flex size-10 items-center justify-center rounded-md text-[var(--foreground)] hover:bg-[var(--muted)] md:hidden"
+              className={cn(iconBtnClass, "md:hidden")}
               aria-label="Abrir menú"
               onClick={() => setMobileOpen(true)}
             >
@@ -334,13 +430,13 @@ export function TopNav() {
               <button
                 type="button"
                 onClick={() => setMobileOpen(false)}
-                className="inline-flex size-10 items-center justify-center rounded-md hover:bg-[var(--muted)]"
+                className={iconBtnClass}
                 aria-label="Cerrar menú"
               >
                 <X className="size-5" aria-hidden />
               </button>
             </div>
-            <nav className="flex flex-1 flex-col gap-2 overflow-y-auto p-3">
+            <nav className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto p-3">
               {nav.map((entry) =>
                 entry.type === "link" ? (
                   <NavLink
@@ -358,6 +454,22 @@ export function TopNav() {
                 ),
               )}
             </nav>
+            <div className="mt-auto border-t border-[var(--border)] px-3 py-3">
+              <div className="flex items-center justify-between gap-2">
+                <p className="min-w-0 truncate text-xs text-[var(--muted-foreground)]">
+                  {userLabel}
+                </p>
+                <div className="flex shrink-0 items-center gap-1">
+                  <ThemeToggleButton />
+                  <NotificationsButton align="left" />
+                  <AvatarLink
+                    initials={initials}
+                    label={userLabel}
+                    onNavigate={() => setMobileOpen(false)}
+                  />
+                </div>
+              </div>
+            </div>
           </div>
         </div>
       ) : null}
