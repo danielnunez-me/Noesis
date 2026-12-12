@@ -661,7 +661,7 @@ export default function DatosSettingsPage() {
       </header>
 
       <div
-        className={`${SETTINGS_CONTENT_TOP} flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center`}
+        className={`${SETTINGS_CONTENT_TOP} flex items-center gap-2`}
       >
         <label className="relative min-w-0 flex-1">
           <Search
@@ -679,20 +679,27 @@ export default function DatosSettingsPage() {
             aria-label="Buscar en la tabla"
           />
         </label>
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
           <Button
             type="button"
             variant="outline"
             size="sm"
-            className="h-10"
+            className="h-10 px-2.5 sm:px-3"
+            aria-label={
+              activeFilterCount > 0
+                ? `Filtros (${activeFilterCount} activos)`
+                : "Filtros"
+            }
             aria-expanded={filterOpen}
             aria-haspopup="dialog"
             onClick={openFilterDrawer}
           >
             <ListFilter className="size-4" aria-hidden />
-            Filtros
+            <span className="hidden min-[400px]:inline" aria-hidden>
+              Filtros
+            </span>
             {activeFilterCount > 0 ? (
-              <span className="ml-1 inline-flex min-w-5 items-center justify-center rounded-md bg-[var(--foreground)] px-1.5 text-[10px] font-medium text-[var(--background)]">
+              <span className="inline-flex min-w-5 items-center justify-center rounded-md bg-[var(--foreground)] px-1.5 text-[10px] font-medium text-[var(--background)] min-[400px]:ml-1">
                 {activeFilterCount}
               </span>
             ) : null}
@@ -702,12 +709,15 @@ export default function DatosSettingsPage() {
               type="button"
               variant="outline"
               size="sm"
-              className="h-10"
+              className="h-10 px-2.5 sm:px-3"
+              aria-label="Columnas"
               aria-expanded={colsOpen}
               onClick={() => setColsOpen((v) => !v)}
             >
               <Columns3 className="size-4" aria-hidden />
-              Columnas
+              <span className="hidden min-[400px]:inline" aria-hidden>
+                Columnas
+              </span>
             </Button>
             {colsOpen ? (
               <div className="absolute right-0 z-30 mt-1 max-h-64 w-56 overflow-y-auto rounded-md border border-[var(--border)] bg-[var(--background)] p-2 shadow-lg">
