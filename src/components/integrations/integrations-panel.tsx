@@ -338,24 +338,6 @@ export function IntegrationsPanel({
               {c.label}
             </button>
           ))}
-          {showConnectCta ? (
-            <button
-              type="button"
-              onClick={() => {
-                setConnectOpen(true);
-                setSavedMsg(null);
-              }}
-              className={cn(
-                "inline-flex shrink-0 items-center gap-1 rounded-md px-3 py-1.5 text-sm transition-colors",
-                connectOpen
-                  ? "bg-[var(--sidebar-active)] text-[var(--foreground)]"
-                  : "text-[var(--muted-foreground)] hover:bg-[var(--muted)]",
-              )}
-            >
-              <Plus className="size-3.5" aria-hidden />
-              Conectar nuevo…
-            </button>
-          ) : null}
         </nav>
       </header>
 
@@ -399,7 +381,7 @@ export function IntegrationsPanel({
                   onClick={() => setConnectOpen(true)}
                 >
                   <Plus className="size-3.5" aria-hidden />
-                  Nuevo
+                  Conectar nuevo…
                 </Button>
               ) : null}
             </div>
@@ -519,15 +501,15 @@ export function IntegrationsPanel({
                       </p>
                     </div>
                     <div className="flex flex-wrap gap-1.5">
-                      <span className="rounded-full bg-[var(--muted)] px-2 py-0.5 text-xs text-[var(--muted-foreground)]">
+                      <span className="rounded-full border border-[var(--primary)]/40 bg-[var(--primary)] px-2.5 py-1 text-xs font-semibold tracking-wide text-[var(--primary-foreground)]">
                         POS
                       </span>
                       <span
                         className={cn(
-                          "rounded-full px-2 py-0.5 text-xs",
+                          "rounded-full px-2.5 py-1 text-xs font-semibold tracking-wide",
                           patStatus?.ok || loy.oauthConfigured
-                            ? "bg-emerald-500/15 text-emerald-800 dark:text-emerald-200"
-                            : "bg-[var(--muted)] text-[var(--muted-foreground)]",
+                            ? "border border-emerald-700/30 bg-emerald-600 text-white dark:border-emerald-400/40 dark:bg-emerald-500 dark:text-emerald-950"
+                            : "border border-[var(--border)] bg-[var(--muted)] text-[var(--muted-foreground)]",
                         )}
                       >
                         {patStatus?.ok
@@ -588,7 +570,7 @@ export function IntegrationsPanel({
                       </div>
                     </dl>
                     {patStatus?.ok ? (
-                      <p className="border-t border-[var(--border)] px-3 py-2 text-xs text-emerald-800 dark:text-emerald-200">
+                      <p className="border-t border-emerald-700/25 bg-emerald-100 px-3 py-2.5 text-sm font-medium text-emerald-950 dark:border-emerald-400/30 dark:bg-emerald-500/20 dark:text-emerald-100">
                         {patStatus.message}
                         {patStatus.businessName
                           ? ` · ${patStatus.businessName}`
@@ -596,7 +578,7 @@ export function IntegrationsPanel({
                       </p>
                     ) : null}
                     {patStatus && !patStatus.ok ? (
-                      <p className="border-t border-[var(--border)] px-3 py-2 text-xs text-red-700">
+                      <p className="border-t border-red-700/25 bg-red-100 px-3 py-2.5 text-sm font-medium text-red-950 dark:border-red-400/30 dark:bg-red-500/20 dark:text-red-100">
                         {patStatus.message}
                       </p>
                     ) : null}
@@ -697,15 +679,15 @@ export function IntegrationsPanel({
                       </p>
                     </div>
                     <div className="flex flex-wrap gap-1.5">
-                      <span className="rounded-full bg-[var(--muted)] px-2 py-0.5 text-xs text-[var(--muted-foreground)]">
+                      <span className="rounded-full border border-[var(--primary)]/40 bg-[var(--primary)] px-2.5 py-1 text-xs font-semibold tracking-wide text-[var(--primary-foreground)]">
                         IA
                       </span>
                       <span
                         className={cn(
-                          "rounded-full px-2 py-0.5 text-xs",
+                          "rounded-full px-2.5 py-1 text-xs font-semibold tracking-wide",
                           gem.configured
-                            ? "bg-emerald-500/15 text-emerald-800 dark:text-emerald-200"
-                            : "bg-[var(--muted)] text-[var(--muted-foreground)]",
+                            ? "border border-emerald-700/30 bg-emerald-600 text-white dark:border-emerald-400/40 dark:bg-emerald-500 dark:text-emerald-950"
+                            : "border border-[var(--border)] bg-[var(--muted)] text-[var(--muted-foreground)]",
                         )}
                       >
                         {gem.configured ? "configurado" : "sin key"}
