@@ -15,8 +15,31 @@
   --sidebar: #ebe6dc;
   --sidebar-foreground: #1c1915;
   --sidebar-active: #d9e4dc;
+  --glow-a: #d9e4dc;
+  --glow-b: #e8ddd0;
   --font-sans: var(--font-sans);
   --font-display: var(--font-display);
+  color-scheme: light;
+}
+
+html.dark {
+  --background: #14120f;
+  --foreground: #f3f0ea;
+  --muted: #2a2620;
+  --muted-foreground: #a69e90;
+  --border: #3d372e;
+  --primary: #7aaf90;
+  --primary-foreground: #0f1612;
+  --secondary: #24352c;
+  --secondary-foreground: #f3f0ea;
+  --brand: #8fbf9f;
+  --ring: #6fad8e;
+  --sidebar: #1c1915;
+  --sidebar-foreground: #f3f0ea;
+  --sidebar-active: #2a3d33;
+  --glow-a: #1e2e26;
+  --glow-b: #2a241c;
+  color-scheme: dark;
 }
 
 @theme inline {
@@ -27,8 +50,8 @@
 
 body {
   background:
-    radial-gradient(1200px 600px at 10% -10%, #d9e4dc 0%, transparent 55%),
-    radial-gradient(900px 500px at 100% 0%, #e8ddd0 0%, transparent 50%),
+    radial-gradient(1200px 600px at 10% -10%, var(--glow-a) 0%, transparent 55%),
+    radial-gradient(900px 500px at 100% 0%, var(--glow-b) 0%, transparent 50%),
     var(--background);
   color: var(--foreground);
   font-family: var(--font-sans), ui-sans-serif, system-ui, sans-serif;

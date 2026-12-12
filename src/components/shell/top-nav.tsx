@@ -3,7 +3,8 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useRef, useState } from "react";
-import { ChevronDown, Menu, X } from "lucide-react";
+import { ChevronDown, Menu, Moon, Sun, X } from "lucide-react";
+import { useTheme } from "@/components/theme/theme-provider";
 import {
   APP_NAV,
   isGroupActive,
@@ -13,6 +14,14 @@ import {
   type NavLeaf,
 } from "@/lib/nav";
 import { cn } from "@/lib/utils";
+
+function userInitials(name: string | null | undefined, email?: string | null) {
+  const source = (name ?? "").trim() || (email ?? "").trim();
+  if (!source) return "?";
+  const parts = source.split(/\s+/).filter(Boolean);
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0] ?? ""}${parts[1][0] ?? ""}`.toUpperCase();
+}
 
 function NavLink({
   item,
@@ -180,6 +189,11 @@ type MeCan = {
   dataManage?: boolean;
 };
 
+type MeUser = {
+  name?: string | null;
+  email?: string | null;
+};
+
 function filterNav(entries: NavEntry[], can: MeCan | null): NavEntry[] {
   if (!can) return entries;
   return entries
@@ -200,22 +214,28 @@ function filterNav(entries: NavEntry[], can: MeCan | null): NavEntry[] {
 
 export function TopNav() {
   const pathname = usePathname();
+  const { theme, toggleTheme } = useTheme();
   const [mobileOpen, setMobileOpen] = useState(false);
   const [can, setCan] = useState<MeCan | null>(null);
+  const [me, setMe] = useState<MeUser | null>(null);
 
   useEffect(() => {
     let cancelled = false;
     void fetch("/api/me")
       .then(async (res) => {
         if (!res.ok) return null;
-        const data = (await res.json()) as { can?: MeCan };
-        return data.can ?? null;
+        return (await res.json()) as MeUser & { can?: MeCan };
       })
-      .then((next) => {
-        if (!cancelled) setCan(next);
+      .then((data) => {
+        if (cancelled || !data) return;
+        setCan(data.can ?? null);
+        setMe({ name: data.name ?? null, email: data.email ?? null });
       })
       .catch(() => {
-        if (!cancelled) setCan(null);
+        if (!cancelled) {
+          setCan(null);
+          setMe(null);
+        }
       });
     return () => {
       cancelled = true;
@@ -223,6 +243,9 @@ export function TopNav() {
   }, []);
 
   const nav = filterNav(APP_NAV, can);
+  const initials = userInitials(me?.name, me?.email);
+  const themeLabel =
+    theme === "dark" ? "Cambiar a modo claro" : "Cambiar a modo oscuro";
 
   useEffect(() => {
     setMobileOpen(false);
@@ -256,10 +279,33 @@ export function TopNav() {
             {nav.map(renderDesktopEntry)}
           </nav>
 
-          <div className="ml-auto flex items-center gap-2">
-            <p className="hidden text-xs text-[var(--muted-foreground)] lg:block">
-              Fase 2
-            </p>
+          <div className="ml-auto flex items-center gap-1.5 sm:gap-2">
+            <button
+              type="button"
+              onClick={toggleTheme}
+              className="inline-flex size-9 items-center justify-center rounded-md text-[var(--foreground)] hover:bg-[var(--muted)]"
+              aria-label={themeLabel}
+              title={themeLabel}
+            >
+              {theme === "dark" ? (
+                <Sun className="size-4" aria-hidden />
+              ) : (
+                <Moon className="size-4" aria-hidden />
+              )}
+            </button>
+            <span
+              className="inline-flex size-9 items-center justify-center rounded-full bg-[var(--primary)] text-xs font-semibold text-[var(--primary-foreground)]"
+              title={me?.name || me?.email || "Usuario"}
+              aria-label={
+                me?.name
+                  ? `Usuario: ${me.name}`
+                  : me?.email
+                    ? `Usuario: ${me.email}`
+                    : "Usuario"
+              }
+            >
+              {initials}
+            </span>
             <button
               type="button"
               className="inline-flex size-10 items-center justify-center rounded-md text-[var(--foreground)] hover:bg-[var(--muted)] md:hidden"
