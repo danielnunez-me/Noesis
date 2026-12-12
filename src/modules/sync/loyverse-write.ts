@@ -1,0 +1,508 @@
+import { and, eq } from "drizzle-orm";
+import { createHash } from "node:crypto";
+import { getDb } from "@/lib/db/client";
+import {
+  mirroredCategories,
+  mirroredCustomers,
+  mirroredDiscounts,
+  mirroredItems,
+  mirroredModifiers,
+  mirroredPosDevices,
+  mirroredSuppliers,
+  mirroredTaxes,
+  mirroredVariants,
+  posConnections,
+} from "@/lib/db/schema";
+import { decryptToken } from "@/lib/crypto/tokens";
+import {
+  LOYVERSE_DELETABLE,
+  LOYVERSE_PATHS,
+  LOYVERSE_WRITABLE_COLLECTIONS,
+  loyverseConnector,
+} from "@/modules/integrations/loyverse";
+import { ensureLocalPatConnection } from "./ensure-local-connection";
+
+type Writable = (typeof LOYVERSE_WRITABLE_COLLECTIONS)[number];
+type Deletable = (typeof LOYVERSE_DELETABLE)[number];
+
+const COLLECTION_PATH: Record<Writable, string> = {
+  categories: LOYVERSE_PATHS.categories,
+  customers: LOYVERSE_PATHS.customers,
+  discounts: LOYVERSE_PATHS.discounts,
+  items: LOYVERSE_PATHS.items,
+  modifiers: LOYVERSE_PATHS.modifiers,
+  suppliers: LOYVERSE_PATHS.suppliers,
+  taxes: LOYVERSE_PATHS.taxes,
+  variants: LOYVERSE_PATHS.variants,
+  inventory: LOYVERSE_PATHS.inventory,
+  pos_devices: LOYVERSE_PATHS.posDevices,
+  receipts: LOYVERSE_PATHS.receipts,
+  webhooks: LOYVERSE_PATHS.webhooks,
+};
+
+function stableId(...parts: string[]): string {
+  return createHash("sha256").update(parts.join("|")).digest("hex").slice(0, 32);
+}
+
+function asString(v: unknown): string | null {
+  return typeof v === "string" && v.length > 0 ? v : null;
+}
+
+function asDate(v: unknown): Date | null {
+  if (typeof v !== "string" || !v) return null;
+  const d = new Date(v);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+function isWritable(v: string): v is Writable {
+  return (LOYVERSE_WRITABLE_COLLECTIONS as readonly string[]).includes(v);
+}
+
+function isDeletable(v: string): v is Deletable {
+  return (LOYVERSE_DELETABLE as readonly string[]).includes(v);
+}
+
+async function connectionToken(connectionId: string): Promise<{
+  tenantId: string;
+  accessToken: string;
+}> {
+  const db = getDb();
+  const conn = await db.query.posConnections.findFirst({
+    where: eq(posConnections.id, connectionId),
+  });
+  if (!conn?.accessTokenEnc) {
+    throw new Error("Conexión POS sin token.");
+  }
+  return {
+    tenantId: conn.tenantId,
+    accessToken: decryptToken(conn.accessTokenEnc),
+  };
+}
+
+/**
+ * Upsert a mutable Loyverse resource via official POST, then refresh the mirror row.
+ * Chat never calls this — only explicit write / Settings actions.
+ */
+export async function writeLoyverseResource(params: {
+  resource: string;
+  payload: Record<string, unknown>;
+  connectionId?: string;
+}): Promise<{ ok: true; resource: string; remote: unknown; mirrorId?: string }> {
+  if (!isWritable(params.resource)) {
+    throw new Error(
+      `Recurso no escribible vía API oficial: ${params.resource}`,
+    );
+  }
+  const { connectionId } =
+    params.connectionId != null
+      ? { connectionId: params.connectionId }
+      : await ensureLocalPatConnection();
+  const { tenantId, accessToken } = await connectionToken(connectionId);
+  const path = COLLECTION_PATH[params.resource];
+  const remote = (await loyverseConnector.apiPost(
+    path,
+    accessToken,
+    params.payload,
+  )) as Record<string, unknown>;
+
+  const mirrorId = await upsertMirrorFromRemote({
+    tenantId,
+    connectionId,
+    resource: params.resource,
+    remote,
+  });
+
+  return { ok: true, resource: params.resource, remote, mirrorId };
+}
+
+/**
+ * Soft-delete via official DELETE /{resource}/{id}, then mark deleted_at in mirror.
+ */
+export async function deleteLoyverseResource(params: {
+  resource: string;
+  externalId: string;
+  connectionId?: string;
+}): Promise<{ ok: true; resource: string; remote: unknown }> {
+  if (!isDeletable(params.resource)) {
+    throw new Error(
+      `Recurso no admite DELETE oficial: ${params.resource}`,
+    );
+  }
+  const { connectionId } =
+    params.connectionId != null
+      ? { connectionId: params.connectionId }
+      : await ensureLocalPatConnection();
+  const { tenantId, accessToken } = await connectionToken(connectionId);
+  const collection = COLLECTION_PATH[params.resource as Writable];
+  const path = `${collection.replace(/\/$/, "")}/${params.externalId}`;
+  const remote = await loyverseConnector.apiDelete(path, accessToken);
+
+  await markMirrorDeleted({
+    tenantId,
+    resource: params.resource,
+    externalId: params.externalId,
+    remote: (remote && typeof remote === "object"
+      ? (remote as Record<string, unknown>)
+      : null) ?? { id: params.externalId, deleted_at: new Date().toISOString() },
+  });
+
+  return { ok: true, resource: params.resource, remote };
+}
+
+async function upsertMirrorFromRemote(params: {
+  tenantId: string;
+  connectionId: string;
+  resource: string;
+  remote: Record<string, unknown>;
+}): Promise<string | undefined> {
+  const db = getDb();
+  const ext = asString(params.remote.id);
+  if (!ext) return undefined;
+  const now = new Date();
+
+  if (params.resource === "discounts") {
+    const id = stableId("discount", params.tenantId, ext);
+    const payload = {
+      tenantId: params.tenantId,
+      connectionId: params.connectionId,
+      externalId: ext,
+      name: asString(params.remote.name) ?? undefined,
+      type: asString(params.remote.type) ?? undefined,
+      discountAmount:
+        typeof params.remote.discount_amount === "number"
+          ? String(params.remote.discount_amount)
+          : undefined,
+      discountPercent:
+        typeof params.remote.discount_percent === "number"
+          ? String(params.remote.discount_percent)
+          : undefined,
+      restrictedAccess:
+        typeof params.remote.restricted_access === "boolean"
+          ? params.remote.restricted_access
+          : undefined,
+      storeExternalIds: Array.isArray(params.remote.stores)
+        ? (params.remote.stores as string[])
+        : [],
+      deletedAt: asDate(params.remote.deleted_at),
+      raw: params.remote,
+      updatedAt: now,
+    };
+    const existing = await db.query.mirroredDiscounts.findFirst({
+      where: and(
+        eq(mirroredDiscounts.tenantId, params.tenantId),
+        eq(mirroredDiscounts.externalId, ext),
+      ),
+    });
+    if (!existing) {
+      await db.insert(mirroredDiscounts).values({
+        id,
+        ...payload,
+        createdAt: now,
+      });
+    } else {
+      await db
+        .update(mirroredDiscounts)
+        .set(payload)
+        .where(eq(mirroredDiscounts.id, existing.id));
+    }
+    return id;
+  }
+
+  if (params.resource === "categories") {
+    const id = stableId("cat", params.tenantId, ext);
+    const payload = {
+      tenantId: params.tenantId,
+      connectionId: params.connectionId,
+      externalId: ext,
+      name: asString(params.remote.name) ?? undefined,
+      color: asString(params.remote.color) ?? undefined,
+      deletedAt: asDate(params.remote.deleted_at),
+      raw: params.remote,
+      updatedAt: now,
+    };
+    const existing = await db.query.mirroredCategories.findFirst({
+      where: and(
+        eq(mirroredCategories.tenantId, params.tenantId),
+        eq(mirroredCategories.externalId, ext),
+      ),
+    });
+    if (!existing) {
+      await db.insert(mirroredCategories).values({ id, ...payload, createdAt: now });
+    } else {
+      await db
+        .update(mirroredCategories)
+        .set(payload)
+        .where(eq(mirroredCategories.id, existing.id));
+    }
+    return id;
+  }
+
+  if (params.resource === "customers") {
+    const id = stableId("cust", params.tenantId, ext);
+    const payload = {
+      tenantId: params.tenantId,
+      connectionId: params.connectionId,
+      externalId: ext,
+      name: asString(params.remote.name) ?? undefined,
+      email: asString(params.remote.email) ?? undefined,
+      phoneNumber: asString(params.remote.phone_number) ?? undefined,
+      deletedAt: asDate(params.remote.deleted_at),
+      raw: params.remote,
+      updatedAt: now,
+    };
+    const existing = await db.query.mirroredCustomers.findFirst({
+      where: and(
+        eq(mirroredCustomers.tenantId, params.tenantId),
+        eq(mirroredCustomers.externalId, ext),
+      ),
+    });
+    if (!existing) {
+      await db.insert(mirroredCustomers).values({ id, ...payload, createdAt: now });
+    } else {
+      await db
+        .update(mirroredCustomers)
+        .set(payload)
+        .where(eq(mirroredCustomers.id, existing.id));
+    }
+    return id;
+  }
+
+  if (params.resource === "items") {
+    const id = stableId("item", params.tenantId, ext);
+    const name =
+      asString(params.remote.item_name) ?? asString(params.remote.name);
+    const payload = {
+      tenantId: params.tenantId,
+      connectionId: params.connectionId,
+      externalId: ext,
+      name: name ?? undefined,
+      description: asString(params.remote.description) ?? undefined,
+      categoryExternalId: asString(params.remote.category_id) ?? undefined,
+      trackStock:
+        typeof params.remote.track_stock === "boolean"
+          ? params.remote.track_stock
+          : undefined,
+      deletedAt: asDate(params.remote.deleted_at),
+      raw: params.remote,
+      updatedAt: now,
+    };
+    const existing = await db.query.mirroredItems.findFirst({
+      where: and(
+        eq(mirroredItems.tenantId, params.tenantId),
+        eq(mirroredItems.externalId, ext),
+      ),
+    });
+    if (!existing) {
+      await db.insert(mirroredItems).values({ id, ...payload, createdAt: now });
+    } else {
+      await db
+        .update(mirroredItems)
+        .set(payload)
+        .where(eq(mirroredItems.id, existing.id));
+    }
+    return id;
+  }
+
+  if (params.resource === "modifiers") {
+    const id = stableId("mod", params.tenantId, ext);
+    const payload = {
+      tenantId: params.tenantId,
+      connectionId: params.connectionId,
+      externalId: ext,
+      name: asString(params.remote.name) ?? undefined,
+      position:
+        typeof params.remote.position === "number"
+          ? params.remote.position
+          : undefined,
+      storeExternalIds: Array.isArray(params.remote.stores)
+        ? (params.remote.stores as string[])
+        : [],
+      deletedAt: asDate(params.remote.deleted_at),
+      raw: params.remote,
+      updatedAt: now,
+    };
+    const existing = await db.query.mirroredModifiers.findFirst({
+      where: and(
+        eq(mirroredModifiers.tenantId, params.tenantId),
+        eq(mirroredModifiers.externalId, ext),
+      ),
+    });
+    if (!existing) {
+      await db.insert(mirroredModifiers).values({ id, ...payload, createdAt: now });
+    } else {
+      await db
+        .update(mirroredModifiers)
+        .set(payload)
+        .where(eq(mirroredModifiers.id, existing.id));
+    }
+    return id;
+  }
+
+  if (params.resource === "suppliers") {
+    const id = stableId("sup", params.tenantId, ext);
+    const payload = {
+      tenantId: params.tenantId,
+      connectionId: params.connectionId,
+      externalId: ext,
+      name: asString(params.remote.name) ?? undefined,
+      contact: asString(params.remote.contact) ?? undefined,
+      email: asString(params.remote.email) ?? undefined,
+      phoneNumber: asString(params.remote.phone_number) ?? undefined,
+      deletedAt: asDate(params.remote.deleted_at),
+      raw: params.remote,
+      updatedAt: now,
+    };
+    const existing = await db.query.mirroredSuppliers.findFirst({
+      where: and(
+        eq(mirroredSuppliers.tenantId, params.tenantId),
+        eq(mirroredSuppliers.externalId, ext),
+      ),
+    });
+    if (!existing) {
+      await db.insert(mirroredSuppliers).values({ id, ...payload, createdAt: now });
+    } else {
+      await db
+        .update(mirroredSuppliers)
+        .set(payload)
+        .where(eq(mirroredSuppliers.id, existing.id));
+    }
+    return id;
+  }
+
+  if (params.resource === "taxes") {
+    const id = stableId("tax", params.tenantId, ext);
+    const payload = {
+      tenantId: params.tenantId,
+      connectionId: params.connectionId,
+      externalId: ext,
+      name: asString(params.remote.name) ?? undefined,
+      type: asString(params.remote.type) ?? undefined,
+      rate:
+        typeof params.remote.value === "number"
+          ? String(params.remote.value)
+          : typeof params.remote.rate === "number"
+            ? String(params.remote.rate)
+            : undefined,
+      deletedAt: asDate(params.remote.deleted_at),
+      raw: params.remote,
+      updatedAt: now,
+    };
+    const existing = await db.query.mirroredTaxes.findFirst({
+      where: and(
+        eq(mirroredTaxes.tenantId, params.tenantId),
+        eq(mirroredTaxes.externalId, ext),
+      ),
+    });
+    if (!existing) {
+      await db.insert(mirroredTaxes).values({ id, ...payload, createdAt: now });
+    } else {
+      await db
+        .update(mirroredTaxes)
+        .set(payload)
+        .where(eq(mirroredTaxes.id, existing.id));
+    }
+    return id;
+  }
+
+  if (params.resource === "variants") {
+    const id = stableId("variant", params.tenantId, ext);
+    const payload = {
+      tenantId: params.tenantId,
+      connectionId: params.connectionId,
+      externalId: ext,
+      itemExternalId: asString(params.remote.item_id) ?? undefined,
+      sku: asString(params.remote.sku) ?? undefined,
+      barcode: asString(params.remote.barcode) ?? undefined,
+      price:
+        typeof params.remote.default_price === "number"
+          ? String(params.remote.default_price)
+          : undefined,
+      cost:
+        typeof params.remote.cost === "number"
+          ? String(params.remote.cost)
+          : undefined,
+      deletedAt: asDate(params.remote.deleted_at),
+      raw: params.remote,
+      updatedAt: now,
+    };
+    const existing = await db.query.mirroredVariants.findFirst({
+      where: and(
+        eq(mirroredVariants.tenantId, params.tenantId),
+        eq(mirroredVariants.externalId, ext),
+      ),
+    });
+    if (!existing) {
+      await db.insert(mirroredVariants).values({ id, ...payload, createdAt: now });
+    } else {
+      await db
+        .update(mirroredVariants)
+        .set(payload)
+        .where(eq(mirroredVariants.id, existing.id));
+    }
+    return id;
+  }
+
+  if (params.resource === "pos_devices") {
+    const id = stableId("posdev", params.tenantId, ext);
+    const payload = {
+      tenantId: params.tenantId,
+      connectionId: params.connectionId,
+      externalId: ext,
+      name: asString(params.remote.name) ?? undefined,
+      storeExternalId: asString(params.remote.store_id) ?? undefined,
+      deletedAt: asDate(params.remote.deleted_at),
+      raw: params.remote,
+      updatedAt: now,
+    };
+    const existing = await db.query.mirroredPosDevices.findFirst({
+      where: and(
+        eq(mirroredPosDevices.tenantId, params.tenantId),
+        eq(mirroredPosDevices.externalId, ext),
+      ),
+    });
+    if (!existing) {
+      await db.insert(mirroredPosDevices).values({ id, ...payload, createdAt: now });
+    } else {
+      await db
+        .update(mirroredPosDevices)
+        .set(payload)
+        .where(eq(mirroredPosDevices.id, existing.id));
+    }
+    return id;
+  }
+
+  return undefined;
+}
+
+async function markMirrorDeleted(params: {
+  tenantId: string;
+  resource: string;
+  externalId: string;
+  remote: Record<string, unknown>;
+}) {
+  const db = getDb();
+  const deletedAt = asDate(params.remote.deleted_at) ?? new Date();
+  const now = new Date();
+  const map = {
+    categories: mirroredCategories,
+    customers: mirroredCustomers,
+    discounts: mirroredDiscounts,
+    items: mirroredItems,
+    modifiers: mirroredModifiers,
+    suppliers: mirroredSuppliers,
+    taxes: mirroredTaxes,
+    variants: mirroredVariants,
+    pos_devices: mirroredPosDevices,
+  } as const;
+  const table = map[params.resource as keyof typeof map];
+  if (!table) return;
+  await db
+    .update(table)
+    .set({ deletedAt, raw: params.remote, updatedAt: now })
+    .where(
+      and(
+        eq(table.tenantId, params.tenantId),
+        eq(table.externalId, params.externalId),
+      ),
+    );
+}

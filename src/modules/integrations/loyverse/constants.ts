@@ -13,10 +13,13 @@ export const LOYVERSE_PATHS = {
   merchant: "/merchant/",
   stores: "/stores",
   items: "/items",
+  itemImage: (itemId: string) => `/items/${itemId}/image` as const,
   variants: "/variants",
   categories: "/categories",
   inventory: "/inventory",
   receipts: "/receipts",
+  receiptRefund: (receiptNumber: string) =>
+    `/receipts/${receiptNumber}/refund` as const,
   customers: "/customers",
   employees: "/employees",
   suppliers: "/suppliers",
@@ -24,8 +27,40 @@ export const LOYVERSE_PATHS = {
   posDevices: "/pos_devices",
   shifts: "/shifts",
   taxes: "/taxes",
+  discounts: "/discounts",
+  modifiers: "/modifiers",
   webhooks: "/webhooks/",
 } as const;
+
+/** Resources that support POST create/update on the collection path (official). */
+export const LOYVERSE_WRITABLE_COLLECTIONS = [
+  "categories",
+  "customers",
+  "discounts",
+  "items",
+  "modifiers",
+  "suppliers",
+  "taxes",
+  "variants",
+  "inventory",
+  "pos_devices",
+  "receipts",
+  "webhooks",
+] as const;
+
+/** Resources that support DELETE /{resource}/{id} (official soft-delete). */
+export const LOYVERSE_DELETABLE = [
+  "categories",
+  "customers",
+  "discounts",
+  "items",
+  "modifiers",
+  "suppliers",
+  "taxes",
+  "variants",
+  "pos_devices",
+  "webhooks",
+] as const;
 
 /** Rate limit from official docs: 300 requests / 300 seconds / account. */
 export const LOYVERSE_RATE_LIMIT = {

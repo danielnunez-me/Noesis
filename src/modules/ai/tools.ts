@@ -17,6 +17,10 @@ import {
   syncRuns,
 } from "@/lib/db/schema";
 
+function likeNeedle(q: string) {
+  return `%${q.trim().toLowerCase()}%`;
+}
+
 /**
  * Tenant-scoped AI tools — read Postgres mirrors only.
  * Never call Loyverse from these tools (quota + latency).
@@ -110,9 +114,9 @@ export function createTenantTools(tenantId: string | null) {
 
     query_inventory: tool({
       description:
-        "Consulta inventario desde el mirror local (Postgres) por tienda/variante. No llama a Loyverse.",
+        "Consulta inventario desde el mirror local (Postgres) con nombre de producto/SKU. No llama a Loyverse.",
       inputSchema: z.object({
-        sku: z.string().optional(),
+        sku: z.string().optional().describe("Filtro por nombre, SKU o barcode"),
         storeId: z.string().optional(),
         limit: z.number().int().min(1).max(50).optional(),
       }),
@@ -126,43 +130,100 @@ export function createTenantTools(tenantId: string | null) {
         }
         try {
           const db = getDb();
-          const conditions = [
-            eq(mirroredInventoryLevels.tenantId, tenantId),
-          ];
-          if (storeId) {
-            conditions.push(
-              eq(mirroredInventoryLevels.storeExternalId, storeId),
-            );
-          }
+          const lim = limit ?? 30;
+          const needle = sku?.trim() ? likeNeedle(sku) : null;
 
-          const levels = await db
+          const rows = await db
             .select({
-              variantExternalId: mirroredInventoryLevels.variantExternalId,
+              itemName: mirroredItems.name,
+              itemExternalId: mirroredItems.externalId,
+              variantExternalId: mirroredVariants.externalId,
+              sku: mirroredVariants.sku,
+              barcode: mirroredVariants.barcode,
+              price: mirroredVariants.price,
               storeExternalId: mirroredInventoryLevels.storeExternalId,
               inStock: mirroredInventoryLevels.inStock,
               updatedAtExternal: mirroredInventoryLevels.updatedAtExternal,
             })
             .from(mirroredInventoryLevels)
-            .where(and(...conditions))
-            .limit(limit ?? 30);
+            .innerJoin(
+              mirroredVariants,
+              and(
+                eq(mirroredVariants.tenantId, tenantId),
+                eq(
+                  mirroredVariants.externalId,
+                  mirroredInventoryLevels.variantExternalId,
+                ),
+              ),
+            )
+            .leftJoin(
+              mirroredItems,
+              and(
+                eq(mirroredItems.tenantId, tenantId),
+                eq(mirroredItems.externalId, mirroredVariants.itemExternalId),
+              ),
+            )
+            .where(
+              and(
+                eq(mirroredInventoryLevels.tenantId, tenantId),
+                storeId
+                  ? eq(mirroredInventoryLevels.storeExternalId, storeId)
+                  : undefined,
+                needle
+                  ? sql`(
+                      lower(coalesce(${mirroredItems.name}, '')) like ${needle}
+                      or lower(coalesce(${mirroredVariants.sku}, '')) like ${needle}
+                      or lower(coalesce(${mirroredVariants.barcode}, '')) like ${needle}
+                    )`
+                  : undefined,
+              ),
+            )
+            .limit(lim);
 
-          const items = sku
-            ? await db
+          if (!rows.length) {
+            // Fall back: catalog-only match when inventory rows missing for SKU.
+            if (needle) {
+              const catalog = await db
                 .select({
-                  externalId: mirroredItems.externalId,
-                  name: mirroredItems.name,
+                  itemName: mirroredItems.name,
+                  itemExternalId: mirroredItems.externalId,
+                  variantExternalId: mirroredVariants.externalId,
+                  sku: mirroredVariants.sku,
+                  price: mirroredVariants.price,
                 })
-                .from(mirroredItems)
-                .where(
+                .from(mirroredVariants)
+                .leftJoin(
+                  mirroredItems,
                   and(
                     eq(mirroredItems.tenantId, tenantId),
-                    sql`lower(coalesce(${mirroredItems.name}, '')) like ${`%${sku.toLowerCase()}%`}`,
+                    eq(
+                      mirroredItems.externalId,
+                      mirroredVariants.itemExternalId,
+                    ),
                   ),
                 )
-                .limit(20)
-            : [];
-
-          if (!levels.length && !items.length) {
+                .where(
+                  and(
+                    eq(mirroredVariants.tenantId, tenantId),
+                    sql`(
+                      lower(coalesce(${mirroredItems.name}, '')) like ${needle}
+                      or lower(coalesce(${mirroredVariants.sku}, '')) like ${needle}
+                      or lower(coalesce(${mirroredVariants.barcode}, '')) like ${needle}
+                    )`,
+                  ),
+                )
+                .limit(lim);
+              if (catalog.length) {
+                return {
+                  status: "ok" as const,
+                  tenantId,
+                  source: "postgres_mirror",
+                  message:
+                    "Productos encontrados en catálogo; sin filas de inventario para el filtro.",
+                  levels: catalog,
+                };
+              }
+            }
             return {
               status: "empty" as const,
               message:
@@ -176,8 +237,7 @@ export function createTenantTools(tenantId: string | null) {
             status: "ok" as const,
             tenantId,
             source: "postgres_mirror",
-            levels,
-            matchedItems: items,
+            levels: rows,
           };
         } catch (err) {
           return {
@@ -194,9 +254,9 @@ export function createTenantTools(tenantId: string | null) {
 
     query_products: tool({
       description:
-        "Consulta productos, variantes y categorías desde mirrors Postgres.",
+        "Consulta catálogo (ítems + variantes + categorías) desde mirrors Postgres. Usa esto para listar o buscar artículos/productos.",
       inputSchema: z.object({
-        q: z.string().optional().describe("Filtro por nombre o SKU"),
+        q: z.string().optional().describe("Filtro por nombre, SKU o barcode"),
         limit: z.number().int().min(1).max(50).optional(),
       }),
       execute: async ({ q, limit }) => {
@@ -210,39 +270,66 @@ export function createTenantTools(tenantId: string | null) {
         try {
           const db = getDb();
           const lim = limit ?? 25;
-          const itemConditions = [eq(mirroredItems.tenantId, tenantId)];
-          if (q?.trim()) {
-            itemConditions.push(
-              sql`lower(coalesce(${mirroredItems.name}, '')) like ${`%${q.trim().toLowerCase()}%`}`,
-            );
-          }
-          const items = await db
+          const needle = q?.trim() ? likeNeedle(q) : null;
+
+          const catalog = await db
             .select({
-              externalId: mirroredItems.externalId,
-              name: mirroredItems.name,
+              itemExternalId: mirroredItems.externalId,
+              itemName: mirroredItems.name,
+              description: mirroredItems.description,
               categoryExternalId: mirroredItems.categoryExternalId,
               trackStock: mirroredItems.trackStock,
+              variantExternalId: mirroredVariants.externalId,
+              sku: mirroredVariants.sku,
+              barcode: mirroredVariants.barcode,
+              price: mirroredVariants.price,
+              cost: mirroredVariants.cost,
             })
             .from(mirroredItems)
-            .where(and(...itemConditions))
+            .leftJoin(
+              mirroredVariants,
+              and(
+                eq(mirroredVariants.tenantId, tenantId),
+                eq(mirroredVariants.itemExternalId, mirroredItems.externalId),
+              ),
+            )
+            .where(
+              and(
+                eq(mirroredItems.tenantId, tenantId),
+                needle
+                  ? sql`(
+                      lower(coalesce(${mirroredItems.name}, '')) like ${needle}
+                      or lower(coalesce(${mirroredVariants.sku}, '')) like ${needle}
+                      or lower(coalesce(${mirroredVariants.barcode}, '')) like ${needle}
+                    )`
+                  : undefined,
+              ),
+            )
             .limit(lim);
 
-          const variantConditions = [eq(mirroredVariants.tenantId, tenantId)];
-          if (q?.trim()) {
-            variantConditions.push(
-              sql`(lower(coalesce(${mirroredVariants.sku}, '')) like ${`%${q.trim().toLowerCase()}%`} or lower(coalesce(${mirroredVariants.barcode}, '')) like ${`%${q.trim().toLowerCase()}%`})`,
-            );
-          }
-          const variants = await db
-            .select({
-              externalId: mirroredVariants.externalId,
-              itemExternalId: mirroredVariants.itemExternalId,
-              sku: mirroredVariants.sku,
-              price: mirroredVariants.price,
-            })
-            .from(mirroredVariants)
-            .where(and(...variantConditions))
-            .limit(lim);
+          // Also catch variants whose item join missed (orphan) when searching SKU.
+          const orphanVariants =
+            needle && catalog.length < lim
+              ? await db
+                  .select({
+                    itemExternalId: mirroredVariants.itemExternalId,
+                    variantExternalId: mirroredVariants.externalId,
+                    sku: mirroredVariants.sku,
+                    barcode: mirroredVariants.barcode,
+                    price: mirroredVariants.price,
+                  })
+                  .from(mirroredVariants)
+                  .where(
+                    and(
+                      eq(mirroredVariants.tenantId, tenantId),
+                      sql`(
+                        lower(coalesce(${mirroredVariants.sku}, '')) like ${needle}
+                        or lower(coalesce(${mirroredVariants.barcode}, '')) like ${needle}
+                      )`,
+                    ),
+                  )
+                  .limit(lim)
+              : [];
 
           const categories = await db
             .select({
@@ -254,7 +341,12 @@ export function createTenantTools(tenantId: string | null) {
             .where(eq(mirroredCategories.tenantId, tenantId))
             .limit(50);
 
-          if (!items.length && !variants.length && !categories.length) {
+          const itemCountRow = await db
+            .select({ count: sql<number>`count(*)::int` })
+            .from(mirroredItems)
+            .where(eq(mirroredItems.tenantId, tenantId));
+
+          if (!catalog.length && !orphanVariants.length && !categories.length) {
             return {
               status: "empty" as const,
               message: "Catálogo vacío en mirror. Ejecuta sync primero.",
@@ -267,8 +359,12 @@ export function createTenantTools(tenantId: string | null) {
             status: "ok" as const,
             tenantId,
             source: "postgres_mirror",
-            items,
-            variants,
+            totals: {
+              itemsInMirror: itemCountRow[0]?.count ?? 0,
+              returned: catalog.length,
+            },
+            catalog,
+            orphanVariants,
             categories,
           };
         } catch (err) {

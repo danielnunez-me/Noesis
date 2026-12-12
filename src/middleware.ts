@@ -31,7 +31,8 @@ export function middleware(request: NextRequest) {
     pathname.startsWith("/chat") ||
     pathname.startsWith("/modulos") ||
     pathname.startsWith("/settings") ||
-    pathname.startsWith("/usuarios") ||
+    pathname.startsWith("/perfil") ||
+    pathname.startsWith("/usuarios") || // legacy → redirect to /settings/usuarios
     pathname.startsWith("/datos-manuales");
 
   if (!isAppPage) {

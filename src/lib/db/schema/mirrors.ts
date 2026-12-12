@@ -330,3 +330,89 @@ export const mirroredShifts = pgTable(
     uniqueIndex("mirrored_shifts_tenant_ext_uidx").on(t.tenantId, t.externalId),
   ],
 );
+
+/** Official GET/POST /discounts — nested under catalog conceptually. */
+export const mirroredDiscounts = pgTable(
+  "mirrored_discounts",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    connectionId: text("connection_id")
+      .notNull()
+      .references(() => posConnections.id, { onDelete: "cascade" }),
+    externalId: text("external_id").notNull(),
+    name: text("name"),
+    type: text("type"),
+    discountAmount: numeric("discount_amount", { precision: 18, scale: 4 }),
+    discountPercent: numeric("discount_percent", { precision: 10, scale: 4 }),
+    restrictedAccess: boolean("restricted_access"),
+    storeExternalIds: jsonb("store_external_ids").$type<string[]>().default([]),
+    deletedAt: timestamp("deleted_at", { withTimezone: true }),
+    raw: jsonb("raw").$type<Record<string, unknown>>(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("mirrored_discounts_tenant_ext_uidx").on(
+      t.tenantId,
+      t.externalId,
+    ),
+  ],
+);
+
+/** Official GET/POST /modifiers (+ nested modifier_options in raw). */
+export const mirroredModifiers = pgTable(
+  "mirrored_modifiers",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    connectionId: text("connection_id")
+      .notNull()
+      .references(() => posConnections.id, { onDelete: "cascade" }),
+    externalId: text("external_id").notNull(),
+    name: text("name"),
+    position: integer("position"),
+    storeExternalIds: jsonb("store_external_ids").$type<string[]>().default([]),
+    deletedAt: timestamp("deleted_at", { withTimezone: true }),
+    raw: jsonb("raw").$type<Record<string, unknown>>(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("mirrored_modifiers_tenant_ext_uidx").on(
+      t.tenantId,
+      t.externalId,
+    ),
+  ],
+);
+
+/** Official GET/POST /pos_devices */
+export const mirroredPosDevices = pgTable(
+  "mirrored_pos_devices",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    connectionId: text("connection_id")
+      .notNull()
+      .references(() => posConnections.id, { onDelete: "cascade" }),
+    externalId: text("external_id").notNull(),
+    name: text("name"),
+    storeExternalId: text("store_external_id"),
+    deletedAt: timestamp("deleted_at", { withTimezone: true }),
+    raw: jsonb("raw").$type<Record<string, unknown>>(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("mirrored_pos_devices_tenant_ext_uidx").on(
+      t.tenantId,
+      t.externalId,
+    ),
+  ],
+);

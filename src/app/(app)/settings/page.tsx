@@ -1,25 +1,32 @@
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
+import {
+  SETTINGS_CONTENT_TOP,
+  SETTINGS_STICKY_HEADER,
+  SETTINGS_SUBTITLE,
+} from "@/components/settings/settings-chrome";
 
 export default function SettingsPage() {
   return (
-    <div className="mx-auto max-w-2xl px-6 py-10">
-      <h1 className="font-[family-name:var(--font-display)] text-2xl">
-        Ajustes
-      </h1>
-      <p className="mt-2 text-sm text-[var(--muted-foreground)]">
-        Configuración del negocio y conexiones. Idioma por defecto: español.
-      </p>
+    <div className="w-full">
+      <header className={SETTINGS_STICKY_HEADER}>
+        <h1 className="font-[family-name:var(--font-display)] text-2xl">
+          Ajustes
+        </h1>
+        <p className={SETTINGS_SUBTITLE}>
+          Configuración del negocio y conexiones. Idioma por defecto: español.
+        </p>
+      </header>
 
-      <section className="mt-8 space-y-3">
+      <section className={`${SETTINGS_CONTENT_TOP} space-y-3`}>
         <h2 className="text-sm font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
           Integraciones
         </h2>
         <div className="flex items-center justify-between gap-4 border-b border-[var(--border)] py-4">
           <div>
-            <p className="font-medium">Loyverse POS</p>
+            <p className="font-medium">Integraciones (por categoría)</p>
             <p className="text-sm text-[var(--muted-foreground)]">
-              OAuth multi-comercio · tokens cifrados · sync vía BullMQ
+              POS · IA · Mensajería — editar config sin reiniciar conexiones
             </p>
           </div>
           <Button asChild variant="outline">
@@ -28,30 +35,41 @@ export default function SettingsPage() {
         </div>
       </section>
 
-      <section className="mt-8 space-y-3">
+      <section className="mt-6 space-y-3">
         <h2 className="text-sm font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
           Administración
         </h2>
         <div className="flex items-center justify-between gap-4 border-b border-[var(--border)] py-4">
           <div>
-            <p className="font-medium">Usuarios</p>
+            <p className="font-medium">Usuarios y roles</p>
             <p className="text-sm text-[var(--muted-foreground)]">
-              Invitar / crear cuentas (sin registro público)
+              Cuentas, estado y permisos por rol (sin registro público)
             </p>
           </div>
           <Button asChild variant="outline">
-            <Link href="/usuarios">Abrir</Link>
+            <Link href="/settings/usuarios">Abrir</Link>
           </Button>
         </div>
         <div className="flex items-center justify-between gap-4 border-b border-[var(--border)] py-4">
           <div>
-            <p className="font-medium">Datos manuales</p>
+            <p className="font-medium">Gestión de datos</p>
             <p className="text-sm text-[var(--muted-foreground)]">
-              Notas y hechos fuera de Loyverse
+              Tablas Postgres: mirrors Loyverse (lectura) y registros manuales
             </p>
           </div>
           <Button asChild variant="outline">
-            <Link href="/datos-manuales">Abrir</Link>
+            <Link href="/settings/datos">Abrir</Link>
+          </Button>
+        </div>
+        <div className="flex items-center justify-between gap-4 border-b border-[var(--border)] py-4">
+          <div>
+            <p className="font-medium">Sugerencias del chat</p>
+            <p className="text-sm text-[var(--muted-foreground)]">
+              Editar prompts sugeridos por módulo
+            </p>
+          </div>
+          <Button asChild variant="outline">
+            <Link href="/settings/presets">Abrir</Link>
           </Button>
         </div>
       </section>

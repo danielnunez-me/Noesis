@@ -5,6 +5,8 @@ export {
   LOYVERSE_PATHS,
   LOYVERSE_RATE_LIMIT,
   LOYVERSE_WEBHOOK_EVENTS,
+  LOYVERSE_WRITABLE_COLLECTIONS,
+  LOYVERSE_DELETABLE,
 } from "./constants";
 export { encryptToken, decryptToken } from "./crypto";
 export { LoyverseConnector, loyverseConnector } from "./oauth";

@@ -5,20 +5,26 @@ import { getDb } from "@/lib/db/client";
 import { memberships, roles, tenants } from "@/lib/db/schema";
 import {
   PERMISSIONS,
-  roleHasPermission,
+  permissionsForRole,
   type PermissionKey,
 } from "@/modules/rbac/permissions";
 import type { SystemRoleKey } from "@/lib/db/schema/rbac";
 import { LOCAL_TENANT_ID } from "@/modules/sync/ensure-local-connection";
 import { isLoyversePatConfigured } from "@/lib/env";
+import { resolveDataTenantId } from "@/lib/tenancy/data-tenant";
+import { getEffectiveRolePermissions } from "@/modules/rbac/bootstrap";
 
 export type AppSession = {
   userId: string;
   email: string;
   name: string;
   tenantId: string;
-  roleKey: SystemRoleKey;
+  /** System preset or tenant-defined role key. */
+  roleKey: string;
   membershipId: string | null;
+  /** Effective function permissions (tenant role grants, seed fallback). */
+  permissions: PermissionKey[];
+  roleLabel?: string;
 };
 
 export async function getAppSession(): Promise<AppSession | null> {
@@ -35,19 +41,27 @@ export async function getAppSession(): Promise<AppSession | null> {
     });
 
     let tenantId = membership?.tenantId;
-    let roleKey: SystemRoleKey = "cashier";
+    let roleKey = "cashier";
     const membershipId: string | null = membership?.id ?? null;
+    /** Tenant that owns the membership/roles (before data-tenant PAT override). */
+    let rbacTenantId: string | undefined = membership?.tenantId;
+    let roleLabel: string | undefined;
 
     if (membership) {
+      if (membership.status === "disabled") {
+        return null;
+      }
       const role = await db.query.roles.findFirst({
         where: eq(roles.id, membership.roleId),
       });
-      if (role?.key && isSystemRole(role.key)) {
+      if (role?.key) {
         roleKey = role.key;
       }
+      if (role?.name) roleLabel = role.name;
     } else if (isLoyversePatConfigured()) {
       // Local PAT demo: allow session without membership against local tenant.
       tenantId = LOCAL_TENANT_ID;
+      rbacTenantId = LOCAL_TENANT_ID;
       roleKey = "owner";
       const localTenant = await db.query.tenants.findFirst({
         where: eq(tenants.id, LOCAL_TENANT_ID),
@@ -59,6 +73,23 @@ export async function getAppSession(): Promise<AppSession | null> {
 
     if (!tenantId) return null;
 
+    // PAT demo: mirrors live under LOCAL_TENANT_ID — prefer that for all data reads.
+    const dataTenantId = resolveDataTenantId(tenantId);
+    if (dataTenantId !== tenantId) {
+      const localTenant = await db.query.tenants.findFirst({
+        where: eq(tenants.id, dataTenantId),
+      });
+      if (localTenant) {
+        tenantId = dataTenantId;
+      }
+    }
+
+    const permissions: PermissionKey[] = rbacTenantId
+      ? await getEffectiveRolePermissions(rbacTenantId, roleKey)
+      : isSystemRole(roleKey)
+        ? permissionsForRole(roleKey)
+        : [];
+
     return {
       userId: session.user.id,
       email: session.user.email,
@@ -66,6 +97,8 @@ export async function getAppSession(): Promise<AppSession | null> {
       tenantId,
       roleKey,
       membershipId,
+      permissions,
+      roleLabel,
     };
   } catch {
     return null;
@@ -84,7 +117,7 @@ export function sessionHasPermission(
   session: AppSession,
   permission: PermissionKey,
 ): boolean {
-  return roleHasPermission(session.roleKey, permission);
+  return session.permissions.includes(permission);
 }
 
 export function canManageMembers(session: AppSession): boolean {
@@ -112,7 +145,7 @@ function isSystemRole(key: string): key is SystemRoleKey {
 export async function getMembershipRoleKey(
   userId: string,
   tenantId: string,
-): Promise<SystemRoleKey | null> {
+): Promise<string | null> {
   const db = getDb();
   const membership = await db.query.memberships.findFirst({
     where: and(
@@ -124,6 +157,5 @@ export async function getMembershipRoleKey(
   const role = await db.query.roles.findFirst({
     where: eq(roles.id, membership.roleId),
   });
-  if (!role?.key || !isSystemRole(role.key)) return null;
-  return role.key;
+  return role?.key ?? null;
 }

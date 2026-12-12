@@ -102,16 +102,7 @@ export const ERP_MODULES: ErpModule[] = [
     description:
       "Gestiona quién puede entrar a NOESIS. Solo Owner/Admin crean usuarios (sin registro público).",
     agent: "usuarios",
-    href: "/usuarios",
-  },
-  {
-    slug: "datos-manuales",
-    name: "Datos manuales",
-    short: "Fuera de POS",
-    description:
-      "Notas y hechos del negocio que no vienen de Loyverse. El chat puede consultarlos.",
-    agent: "datos-manuales",
-    href: "/datos-manuales",
+    href: "/settings/usuarios",
   },
   {
     slug: "chat",

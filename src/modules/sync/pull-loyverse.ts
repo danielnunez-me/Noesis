@@ -4,10 +4,13 @@ import { getDb } from "@/lib/db/client";
 import {
   mirroredCategories,
   mirroredCustomers,
+  mirroredDiscounts,
   mirroredEmployees,
   mirroredInventoryLevels,
   mirroredItems,
+  mirroredModifiers,
   mirroredPaymentTypes,
+  mirroredPosDevices,
   mirroredReceiptLines,
   mirroredReceipts,
   mirroredShifts,
@@ -178,6 +181,9 @@ export async function pullLoyverseIntoMirrors(params: {
     paymentTypes: 0,
     taxes: 0,
     shifts: 0,
+    discounts: 0,
+    modifiers: 0,
+    posDevices: 0,
   };
 
   try {
@@ -197,7 +203,7 @@ export async function pullLoyverseIntoMirrors(params: {
 
     // --- stores ---
     {
-      const storeRows = await loyverseConnector.listAllPages(
+      const { rows: storeRows, nextCursor: storeCursor } = await loyverseConnector.listAllPages(
         accessToken,
         LOYVERSE_PATHS.stores,
         "stores",
@@ -233,7 +239,7 @@ export async function pullLoyverseIntoMirrors(params: {
         tenantId: params.tenantId,
         connectionId: params.connectionId,
         resource: "stores",
-        cursor: null,
+        cursor: storeCursor,
         watermarkAt: new Date(),
         status: "idle",
       });
@@ -241,7 +247,7 @@ export async function pullLoyverseIntoMirrors(params: {
 
     // --- categories (official list: limit/cursor/show_deleted — no updated_at_min) ---
     {
-      const rows = await loyverseConnector.listAllPages(
+      const { rows: rows, nextCursor: cursor } = await loyverseConnector.listAllPages(
         accessToken,
         LOYVERSE_PATHS.categories,
         "categories",
@@ -282,7 +288,7 @@ export async function pullLoyverseIntoMirrors(params: {
         tenantId: params.tenantId,
         connectionId: params.connectionId,
         resource: "categories",
-        cursor: null,
+        cursor: cursor,
         watermarkAt: maxUpdated(rows, null),
         status: "idle",
       });
@@ -295,11 +301,12 @@ export async function pullLoyverseIntoMirrors(params: {
         "items",
         kind,
       );
-      const itemRows = await loyverseConnector.listAllPages(
+      const { rows: itemRows, nextCursor: itemCursor } = await loyverseConnector.listAllPages(
         accessToken,
         LOYVERSE_PATHS.items,
         "items",
         updatedAtMin ? { updated_at_min: updatedAtMin } : undefined,
+        { maxPages: 80 },
       );
       for (const item of itemRows) {
         const ext = asString(item.id);
@@ -382,7 +389,7 @@ export async function pullLoyverseIntoMirrors(params: {
         tenantId: params.tenantId,
         connectionId: params.connectionId,
         resource: "items",
-        cursor: null,
+        cursor: itemCursor,
         watermarkAt: maxUpdated(itemRows, null),
         status: "idle",
       });
@@ -395,7 +402,7 @@ export async function pullLoyverseIntoMirrors(params: {
         "variants",
         kind,
       );
-      const rows = await loyverseConnector.listAllPages(
+      const { rows: rows, nextCursor: cursor } = await loyverseConnector.listAllPages(
         accessToken,
         LOYVERSE_PATHS.variants,
         "variants",
@@ -444,7 +451,7 @@ export async function pullLoyverseIntoMirrors(params: {
         tenantId: params.tenantId,
         connectionId: params.connectionId,
         resource: "variants",
-        cursor: null,
+        cursor: cursor,
         watermarkAt: maxUpdated(rows, null),
         status: "idle",
       });
@@ -457,11 +464,12 @@ export async function pullLoyverseIntoMirrors(params: {
         "inventory",
         kind,
       );
-      const invRows = await loyverseConnector.listAllPages(
+      const { rows: invRows, nextCursor: invCursor } = await loyverseConnector.listAllPages(
         accessToken,
         LOYVERSE_PATHS.inventory,
         "inventory_levels",
         updatedAtMin ? { updated_at_min: updatedAtMin } : undefined,
+        { maxPages: 40 },
       );
       for (const lvl of invRows) {
         const variantId = asString(lvl.variant_id);
@@ -500,7 +508,7 @@ export async function pullLoyverseIntoMirrors(params: {
         tenantId: params.tenantId,
         connectionId: params.connectionId,
         resource: "inventory",
-        cursor: null,
+        cursor: invCursor,
         watermarkAt: maxUpdated(invRows, null),
         status: "idle",
       });
@@ -513,7 +521,7 @@ export async function pullLoyverseIntoMirrors(params: {
         "employees",
         kind,
       );
-      const rows = await loyverseConnector.listAllPages(
+      const { rows: rows, nextCursor: cursor } = await loyverseConnector.listAllPages(
         accessToken,
         LOYVERSE_PATHS.employees,
         "employees",
@@ -563,7 +571,7 @@ export async function pullLoyverseIntoMirrors(params: {
         tenantId: params.tenantId,
         connectionId: params.connectionId,
         resource: "employees",
-        cursor: null,
+        cursor: cursor,
         watermarkAt: maxUpdated(rows, null),
         status: "idle",
       });
@@ -576,7 +584,7 @@ export async function pullLoyverseIntoMirrors(params: {
         "customers",
         kind,
       );
-      const rows = await loyverseConnector.listAllPages(
+      const { rows: rows, nextCursor: cursor } = await loyverseConnector.listAllPages(
         accessToken,
         LOYVERSE_PATHS.customers,
         "customers",
@@ -624,7 +632,7 @@ export async function pullLoyverseIntoMirrors(params: {
         tenantId: params.tenantId,
         connectionId: params.connectionId,
         resource: "customers",
-        cursor: null,
+        cursor: cursor,
         watermarkAt: maxUpdated(rows, null),
         status: "idle",
       });
@@ -637,7 +645,7 @@ export async function pullLoyverseIntoMirrors(params: {
         "suppliers",
         kind,
       );
-      const rows = await loyverseConnector.listAllPages(
+      const { rows: rows, nextCursor: cursor } = await loyverseConnector.listAllPages(
         accessToken,
         LOYVERSE_PATHS.suppliers,
         "suppliers",
@@ -681,7 +689,7 @@ export async function pullLoyverseIntoMirrors(params: {
         tenantId: params.tenantId,
         connectionId: params.connectionId,
         resource: "suppliers",
-        cursor: null,
+        cursor: cursor,
         watermarkAt: maxUpdated(rows, null),
         status: "idle",
       });
@@ -694,7 +702,7 @@ export async function pullLoyverseIntoMirrors(params: {
         "payment_types",
         kind,
       );
-      const rows = await loyverseConnector.listAllPages(
+      const { rows: rows, nextCursor: cursor } = await loyverseConnector.listAllPages(
         accessToken,
         LOYVERSE_PATHS.paymentTypes,
         "payment_types",
@@ -736,7 +744,7 @@ export async function pullLoyverseIntoMirrors(params: {
         tenantId: params.tenantId,
         connectionId: params.connectionId,
         resource: "payment_types",
-        cursor: null,
+        cursor: cursor,
         watermarkAt: maxUpdated(rows, null),
         status: "idle",
       });
@@ -749,7 +757,7 @@ export async function pullLoyverseIntoMirrors(params: {
         "taxes",
         kind,
       );
-      const rows = await loyverseConnector.listAllPages(
+      const { rows: rows, nextCursor: cursor } = await loyverseConnector.listAllPages(
         accessToken,
         LOYVERSE_PATHS.taxes,
         "taxes",
@@ -792,7 +800,7 @@ export async function pullLoyverseIntoMirrors(params: {
         tenantId: params.tenantId,
         connectionId: params.connectionId,
         resource: "taxes",
-        cursor: null,
+        cursor: cursor,
         watermarkAt: maxUpdated(rows, null),
         status: "idle",
       });
@@ -805,7 +813,7 @@ export async function pullLoyverseIntoMirrors(params: {
         "shifts",
         kind,
       );
-      const rows = await loyverseConnector.listAllPages(
+      const { rows: rows, nextCursor: cursor } = await loyverseConnector.listAllPages(
         accessToken,
         LOYVERSE_PATHS.shifts,
         "shifts",
@@ -855,7 +863,180 @@ export async function pullLoyverseIntoMirrors(params: {
         tenantId: params.tenantId,
         connectionId: params.connectionId,
         resource: "shifts",
-        cursor: null,
+        cursor: cursor,
+        watermarkAt: maxUpdated(rows, null),
+        status: "idle",
+      });
+    }
+
+    // --- discounts (official /discounts) ---
+    {
+      const updatedAtMin = await resourceWatermark(
+        params.connectionId,
+        "discounts",
+        kind,
+      );
+      const { rows, nextCursor: cursor } = await loyverseConnector.listAllPages(
+        accessToken,
+        LOYVERSE_PATHS.discounts,
+        "discounts",
+        updatedAtMin
+          ? { updated_at_min: updatedAtMin, show_deleted: "true" }
+          : { show_deleted: "true" },
+      );
+      for (const row of rows) {
+        const ext = asString(row.id);
+        if (!ext) continue;
+        const id = stableId("discount", params.tenantId, ext);
+        const payload = {
+          tenantId: params.tenantId,
+          connectionId: params.connectionId,
+          externalId: ext,
+          name: asString(row.name) ?? undefined,
+          type: asString(row.type) ?? undefined,
+          discountAmount: asNumberString(row.discount_amount) ?? undefined,
+          discountPercent: asNumberString(row.discount_percent) ?? undefined,
+          restrictedAccess: asBool(row.restricted_access) ?? undefined,
+          storeExternalIds: Array.isArray(row.stores)
+            ? (row.stores as string[])
+            : [],
+          deletedAt: asDate(row.deleted_at),
+          raw: row,
+          updatedAt: new Date(),
+        };
+        const existing = await db.query.mirroredDiscounts.findFirst({
+          where: and(
+            eq(mirroredDiscounts.tenantId, params.tenantId),
+            eq(mirroredDiscounts.externalId, ext),
+          ),
+        });
+        if (!existing) {
+          await db
+            .insert(mirroredDiscounts)
+            .values({ id, ...payload, createdAt: new Date() });
+        } else {
+          await db
+            .update(mirroredDiscounts)
+            .set(payload)
+            .where(eq(mirroredDiscounts.id, existing.id));
+        }
+        stats.discounts += 1;
+      }
+      await upsertCursor({
+        tenantId: params.tenantId,
+        connectionId: params.connectionId,
+        resource: "discounts",
+        cursor,
+        watermarkAt: maxUpdated(rows, null),
+        status: "idle",
+      });
+    }
+
+    // --- modifiers (official /modifiers) ---
+    {
+      const updatedAtMin = await resourceWatermark(
+        params.connectionId,
+        "modifiers",
+        kind,
+      );
+      const { rows, nextCursor: cursor } = await loyverseConnector.listAllPages(
+        accessToken,
+        LOYVERSE_PATHS.modifiers,
+        "modifiers",
+        updatedAtMin
+          ? { updated_at_min: updatedAtMin, show_deleted: "true" }
+          : { show_deleted: "true" },
+      );
+      for (const row of rows) {
+        const ext = asString(row.id);
+        if (!ext) continue;
+        const id = stableId("mod", params.tenantId, ext);
+        const payload = {
+          tenantId: params.tenantId,
+          connectionId: params.connectionId,
+          externalId: ext,
+          name: asString(row.name) ?? undefined,
+          position: asInt(row.position) ?? undefined,
+          storeExternalIds: Array.isArray(row.stores)
+            ? (row.stores as string[])
+            : [],
+          deletedAt: asDate(row.deleted_at),
+          raw: row,
+          updatedAt: new Date(),
+        };
+        const existing = await db.query.mirroredModifiers.findFirst({
+          where: and(
+            eq(mirroredModifiers.tenantId, params.tenantId),
+            eq(mirroredModifiers.externalId, ext),
+          ),
+        });
+        if (!existing) {
+          await db
+            .insert(mirroredModifiers)
+            .values({ id, ...payload, createdAt: new Date() });
+        } else {
+          await db
+            .update(mirroredModifiers)
+            .set(payload)
+            .where(eq(mirroredModifiers.id, existing.id));
+        }
+        stats.modifiers += 1;
+      }
+      await upsertCursor({
+        tenantId: params.tenantId,
+        connectionId: params.connectionId,
+        resource: "modifiers",
+        cursor,
+        watermarkAt: maxUpdated(rows, null),
+        status: "idle",
+      });
+    }
+
+    // --- POS devices (official /pos_devices) ---
+    {
+      const { rows, nextCursor: cursor } = await loyverseConnector.listAllPages(
+        accessToken,
+        LOYVERSE_PATHS.posDevices,
+        "pos_devices",
+        { show_deleted: "true" },
+      );
+      for (const row of rows) {
+        const ext = asString(row.id);
+        if (!ext) continue;
+        const id = stableId("posdev", params.tenantId, ext);
+        const payload = {
+          tenantId: params.tenantId,
+          connectionId: params.connectionId,
+          externalId: ext,
+          name: asString(row.name) ?? undefined,
+          storeExternalId: asString(row.store_id) ?? undefined,
+          deletedAt: asDate(row.deleted_at),
+          raw: row,
+          updatedAt: new Date(),
+        };
+        const existing = await db.query.mirroredPosDevices.findFirst({
+          where: and(
+            eq(mirroredPosDevices.tenantId, params.tenantId),
+            eq(mirroredPosDevices.externalId, ext),
+          ),
+        });
+        if (!existing) {
+          await db
+            .insert(mirroredPosDevices)
+            .values({ id, ...payload, createdAt: new Date() });
+        } else {
+          await db
+            .update(mirroredPosDevices)
+            .set(payload)
+            .where(eq(mirroredPosDevices.id, existing.id));
+        }
+        stats.posDevices += 1;
+      }
+      await upsertCursor({
+        tenantId: params.tenantId,
+        connectionId: params.connectionId,
+        resource: "pos_devices",
+        cursor,
         watermarkAt: maxUpdated(rows, null),
         status: "idle",
       });
@@ -863,17 +1044,18 @@ export async function pullLoyverseIntoMirrors(params: {
 
     // --- receipts ---
     {
-      const receiptCursor = await db.query.syncCursors.findFirst({
+      const receiptCursorRow = await db.query.syncCursors.findFirst({
         where: and(
           eq(syncCursors.connectionId, params.connectionId),
           eq(syncCursors.resource, "receipts"),
         ),
       });
       const updatedAtMin =
-        kind === "incremental" && receiptCursor?.watermarkAt
-          ? receiptCursor.watermarkAt.toISOString()
+        kind === "incremental" && receiptCursorRow?.watermarkAt
+          ? receiptCursorRow.watermarkAt.toISOString()
           : undefined;
-      let maxReceiptUpdated: Date | null = receiptCursor?.watermarkAt ?? null;
+      let maxReceiptUpdated: Date | null =
+        receiptCursorRow?.watermarkAt ?? null;
       const receiptQuery: Record<string, string | undefined> = updatedAtMin
         ? { updated_at_min: updatedAtMin }
         : {
@@ -881,12 +1063,13 @@ export async function pullLoyverseIntoMirrors(params: {
               Date.now() - 30 * 24 * 60 * 60 * 1000,
             ).toISOString(),
           };
-      const receiptRows = await loyverseConnector.listAllPages(
+      const { rows: receiptRows, nextCursor: receiptNextCursor } =
+        await loyverseConnector.listAllPages(
         accessToken,
         LOYVERSE_PATHS.receipts,
         "receipts",
         receiptQuery,
-        { maxPages: 8 },
+        { maxPages: 40 },
       );
       for (const receipt of receiptRows) {
         const ext =
@@ -966,7 +1149,7 @@ export async function pullLoyverseIntoMirrors(params: {
         tenantId: params.tenantId,
         connectionId: params.connectionId,
         resource: "receipts",
-        cursor: null,
+        cursor: receiptNextCursor,
         watermarkAt: maxReceiptUpdated ?? new Date(),
         status: "idle",
       });
