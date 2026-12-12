@@ -2,7 +2,6 @@
 
 import {
   useCallback,
-  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -22,13 +21,32 @@ type Props = {
   onChange: (id: string) => void;
   "aria-label": string;
   className?: string;
-  /** Extra controls rendered after the tab list (e.g. action buttons). */
   trailing?: ReactNode;
 };
 
+const GAP_PX = 4; // tailwind gap-1
+
+function countFitting(
+  from: number,
+  available: number,
+  widths: number[],
+): number {
+  if (!widths.length || available <= 0) return 1;
+  let used = 0;
+  let count = 0;
+  for (let i = from; i < widths.length; i += 1) {
+    const w = widths[i] ?? 0;
+    const next = count === 0 ? w : used + GAP_PX + w;
+    if (next > available + 0.5) break;
+    used = next;
+    count += 1;
+  }
+  return Math.max(1, Math.min(count, widths.length - from));
+}
+
 /**
- * Settings tab strip: when tabs overflow, edge arrows reveal more.
- * Never leaves a cut-off tab title visible at either edge.
+ * Settings tab strip with edge arrows when items overflow.
+ * Only fully visible tab titles are shown — never cut off mid-label.
  */
 export function SettingsTabStrip({
   items,
@@ -38,127 +56,136 @@ export function SettingsTabStrip({
   className,
   trailing,
 }: Props) {
-  const scrollerRef = useRef<HTMLDivElement>(null);
-  const [canLeft, setCanLeft] = useState(false);
-  const [canRight, setCanRight] = useState(false);
+  const viewportRef = useRef<HTMLDivElement>(null);
+  const measureRef = useRef<HTMLDivElement>(null);
+  const [widths, setWidths] = useState<number[]>([]);
+  const [startIndex, setStartIndex] = useState(0);
+  const [visibleCount, setVisibleCount] = useState(items.length);
 
-  const measure = useCallback(() => {
-    const el = scrollerRef.current;
-    if (!el) return;
-    const max = Math.max(0, el.scrollWidth - el.clientWidth);
-    setCanLeft(el.scrollLeft > 1);
-    setCanRight(el.scrollLeft < max - 1);
+  const measureWidths = useCallback(() => {
+    const row = measureRef.current;
+    if (!row) return [] as number[];
+    const nodes = Array.from(
+      row.querySelectorAll<HTMLElement>("[data-measure-tab]"),
+    );
+    return nodes.map((n) => n.offsetWidth);
   }, []);
 
-  const snapEdges = useCallback(() => {
-    const el = scrollerRef.current;
-    if (!el) return;
-    const tabs = Array.from(
-      el.querySelectorAll<HTMLElement>("[data-settings-tab]"),
-    );
-    if (!tabs.length) return;
-
-    const leftEdge = el.scrollLeft;
-    const rightEdge = el.scrollLeft + el.clientWidth;
-
-    // If a tab is cut on the left, snap so it is fully visible.
-    for (const tab of tabs) {
-      const l = tab.offsetLeft;
-      const r = l + tab.offsetWidth;
-      if (l < leftEdge - 0.5 && r > leftEdge + 0.5) {
-        el.scrollLeft = l;
-        break;
+  const applyWindow = useCallback(
+    (from: number, tabWidths: number[]) => {
+      const viewport = viewportRef.current;
+      const available = viewport?.clientWidth ?? 0;
+      if (!tabWidths.length) {
+        setStartIndex(0);
+        setVisibleCount(items.length);
+        return;
       }
-    }
 
-    const left2 = el.scrollLeft;
-    const right2 = left2 + el.clientWidth;
-    for (let i = tabs.length - 1; i >= 0; i -= 1) {
-      const tab = tabs[i]!;
-      const l = tab.offsetLeft;
-      const r = l + tab.offsetWidth;
-      if (l < right2 - 0.5 && r > right2 + 0.5) {
-        el.scrollLeft = Math.max(0, r - el.clientWidth);
-        break;
+      let start = Math.max(0, Math.min(from, tabWidths.length - 1));
+      let count = countFitting(start, available, tabWidths);
+
+      const activeIdx = items.findIndex((i) => i.id === value);
+      if (activeIdx >= 0 && (activeIdx < start || activeIdx >= start + count)) {
+        start = activeIdx;
+        count = countFitting(start, available, tabWidths);
+        if (activeIdx >= start + count) {
+          start = Math.max(0, activeIdx - count + 1);
+          count = countFitting(start, available, tabWidths);
+        }
       }
-    }
-    measure();
-  }, [measure]);
+
+      // Prefer filling from the end when near the last tabs.
+      while (start > 0 && start + count >= tabWidths.length) {
+        const trial = start - 1;
+        const trialCount = countFitting(trial, available, tabWidths);
+        if (trial + trialCount < tabWidths.length) break;
+        start = trial;
+        count = trialCount;
+      }
+
+      setStartIndex(start);
+      setVisibleCount(count);
+    },
+    [items, value],
+  );
 
   useLayoutEffect(() => {
-    measure();
-    snapEdges();
-  }, [items, value, measure, snapEdges]);
+    const next = measureWidths();
+    setWidths(next);
+    applyWindow(0, next);
+  }, [items, measureWidths, applyWindow]);
 
-  useEffect(() => {
-    const el = scrollerRef.current;
-    if (!el) return;
+  useLayoutEffect(() => {
+    const viewport = viewportRef.current;
+    if (!viewport) return;
     const ro = new ResizeObserver(() => {
-      measure();
-      snapEdges();
+      const next = measureWidths();
+      setWidths(next);
+      applyWindow(startIndex, next);
     });
-    ro.observe(el);
-    window.addEventListener("resize", measure);
-    return () => {
-      ro.disconnect();
-      window.removeEventListener("resize", measure);
-    };
-  }, [measure, snapEdges]);
+    ro.observe(viewport);
+    return () => ro.disconnect();
+  }, [measureWidths, applyWindow, startIndex]);
 
-  useEffect(() => {
-    const el = scrollerRef.current;
-    if (!el || !value) return;
-    const active = el.querySelector<HTMLElement>(
-      `[data-settings-tab][data-tab-id="${CSS.escape(value)}"]`,
-    );
-    if (!active) return;
-    const l = active.offsetLeft;
-    const r = l + active.offsetWidth;
-    if (l < el.scrollLeft) {
-      el.scrollLeft = l;
-    } else if (r > el.scrollLeft + el.clientWidth) {
-      el.scrollLeft = r - el.clientWidth;
+  useLayoutEffect(() => {
+    if (!widths.length) return;
+    applyWindow(startIndex, widths);
+    // Re-run when the selected tab changes so it stays in view.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- startIndex intentionally omitted
+  }, [value, widths, applyWindow]);
+
+  const endIndex = Math.min(items.length, startIndex + visibleCount);
+  const canLeft = startIndex > 0;
+  const canRight = endIndex < items.length;
+  const allFit =
+    widths.length > 0 &&
+    countFitting(0, viewportRef.current?.clientWidth ?? 0, widths) >=
+      items.length;
+  const showArrows = widths.length > 0 && !allFit;
+
+  function goLeft() {
+    if (!canLeft) return;
+    const available = viewportRef.current?.clientWidth ?? 0;
+    let used = 0;
+    let nextStart = startIndex;
+    for (let i = startIndex - 1; i >= 0; i -= 1) {
+      const w = widths[i] ?? 0;
+      const next = used === 0 ? w : used + GAP_PX + w;
+      if (next > available + 0.5) break;
+      used = next;
+      nextStart = i;
     }
-    snapEdges();
-  }, [value, snapEdges]);
-
-  function scrollByDirection(dir: -1 | 1) {
-    const el = scrollerRef.current;
-    if (!el) return;
-    const tabs = Array.from(
-      el.querySelectorAll<HTMLElement>("[data-settings-tab]"),
-    );
-    if (!tabs.length) return;
-
-    if (dir > 0) {
-      const viewRight = el.scrollLeft + el.clientWidth;
-      const next = tabs.find((t) => t.offsetLeft + t.offsetWidth > viewRight + 1);
-      if (!next) return;
-      el.scrollLeft = Math.min(
-        el.scrollWidth - el.clientWidth,
-        next.offsetLeft + next.offsetWidth - el.clientWidth,
-      );
-    } else {
-      const viewLeft = el.scrollLeft;
-      let prev: HTMLElement | null = null;
-      for (const t of tabs) {
-        if (t.offsetLeft < viewLeft - 1) prev = t;
-        else break;
-      }
-      if (!prev) {
-        el.scrollLeft = 0;
-      } else {
-        el.scrollLeft = prev.offsetLeft;
-      }
-    }
-    snapEdges();
+    if (nextStart === startIndex) nextStart = Math.max(0, startIndex - 1);
+    applyWindow(nextStart, widths);
   }
 
-  const overflow = canLeft || canRight;
+  function goRight() {
+    if (!canRight) return;
+    applyWindow(endIndex, widths);
+  }
+
+  const visibleItems = items.slice(startIndex, endIndex);
 
   return (
-    <div className={cn("mt-3 flex items-center gap-1", className)}>
-      {overflow ? (
+    <div className={cn("relative mt-3 flex items-center gap-1", className)}>
+      <div
+        ref={measureRef}
+        aria-hidden
+        className="pointer-events-none absolute flex gap-1 opacity-0"
+        style={{ left: -9999, top: 0 }}
+      >
+        {items.map((item) => (
+          <span
+            key={item.id}
+            data-measure-tab
+            className="shrink-0 rounded-md px-3 py-1.5 text-sm"
+          >
+            {item.label}
+          </span>
+        ))}
+      </div>
+
+      {showArrows ? (
         <button
           type="button"
           className={cn(
@@ -169,20 +196,20 @@ export function SettingsTabStrip({
           )}
           aria-label="Pestañas anteriores"
           disabled={!canLeft}
-          onClick={() => scrollByDirection(-1)}
+          onClick={goLeft}
         >
           <ChevronLeft className="size-4" aria-hidden />
         </button>
       ) : null}
 
       <div
-        ref={scrollerRef}
+        ref={viewportRef}
         role="tablist"
         aria-label={ariaLabel}
-        className="min-w-0 flex-1 overflow-x-hidden"
+        className="min-w-0 flex-1 overflow-hidden"
       >
-        <div className="flex w-max gap-1">
-          {items.map((item) => {
+        <div className="flex gap-1">
+          {visibleItems.map((item) => {
             const active = item.id === value;
             return (
               <button
@@ -190,8 +217,6 @@ export function SettingsTabStrip({
                 type="button"
                 role="tab"
                 aria-selected={active}
-                data-settings-tab
-                data-tab-id={item.id}
                 onClick={() => onChange(item.id)}
                 className={cn(
                   "shrink-0 rounded-md px-3 py-1.5 text-sm transition-colors",
@@ -207,7 +232,7 @@ export function SettingsTabStrip({
         </div>
       </div>
 
-      {overflow ? (
+      {showArrows ? (
         <button
           type="button"
           className={cn(
@@ -218,7 +243,7 @@ export function SettingsTabStrip({
           )}
           aria-label="Pestañas siguientes"
           disabled={!canRight}
-          onClick={() => scrollByDirection(1)}
+          onClick={goRight}
         >
           <ChevronRight className="size-4" aria-hidden />
         </button>
