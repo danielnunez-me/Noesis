@@ -1,6 +1,5 @@
 "use client";
 
-import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -791,12 +790,6 @@ export function IntegrationsPanel({
           </section>
         </div>
       )}
-
-      <p className="mt-4 text-xs text-[var(--muted-foreground)]">
-        <Link href="/inicio" className="underline-offset-2 hover:underline">
-          Volver al inicio
-        </Link>
-      </p>
     </div>
   );
 }
