@@ -311,8 +311,9 @@ export function IntegrationsPanel({
           Integraciones
         </h1>
         <p className={SETTINGS_SUBTITLE}>
-          Proveedores por categoría. Credenciales sensibles viven en el
-          servidor; editar aquí no reinicia conexiones activas.
+          Conecta tu punto de venta, la IA y los canales de mensajería. Puedes
+          revisar el estado y ajustar opciones sin perder lo que ya está
+          vinculado.
         </p>
         <nav
           className="mt-3 flex gap-1 overflow-x-auto pb-1"
