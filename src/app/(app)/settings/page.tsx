@@ -2,14 +2,14 @@ import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import {
   SETTINGS_CONTENT_TOP,
-  SETTINGS_STICKY_HEADER,
+  SETTINGS_PAGE_HEADER,
   SETTINGS_SUBTITLE,
 } from "@/components/settings/settings-chrome";
 
 export default function SettingsPage() {
   return (
     <div className="w-full">
-      <header className={SETTINGS_STICKY_HEADER}>
+      <header className={SETTINGS_PAGE_HEADER}>
         <h1 className="font-[family-name:var(--font-display)] text-2xl">
           Ajustes
         </h1>

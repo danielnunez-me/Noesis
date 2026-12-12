@@ -7,9 +7,10 @@ import { Button } from "@/components/ui/button";
 import { SyncButton } from "@/components/integrations/sync-button";
 import {
   SETTINGS_CONTENT_TOP,
-  SETTINGS_STICKY_HEADER,
+  SETTINGS_PAGE_HEADER,
   SETTINGS_SUBTITLE,
 } from "@/components/settings/settings-chrome";
+import { SettingsTabStrip } from "@/components/settings/settings-tab-strip";
 import { cn } from "@/lib/utils";
 
 type CategoryId = "pos" | "ai" | "messaging" | "other";
@@ -306,7 +307,7 @@ export function IntegrationsPanel({
 
   return (
     <div className="relative w-full">
-      <header className={SETTINGS_STICKY_HEADER}>
+      <header className={SETTINGS_PAGE_HEADER}>
         <h1 className="font-[family-name:var(--font-display)] text-2xl">
           Integraciones
         </h1>
@@ -315,31 +316,17 @@ export function IntegrationsPanel({
           revisar el estado y ajustar opciones sin perder lo que ya está
           vinculado.
         </p>
-        <nav
-          className="mt-3 flex gap-1 overflow-x-auto pb-1"
+        <SettingsTabStrip
           aria-label="Categorías de integración"
-        >
-          {categories.map((c) => (
-            <button
-              key={c.id}
-              type="button"
-              onClick={() => {
-                setTab(c.id);
-                setConnectOpen(false);
-                setSavedMsg(null);
-                setStatusProbe(null);
-              }}
-              className={cn(
-                "shrink-0 rounded-md px-3 py-1.5 text-sm transition-colors",
-                tab === c.id && !connectOpen
-                  ? "bg-[var(--sidebar-active)] text-[var(--foreground)]"
-                  : "text-[var(--muted-foreground)] hover:bg-[var(--muted)]",
-              )}
-            >
-              {c.label}
-            </button>
-          ))}
-        </nav>
+          items={categories.map((c) => ({ id: c.id, label: c.label }))}
+          value={connectOpen ? "" : tab}
+          onChange={(id) => {
+            setTab(id as CategoryId);
+            setConnectOpen(false);
+            setSavedMsg(null);
+            setStatusProbe(null);
+          }}
+        />
       </header>
 
       {oauthError ? (

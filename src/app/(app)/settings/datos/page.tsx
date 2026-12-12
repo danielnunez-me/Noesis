@@ -15,7 +15,7 @@ import {
 import { Button } from "@/components/ui/button";
 import {
   SETTINGS_CONTENT_TOP,
-  SETTINGS_STICKY_HEADER,
+  SETTINGS_PAGE_HEADER,
   SETTINGS_SUBTITLE,
 } from "@/components/settings/settings-chrome";
 import {
@@ -25,6 +25,7 @@ import {
   EMPTY_DATOS_FILTERS,
   type DatosFilters,
 } from "@/components/settings/datos-filter-drawer";
+import { SettingsTabStrip } from "@/components/settings/settings-tab-strip";
 import { cn } from "@/lib/utils";
 
 const RESOURCES = [
@@ -627,12 +628,7 @@ export default function DatosSettingsPage() {
 
   return (
     <div className="relative flex w-full flex-1 flex-col">
-      <header
-        className={cn(
-          SETTINGS_STICKY_HEADER,
-          "bg-[var(--background)] backdrop-blur-none",
-        )}
-      >
+      <header className={SETTINGS_PAGE_HEADER}>
         <h1 className="font-[family-name:var(--font-display)] text-2xl">
           Gestión de datos
         </h1>
@@ -640,36 +636,20 @@ export default function DatosSettingsPage() {
           Revisa y organiza la información de tu negocio. Los cambios en
           Loyverse se hacen solo con la API oficial.
         </p>
+        <SettingsTabStrip
+          aria-label="Recursos de datos"
+          items={RESOURCES.map((r) => ({ id: r.id, label: r.label }))}
+          value={resource}
+          onChange={(id) => {
+            setResource(id as ResourceId);
+            setExpanded({});
+            closeDrawer();
+            setMessage(null);
+          }}
+        />
       </header>
 
-      {/* Tabs scroll away so they never overlap the sticky table header. */}
-      <nav
-        className={`${SETTINGS_CONTENT_TOP} flex gap-1 overflow-x-auto pb-1`}
-        aria-label="Recursos de datos"
-      >
-        {RESOURCES.map((r) => (
-          <button
-            key={r.id}
-            type="button"
-            onClick={() => {
-              setResource(r.id);
-              setExpanded({});
-              closeDrawer();
-              setMessage(null);
-            }}
-            className={cn(
-              "shrink-0 rounded-md px-3 py-1.5 text-sm",
-              resource === r.id
-                ? "bg-[var(--sidebar-active)] text-[var(--foreground)]"
-                : "text-[var(--muted-foreground)] hover:bg-[var(--muted)]/60",
-            )}
-          >
-            {r.label}
-          </button>
-        ))}
-      </nav>
-
-      <div className="mt-3 flex items-center gap-2">
+      <div className={`${SETTINGS_CONTENT_TOP} flex items-center gap-2`}>
         <label className="relative min-w-0 flex-1">
           <Search
             className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-[var(--muted-foreground)]"
@@ -774,7 +754,7 @@ export default function DatosSettingsPage() {
             </p>
           ) : (
             <table className="min-w-full text-left text-sm">
-              <thead className="sticky top-0 z-[1] border-b border-[var(--border)] bg-[var(--background)] text-xs uppercase tracking-wide text-[var(--muted-foreground)]">
+              <thead className="border-b border-[var(--border)] bg-[color-mix(in_srgb,var(--background)_92%,var(--muted))] text-xs uppercase tracking-wide text-[var(--muted-foreground)]">
                 <tr>
                   {resource === "productos" ? (
                     <th className="w-8 px-2 py-2" aria-label="Expandir" />

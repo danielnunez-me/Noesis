@@ -5,9 +5,10 @@ import { MoreHorizontal, Plus, RefreshCw, Search, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   SETTINGS_CONTENT_TOP,
-  SETTINGS_STICKY_HEADER,
+  SETTINGS_PAGE_HEADER,
   SETTINGS_SUBTITLE,
 } from "@/components/settings/settings-chrome";
+import { SettingsTabStrip } from "@/components/settings/settings-tab-strip";
 import { cn } from "@/lib/utils";
 
 type TabId = "usuarios" | "roles";
@@ -489,7 +490,7 @@ export default function UsuariosPage() {
 
   return (
     <div className="relative w-full">
-      <header className={SETTINGS_STICKY_HEADER}>
+      <header className={SETTINGS_PAGE_HEADER}>
         <h1 className="font-[family-name:var(--font-display)] text-2xl">
           Usuarios y roles
         </h1>
@@ -497,36 +498,20 @@ export default function UsuariosPage() {
           Agrega personas de tu negocio, asígnales un rol y decide qué pueden
           ver o hacer. Solo quien invites puede entrar; no hay registro abierto.
         </p>
-        <nav
-          className="mt-3 flex gap-1 overflow-x-auto pb-1"
+        <SettingsTabStrip
           aria-label="Secciones de usuarios"
-        >
-          {(
-            [
-              { id: "usuarios", label: "Usuarios" },
-              { id: "roles", label: "Roles" },
-            ] as const
-          ).map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => {
-                setTab(t.id);
-                setMessage(null);
-                setError(null);
-                setMenuOpenId(null);
-              }}
-              className={cn(
-                "shrink-0 rounded-md px-3 py-1.5 text-sm transition-colors",
-                tab === t.id
-                  ? "bg-[var(--sidebar-active)] text-[var(--foreground)]"
-                  : "text-[var(--muted-foreground)] hover:bg-[var(--muted)]",
-              )}
-            >
-              {t.label}
-            </button>
-          ))}
-        </nav>
+          items={[
+            { id: "usuarios", label: "Usuarios" },
+            { id: "roles", label: "Roles" },
+          ]}
+          value={tab}
+          onChange={(id) => {
+            setTab(id as TabId);
+            setMessage(null);
+            setError(null);
+            setMenuOpenId(null);
+          }}
+        />
       </header>
 
       {forbidden ? (
