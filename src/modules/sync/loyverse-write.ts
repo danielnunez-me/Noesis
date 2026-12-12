@@ -21,6 +21,11 @@ import {
   loyverseConnector,
 } from "@/modules/integrations/loyverse";
 import { ensureLocalPatConnection } from "./ensure-local-connection";
+import {
+  asStringIdList,
+  composeVariantName,
+  isSoleDefaultVariantSet,
+} from "./loyverse-item-shape";
 
 type Writable = (typeof LOYVERSE_WRITABLE_COLLECTIONS)[number];
 type Deletable = (typeof LOYVERSE_DELETABLE)[number];
@@ -271,6 +276,26 @@ async function upsertMirrorFromRemote(params: {
     const id = stableId("item", params.tenantId, ext);
     const name =
       asString(params.remote.item_name) ?? asString(params.remote.name);
+    const variants = Array.isArray(params.remote.variants)
+      ? (params.remote.variants as Record<string, unknown>[])
+      : [];
+    const shapedVariants = variants.map((v) => ({
+      option1Value: asString(v.option1_value),
+      option2Value: asString(v.option2_value),
+      option3Value: asString(v.option3_value),
+      sku: asString(v.sku),
+      barcode: asString(v.barcode),
+      price:
+        typeof v.default_price === "number"
+          ? String(v.default_price)
+          : typeof v.price === "number"
+            ? String(v.price)
+            : asString(v.default_price) ?? asString(v.price),
+      cost:
+        typeof v.cost === "number" ? String(v.cost) : asString(v.cost),
+    }));
+    const soleDefault = isSoleDefaultVariantSet(shapedVariants);
+    const sole = soleDefault ? shapedVariants[0] : null;
     const payload = {
       tenantId: params.tenantId,
       connectionId: params.connectionId,
@@ -282,6 +307,15 @@ async function upsertMirrorFromRemote(params: {
         typeof params.remote.track_stock === "boolean"
           ? params.remote.track_stock
           : undefined,
+      sku: sole?.sku ?? null,
+      barcode: sole?.barcode ?? null,
+      price: sole?.price ?? null,
+      cost: sole?.cost ?? null,
+      option1Name: asString(params.remote.option1_name) ?? null,
+      option2Name: asString(params.remote.option2_name) ?? null,
+      option3Name: asString(params.remote.option3_name) ?? null,
+      taxExternalIds: asStringIdList(params.remote.tax_ids),
+      modifierExternalIds: asStringIdList(params.remote.modifier_ids),
       deletedAt: asDate(params.remote.deleted_at),
       raw: params.remote,
       updatedAt: now,
@@ -406,12 +440,22 @@ async function upsertMirrorFromRemote(params: {
 
   if (params.resource === "variants") {
     const id = stableId("variant", params.tenantId, ext);
+    const option1Value = asString(params.remote.option1_value) ?? undefined;
+    const option2Value = asString(params.remote.option2_value) ?? undefined;
+    const option3Value = asString(params.remote.option3_value) ?? undefined;
+    const sku = asString(params.remote.sku) ?? undefined;
     const payload = {
       tenantId: params.tenantId,
       connectionId: params.connectionId,
       externalId: ext,
       itemExternalId: asString(params.remote.item_id) ?? undefined,
-      sku: asString(params.remote.sku) ?? undefined,
+      name: composeVariantName(null, {
+        option1Value,
+        option2Value,
+        option3Value,
+        sku,
+      }),
+      sku,
       barcode: asString(params.remote.barcode) ?? undefined,
       price:
         typeof params.remote.default_price === "number"
@@ -421,6 +465,9 @@ async function upsertMirrorFromRemote(params: {
         typeof params.remote.cost === "number"
           ? String(params.remote.cost)
           : undefined,
+      option1Value,
+      option2Value,
+      option3Value,
       deletedAt: asDate(params.remote.deleted_at),
       raw: params.remote,
       updatedAt: now,

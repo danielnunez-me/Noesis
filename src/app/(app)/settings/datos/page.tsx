@@ -65,7 +65,33 @@ const HIDDEN_KEYS = new Set([
   "variantCount",
   "tenantId",
   "connectionId",
+  "hasRealVariants",
+  "inventoryByStore",
+  "categoryExternalId",
+  "taxExternalIds",
+  "modifierExternalIds",
+  "option1Name",
+  "option2Name",
+  "option3Name",
 ]);
+
+const PRODUCTOS_COL_ORDER = [
+  "name",
+  "sku",
+  "barcode",
+  "category",
+  "price",
+  "cost",
+  "inventory",
+  "taxes",
+  "modifiers",
+  "trackStock",
+  "description",
+  "updatedAt",
+  "deletedAt",
+  "externalId",
+  "id",
+];
 
 const COLS_STORAGE_PREFIX = "noesis-datos-cols:v1:";
 
@@ -356,8 +382,16 @@ export default function DatosSettingsPage() {
         if (!HIDDEN_KEYS.has(k)) keys.add(k);
       }
     }
-    return Array.from(keys);
-  }, [rows]);
+    const list = Array.from(keys);
+    if (resource !== "productos") return list;
+    const rank = new Map(PRODUCTOS_COL_ORDER.map((k, i) => [k, i]));
+    return list.sort((a, b) => {
+      const ai = rank.get(a) ?? 1000;
+      const bi = rank.get(b) ?? 1000;
+      if (ai !== bi) return ai - bi;
+      return a.localeCompare(b);
+    });
+  }, [rows, resource]);
 
   useEffect(() => {
     setPage(1);
@@ -1049,6 +1083,7 @@ function FragmentRow(props: {
     onSoftDelete,
   } = props;
   const variants = Array.isArray(row.variants) ? row.variants : [];
+  const hasRealVariants = Boolean(row.hasRealVariants) && variants.length > 0;
   const showActions = canEdit || Boolean(writableResource);
 
   return (
@@ -1056,19 +1091,23 @@ function FragmentRow(props: {
       <tr className="align-top hover:bg-[var(--muted)]/20">
         {resource === "productos" ? (
           <td className="px-2 py-2">
-            <button
-              type="button"
-              className="inline-flex size-7 items-center justify-center rounded-md text-[var(--muted-foreground)] hover:bg-[var(--muted)]"
-              aria-expanded={open}
-              aria-label={open ? "Ocultar variantes" : "Ver variantes"}
-              onClick={onToggle}
-            >
-              {open ? (
-                <ChevronDown className="size-4" />
-              ) : (
-                <ChevronRight className="size-4" />
-              )}
-            </button>
+            {hasRealVariants ? (
+              <button
+                type="button"
+                className="inline-flex size-7 items-center justify-center rounded-md text-[var(--muted-foreground)] hover:bg-[var(--muted)]"
+                aria-expanded={open}
+                aria-label={open ? "Ocultar variantes" : "Ver variantes"}
+                onClick={onToggle}
+              >
+                {open ? (
+                  <ChevronDown className="size-4" />
+                ) : (
+                  <ChevronRight className="size-4" />
+                )}
+              </button>
+            ) : (
+              <span className="inline-block size-7" aria-hidden />
+            )}
           </td>
         ) : null}
         {columns.map((c) => {
@@ -1116,7 +1155,7 @@ function FragmentRow(props: {
           </td>
         ) : null}
       </tr>
-      {resource === "productos" && open ? (
+      {resource === "productos" && open && hasRealVariants ? (
         <tr className="bg-[var(--muted)]/25">
           <td
             colSpan={
@@ -1127,47 +1166,46 @@ function FragmentRow(props: {
             <p className="mb-2 text-xs font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
               Variantes e inventario
             </p>
-            {variants.length === 0 ? (
-              <p className="text-xs text-[var(--muted-foreground)]">
-                Sin variantes en mirror
-              </p>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="min-w-full text-left text-xs">
-                  <thead>
-                    <tr className="text-[var(--muted-foreground)]">
-                      <th className="px-2 py-1">SKU</th>
-                      <th className="px-2 py-1">Precio</th>
-                      <th className="px-2 py-1">Costo</th>
-                      <th className="px-2 py-1">Inventario</th>
+            <div className="overflow-x-auto">
+              <table className="min-w-full text-left text-xs">
+                <thead>
+                  <tr className="text-[var(--muted-foreground)]">
+                    <th className="px-2 py-1">Nombre</th>
+                    <th className="px-2 py-1">SKU</th>
+                    <th className="px-2 py-1">Precio</th>
+                    <th className="px-2 py-1">Costo</th>
+                    <th className="px-2 py-1">Inventario por tienda</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {variants.map((v) => (
+                    <tr key={String(v.externalId ?? v.id)}>
+                      <td className="px-2 py-1">
+                        {formatCell("name", v.name)}
+                      </td>
+                      <td className="px-2 py-1">
+                        {formatCell("sku", v.sku)}
+                      </td>
+                      <td className="px-2 py-1">
+                        {formatCell("price", v.price)}
+                      </td>
+                      <td className="px-2 py-1">
+                        {formatCell("cost", v.cost)}
+                      </td>
+                      <td className="px-2 py-1">
+                        {(v.inventory ?? [])
+                          .map((inv) => {
+                            const store =
+                              inv.storeName ?? inv.storeExternalId;
+                            return `${formatCell("store", store)}: ${formatCell("stock", inv.inStock)}`;
+                          })
+                          .join(" · ") || "—"}
+                      </td>
                     </tr>
-                  </thead>
-                  <tbody>
-                    {variants.map((v) => (
-                      <tr key={String(v.externalId ?? v.id)}>
-                        <td className="px-2 py-1">
-                          {formatCell("sku", v.sku)}
-                        </td>
-                        <td className="px-2 py-1">
-                          {formatCell("price", v.price)}
-                        </td>
-                        <td className="px-2 py-1">
-                          {formatCell("cost", v.cost)}
-                        </td>
-                        <td className="px-2 py-1">
-                          {(v.inventory ?? [])
-                            .map(
-                              (inv) =>
-                                `${formatCell("store", inv.storeExternalId)}: ${formatCell("stock", inv.inStock)}`,
-                            )
-                            .join(" · ") || "—"}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
+                  ))}
+                </tbody>
+              </table>
+            </div>
           </td>
         </tr>
       ) : null}

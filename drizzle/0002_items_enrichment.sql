@@ -1,0 +1,10 @@
+ALTER TABLE "mirrored_items" ADD COLUMN IF NOT EXISTS "sku" text;
+ALTER TABLE "mirrored_items" ADD COLUMN IF NOT EXISTS "barcode" text;
+ALTER TABLE "mirrored_items" ADD COLUMN IF NOT EXISTS "price" numeric(18, 4);
+ALTER TABLE "mirrored_items" ADD COLUMN IF NOT EXISTS "cost" numeric(18, 4);
+ALTER TABLE "mirrored_items" ADD COLUMN IF NOT EXISTS "option1_name" text;
+ALTER TABLE "mirrored_items" ADD COLUMN IF NOT EXISTS "option2_name" text;
+ALTER TABLE "mirrored_items" ADD COLUMN IF NOT EXISTS "option3_name" text;
+ALTER TABLE "mirrored_items" ADD COLUMN IF NOT EXISTS "tax_external_ids" jsonb;
+ALTER TABLE "mirrored_items" ADD COLUMN IF NOT EXISTS "modifier_external_ids" jsonb;
+ALTER TABLE "mirrored_variants" ADD COLUMN IF NOT EXISTS "name" text;

@@ -28,6 +28,11 @@ import {
   loyverseConnector,
 } from "@/modules/integrations/loyverse";
 import { LOCAL_BUSINESS_ID } from "./ensure-local-connection";
+import {
+  asStringIdList,
+  composeVariantName,
+  isSoleDefaultVariantSet,
+} from "./loyverse-item-shape";
 
 function stableId(...parts: string[]): string {
   return createHash("sha256").update(parts.join("|")).digest("hex").slice(0, 32);
@@ -313,6 +318,22 @@ export async function pullLoyverseIntoMirrors(params: {
         if (!ext) continue;
         const id = stableId("item", params.tenantId, ext);
         const name = asString(item.item_name) ?? asString(item.name);
+        const variants = Array.isArray(item.variants)
+          ? (item.variants as Record<string, unknown>[])
+          : [];
+        const shapedVariants = variants.map((v) => ({
+          option1Value: asString(v.option1_value),
+          option2Value: asString(v.option2_value),
+          option3Value: asString(v.option3_value),
+          sku: asString(v.sku),
+          barcode: asString(v.barcode),
+          price: asNumberString(v.default_price) ?? asNumberString(v.price),
+          cost: asNumberString(v.cost),
+          raw: v,
+        }));
+        const soleDefault = isSoleDefaultVariantSet(shapedVariants);
+        const sole = soleDefault ? shapedVariants[0] : null;
+
         const payload = {
           tenantId: params.tenantId,
           connectionId: params.connectionId,
@@ -321,6 +342,16 @@ export async function pullLoyverseIntoMirrors(params: {
           description: asString(item.description) ?? undefined,
           categoryExternalId: asString(item.category_id) ?? undefined,
           trackStock: asBool(item.track_stock) ?? undefined,
+          // Promote sole default variant onto the item (not a real sub-variant).
+          sku: sole?.sku ?? null,
+          barcode: sole?.barcode ?? null,
+          price: sole?.price ?? null,
+          cost: sole?.cost ?? null,
+          option1Name: asString(item.option1_name) ?? null,
+          option2Name: asString(item.option2_name) ?? null,
+          option3Name: asString(item.option3_name) ?? null,
+          taxExternalIds: asStringIdList(item.tax_ids),
+          modifierExternalIds: asStringIdList(item.modifier_ids),
           deletedAt: asDate(item.deleted_at),
           raw: item,
           updatedAt: new Date(),
@@ -343,25 +374,34 @@ export async function pullLoyverseIntoMirrors(params: {
         }
         stats.items += 1;
 
-        const variants = Array.isArray(item.variants)
-          ? (item.variants as Record<string, unknown>[])
-          : [];
+        // Always mirror variants for inventory FK; sole defaults are collapsed
+        // at read/UI time and promoted onto the item row above.
         for (const v of variants) {
           const vExt = asString(v.variant_id) ?? asString(v.id);
           if (!vExt) continue;
           const vid = stableId("variant", params.tenantId, vExt);
+          const option1Value = asString(v.option1_value) ?? undefined;
+          const option2Value = asString(v.option2_value) ?? undefined;
+          const option3Value = asString(v.option3_value) ?? undefined;
+          const sku = asString(v.sku) ?? undefined;
           const vPayload = {
             tenantId: params.tenantId,
             connectionId: params.connectionId,
             externalId: vExt,
             itemExternalId: asString(v.item_id) ?? ext,
-            sku: asString(v.sku) ?? undefined,
+            name: composeVariantName(name, {
+              option1Value,
+              option2Value,
+              option3Value,
+              sku,
+            }),
+            sku,
             barcode: asString(v.barcode) ?? undefined,
             price: asNumberString(v.default_price) ?? asNumberString(v.price),
             cost: asNumberString(v.cost),
-            option1Value: asString(v.option1_value) ?? undefined,
-            option2Value: asString(v.option2_value) ?? undefined,
-            option3Value: asString(v.option3_value) ?? undefined,
+            option1Value,
+            option2Value,
+            option3Value,
             deletedAt: asDate(v.deleted_at),
             raw: v,
             updatedAt: new Date(),
@@ -412,18 +452,28 @@ export async function pullLoyverseIntoMirrors(params: {
         const vExt = asString(v.variant_id) ?? asString(v.id);
         if (!vExt) continue;
         const vid = stableId("variant", params.tenantId, vExt);
+        const option1Value = asString(v.option1_value) ?? undefined;
+        const option2Value = asString(v.option2_value) ?? undefined;
+        const option3Value = asString(v.option3_value) ?? undefined;
+        const sku = asString(v.sku) ?? undefined;
         const vPayload = {
           tenantId: params.tenantId,
           connectionId: params.connectionId,
           externalId: vExt,
           itemExternalId: asString(v.item_id) ?? undefined,
-          sku: asString(v.sku) ?? undefined,
+          name: composeVariantName(null, {
+            option1Value,
+            option2Value,
+            option3Value,
+            sku,
+          }),
+          sku,
           barcode: asString(v.barcode) ?? undefined,
           price: asNumberString(v.default_price) ?? asNumberString(v.price),
           cost: asNumberString(v.cost),
-          option1Value: asString(v.option1_value) ?? undefined,
-          option2Value: asString(v.option2_value) ?? undefined,
-          option3Value: asString(v.option3_value) ?? undefined,
+          option1Value,
+          option2Value,
+          option3Value,
           deletedAt: asDate(v.deleted_at),
           raw: v,
           updatedAt: new Date(),

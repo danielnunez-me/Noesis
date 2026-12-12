@@ -1,5 +1,5 @@
 import { tool } from "ai";
-import { and, desc, eq, gte, lte, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, lte, sql } from "drizzle-orm";
 import { z } from "zod";
 import { getDb } from "@/lib/db/client";
 import {
@@ -9,13 +9,20 @@ import {
   mirroredEmployees,
   mirroredInventoryLevels,
   mirroredItems,
+  mirroredModifiers,
   mirroredReceipts,
   mirroredSuppliers,
+  mirroredTaxes,
   mirroredVariants,
   posConnections,
+  stores,
   syncCursors,
   syncRuns,
 } from "@/lib/db/schema";
+import {
+  isRealVariantSet,
+  isSoleDefaultVariantSet,
+} from "@/modules/sync/loyverse-item-shape";
 
 function likeNeedle(q: string) {
   return `%${q.trim().toLowerCase()}%`;
@@ -114,10 +121,13 @@ export function createTenantTools(tenantId: string | null) {
 
     query_inventory: tool({
       description:
-        "Consulta inventario desde el mirror local (Postgres) con nombre de producto/SKU. No llama a Loyverse.",
+        "Consulta inventario desde el mirror local (Postgres) con nombre de producto/SKU y stock por nombre de tienda. No llama a Loyverse.",
       inputSchema: z.object({
         sku: z.string().optional().describe("Filtro por nombre, SKU o barcode"),
-        storeId: z.string().optional(),
+        storeId: z
+          .string()
+          .optional()
+          .describe("Filtro por externalRef de tienda (opcional)"),
         limit: z.number().int().min(1).max(50).optional(),
       }),
       execute: async ({ sku, storeId, limit }) => {
@@ -133,14 +143,33 @@ export function createTenantTools(tenantId: string | null) {
           const lim = limit ?? 30;
           const needle = sku?.trim() ? likeNeedle(sku) : null;
 
+          const storeRows = await db
+            .select({
+              externalRef: stores.externalRef,
+              name: stores.name,
+            })
+            .from(stores)
+            .where(eq(stores.tenantId, tenantId));
+          const storeNameByRef = new Map(
+            storeRows
+              .filter((s) => s.externalRef)
+              .map((s) => [s.externalRef as string, s.name]),
+          );
+
           const rows = await db
             .select({
               itemName: mirroredItems.name,
               itemExternalId: mirroredItems.externalId,
+              itemSku: mirroredItems.sku,
+              variantName: mirroredVariants.name,
               variantExternalId: mirroredVariants.externalId,
               sku: mirroredVariants.sku,
               barcode: mirroredVariants.barcode,
               price: mirroredVariants.price,
+              cost: mirroredVariants.cost,
+              option1Value: mirroredVariants.option1Value,
+              option2Value: mirroredVariants.option2Value,
+              option3Value: mirroredVariants.option3Value,
               storeExternalId: mirroredInventoryLevels.storeExternalId,
               inStock: mirroredInventoryLevels.inStock,
               updatedAtExternal: mirroredInventoryLevels.updatedAtExternal,
@@ -172,6 +201,8 @@ export function createTenantTools(tenantId: string | null) {
                 needle
                   ? sql`(
                       lower(coalesce(${mirroredItems.name}, '')) like ${needle}
+                      or lower(coalesce(${mirroredItems.sku}, '')) like ${needle}
+                      or lower(coalesce(${mirroredVariants.name}, '')) like ${needle}
                       or lower(coalesce(${mirroredVariants.sku}, '')) like ${needle}
                       or lower(coalesce(${mirroredVariants.barcode}, '')) like ${needle}
                     )`
@@ -181,15 +212,17 @@ export function createTenantTools(tenantId: string | null) {
             .limit(lim);
 
           if (!rows.length) {
-            // Fall back: catalog-only match when inventory rows missing for SKU.
             if (needle) {
               const catalog = await db
                 .select({
                   itemName: mirroredItems.name,
                   itemExternalId: mirroredItems.externalId,
+                  itemSku: mirroredItems.sku,
+                  variantName: mirroredVariants.name,
                   variantExternalId: mirroredVariants.externalId,
                   sku: mirroredVariants.sku,
                   price: mirroredVariants.price,
+                  cost: mirroredVariants.cost,
                 })
                 .from(mirroredVariants)
                 .leftJoin(
@@ -207,6 +240,7 @@ export function createTenantTools(tenantId: string | null) {
                     eq(mirroredVariants.tenantId, tenantId),
                     sql`(
                       lower(coalesce(${mirroredItems.name}, '')) like ${needle}
+                      or lower(coalesce(${mirroredItems.sku}, '')) like ${needle}
                       or lower(coalesce(${mirroredVariants.sku}, '')) like ${needle}
                       or lower(coalesce(${mirroredVariants.barcode}, '')) like ${needle}
                     )`,
@@ -237,7 +271,19 @@ export function createTenantTools(tenantId: string | null) {
             status: "ok" as const,
             tenantId,
             source: "postgres_mirror",
-            levels: rows,
+            levels: rows.map((r) => ({
+              itemName: r.itemName,
+              itemExternalId: r.itemExternalId,
+              sku: r.sku ?? r.itemSku,
+              variantName: r.variantName,
+              barcode: r.barcode,
+              price: r.price,
+              cost: r.cost,
+              storeName:
+                storeNameByRef.get(r.storeExternalId) ?? r.storeExternalId,
+              inStock: r.inStock,
+              updatedAtExternal: r.updatedAtExternal,
+            })),
           };
         } catch (err) {
           return {
@@ -254,7 +300,7 @@ export function createTenantTools(tenantId: string | null) {
 
     query_products: tool({
       description:
-        "Consulta catálogo (ítems + variantes + categorías) desde mirrors Postgres. Usa esto para listar o buscar artículos/productos.",
+        "Consulta catálogo de productos desde mirrors Postgres: nombre, categoría legible, SKU/precio/costo, impuestos, modificadores e inventario por tienda. Variante única por defecto se muestra en el producto (sin sub-variantes inventadas). No llama a Loyverse.",
       inputSchema: z.object({
         q: z.string().optional().describe("Filtro por nombre, SKU o barcode"),
         limit: z.number().int().min(1).max(50).optional(),
@@ -272,81 +318,300 @@ export function createTenantTools(tenantId: string | null) {
           const lim = limit ?? 25;
           const needle = q?.trim() ? likeNeedle(q) : null;
 
-          const catalog = await db
+          const items = await db
             .select({
-              itemExternalId: mirroredItems.externalId,
-              itemName: mirroredItems.name,
+              externalId: mirroredItems.externalId,
+              name: mirroredItems.name,
               description: mirroredItems.description,
               categoryExternalId: mirroredItems.categoryExternalId,
               trackStock: mirroredItems.trackStock,
-              variantExternalId: mirroredVariants.externalId,
-              sku: mirroredVariants.sku,
-              barcode: mirroredVariants.barcode,
-              price: mirroredVariants.price,
-              cost: mirroredVariants.cost,
+              sku: mirroredItems.sku,
+              barcode: mirroredItems.barcode,
+              price: mirroredItems.price,
+              cost: mirroredItems.cost,
+              taxExternalIds: mirroredItems.taxExternalIds,
+              modifierExternalIds: mirroredItems.modifierExternalIds,
             })
             .from(mirroredItems)
-            .leftJoin(
-              mirroredVariants,
-              and(
-                eq(mirroredVariants.tenantId, tenantId),
-                eq(mirroredVariants.itemExternalId, mirroredItems.externalId),
-              ),
-            )
             .where(
               and(
                 eq(mirroredItems.tenantId, tenantId),
+                sql`${mirroredItems.deletedAt} is null`,
                 needle
                   ? sql`(
                       lower(coalesce(${mirroredItems.name}, '')) like ${needle}
-                      or lower(coalesce(${mirroredVariants.sku}, '')) like ${needle}
-                      or lower(coalesce(${mirroredVariants.barcode}, '')) like ${needle}
+                      or lower(coalesce(${mirroredItems.sku}, '')) like ${needle}
+                      or lower(coalesce(${mirroredItems.barcode}, '')) like ${needle}
                     )`
                   : undefined,
               ),
             )
+            .orderBy(mirroredItems.name)
             .limit(lim);
 
-          // Also catch variants whose item join missed (orphan) when searching SKU.
-          const orphanVariants =
-            needle && catalog.length < lim
-              ? await db
+          // Also match via variant SKU/barcode when item-level fields miss.
+          let extraItemIds: string[] = [];
+          if (needle && items.length < lim) {
+            const viaVariant = await db
+              .select({
+                itemExternalId: mirroredVariants.itemExternalId,
+              })
+              .from(mirroredVariants)
+              .where(
+                and(
+                  eq(mirroredVariants.tenantId, tenantId),
+                  sql`(
+                    lower(coalesce(${mirroredVariants.sku}, '')) like ${needle}
+                    or lower(coalesce(${mirroredVariants.barcode}, '')) like ${needle}
+                    or lower(coalesce(${mirroredVariants.name}, '')) like ${needle}
+                  )`,
+                ),
+              )
+              .limit(lim);
+            const known = new Set(items.map((i) => i.externalId));
+            extraItemIds = viaVariant
+              .map((v) => v.itemExternalId)
+              .filter(
+                (id): id is string =>
+                  typeof id === "string" && id.length > 0 && !known.has(id),
+              );
+          }
+
+          const extraItems =
+            extraItemIds.length === 0
+              ? []
+              : await db
                   .select({
+                    externalId: mirroredItems.externalId,
+                    name: mirroredItems.name,
+                    description: mirroredItems.description,
+                    categoryExternalId: mirroredItems.categoryExternalId,
+                    trackStock: mirroredItems.trackStock,
+                    sku: mirroredItems.sku,
+                    barcode: mirroredItems.barcode,
+                    price: mirroredItems.price,
+                    cost: mirroredItems.cost,
+                    taxExternalIds: mirroredItems.taxExternalIds,
+                    modifierExternalIds: mirroredItems.modifierExternalIds,
+                  })
+                  .from(mirroredItems)
+                  .where(
+                    and(
+                      eq(mirroredItems.tenantId, tenantId),
+                      inArray(mirroredItems.externalId, extraItemIds),
+                      sql`${mirroredItems.deletedAt} is null`,
+                    ),
+                  );
+
+          const allItems = [...items, ...extraItems].slice(0, lim);
+          const itemIds = allItems.map((i) => i.externalId);
+          const categoryIds = Array.from(
+            new Set(
+              allItems
+                .map((i) => i.categoryExternalId)
+                .filter((id): id is string => Boolean(id)),
+            ),
+          );
+          const taxIdSet = new Set<string>();
+          const modifierIdSet = new Set<string>();
+          for (const item of allItems) {
+            for (const id of item.taxExternalIds ?? []) taxIdSet.add(id);
+            for (const id of item.modifierExternalIds ?? [])
+              modifierIdSet.add(id);
+          }
+
+          const [
+            variants,
+            categories,
+            storeRows,
+            taxRows,
+            modifierRows,
+            itemCountRow,
+          ] = await Promise.all([
+            itemIds.length === 0
+              ? Promise.resolve([])
+              : db
+                  .select({
+                    externalId: mirroredVariants.externalId,
                     itemExternalId: mirroredVariants.itemExternalId,
-                    variantExternalId: mirroredVariants.externalId,
+                    name: mirroredVariants.name,
                     sku: mirroredVariants.sku,
                     barcode: mirroredVariants.barcode,
                     price: mirroredVariants.price,
+                    cost: mirroredVariants.cost,
+                    option1Value: mirroredVariants.option1Value,
+                    option2Value: mirroredVariants.option2Value,
+                    option3Value: mirroredVariants.option3Value,
                   })
                   .from(mirroredVariants)
                   .where(
                     and(
                       eq(mirroredVariants.tenantId, tenantId),
-                      sql`(
-                        lower(coalesce(${mirroredVariants.sku}, '')) like ${needle}
-                        or lower(coalesce(${mirroredVariants.barcode}, '')) like ${needle}
-                      )`,
+                      inArray(mirroredVariants.itemExternalId, itemIds),
                     ),
-                  )
-                  .limit(lim)
-              : [];
+                  ),
+            categoryIds.length === 0
+              ? Promise.resolve([])
+              : db
+                  .select({
+                    externalId: mirroredCategories.externalId,
+                    name: mirroredCategories.name,
+                  })
+                  .from(mirroredCategories)
+                  .where(
+                    and(
+                      eq(mirroredCategories.tenantId, tenantId),
+                      inArray(mirroredCategories.externalId, categoryIds),
+                    ),
+                  ),
+            db
+              .select({
+                externalRef: stores.externalRef,
+                name: stores.name,
+              })
+              .from(stores)
+              .where(eq(stores.tenantId, tenantId)),
+            taxIdSet.size === 0
+              ? Promise.resolve([])
+              : db
+                  .select({
+                    externalId: mirroredTaxes.externalId,
+                    name: mirroredTaxes.name,
+                    rate: mirroredTaxes.rate,
+                  })
+                  .from(mirroredTaxes)
+                  .where(
+                    and(
+                      eq(mirroredTaxes.tenantId, tenantId),
+                      inArray(mirroredTaxes.externalId, Array.from(taxIdSet)),
+                    ),
+                  ),
+            modifierIdSet.size === 0
+              ? Promise.resolve([])
+              : db
+                  .select({
+                    externalId: mirroredModifiers.externalId,
+                    name: mirroredModifiers.name,
+                  })
+                  .from(mirroredModifiers)
+                  .where(
+                    and(
+                      eq(mirroredModifiers.tenantId, tenantId),
+                      inArray(
+                        mirroredModifiers.externalId,
+                        Array.from(modifierIdSet),
+                      ),
+                    ),
+                  ),
+            db
+              .select({ count: sql<number>`count(*)::int` })
+              .from(mirroredItems)
+              .where(eq(mirroredItems.tenantId, tenantId)),
+          ]);
 
-          const categories = await db
-            .select({
-              externalId: mirroredCategories.externalId,
-              name: mirroredCategories.name,
-              color: mirroredCategories.color,
-            })
-            .from(mirroredCategories)
-            .where(eq(mirroredCategories.tenantId, tenantId))
-            .limit(50);
+          const variantIds = variants.map((v) => v.externalId);
+          const levels =
+            variantIds.length === 0
+              ? []
+              : await db
+                  .select({
+                    variantExternalId:
+                      mirroredInventoryLevels.variantExternalId,
+                    storeExternalId: mirroredInventoryLevels.storeExternalId,
+                    inStock: mirroredInventoryLevels.inStock,
+                  })
+                  .from(mirroredInventoryLevels)
+                  .where(
+                    and(
+                      eq(mirroredInventoryLevels.tenantId, tenantId),
+                      inArray(
+                        mirroredInventoryLevels.variantExternalId,
+                        variantIds,
+                      ),
+                    ),
+                  );
 
-          const itemCountRow = await db
-            .select({ count: sql<number>`count(*)::int` })
-            .from(mirroredItems)
-            .where(eq(mirroredItems.tenantId, tenantId));
+          const categoryNameById = new Map(
+            categories.map((c) => [c.externalId, c.name ?? c.externalId]),
+          );
+          const storeNameByRef = new Map(
+            storeRows
+              .filter((s) => s.externalRef)
+              .map((s) => [s.externalRef as string, s.name]),
+          );
+          const taxNameById = new Map(
+            taxRows.map((t) => [
+              t.externalId,
+              t.rate != null
+                ? `${t.name ?? t.externalId} (${t.rate}%)`
+                : (t.name ?? t.externalId),
+            ]),
+          );
+          const modifierNameById = new Map(
+            modifierRows.map((m) => [m.externalId, m.name ?? m.externalId]),
+          );
 
-          if (!catalog.length && !orphanVariants.length && !categories.length) {
+          function inventoryFor(variantExternalId: string) {
+            return levels
+              .filter((l) => l.variantExternalId === variantExternalId)
+              .map((l) => ({
+                storeName:
+                  storeNameByRef.get(l.storeExternalId) ?? l.storeExternalId,
+                inStock: l.inStock,
+              }));
+          }
+
+          const products = allItems.map((item) => {
+            const itemVariants = variants.filter(
+              (v) => v.itemExternalId === item.externalId,
+            );
+            const real = isRealVariantSet(itemVariants);
+            const soleDefault = isSoleDefaultVariantSet(itemVariants);
+            const sole = soleDefault ? itemVariants[0] : null;
+            const inventorySource = soleDefault
+              ? sole
+                ? [sole.externalId]
+                : []
+              : itemVariants.map((v) => v.externalId);
+            const inventoryByStore = inventorySource.flatMap((id) =>
+              inventoryFor(id),
+            );
+
+            return {
+              name: item.name,
+              category:
+                (item.categoryExternalId &&
+                  categoryNameById.get(item.categoryExternalId)) ||
+                null,
+              sku: item.sku ?? sole?.sku ?? null,
+              barcode: item.barcode ?? sole?.barcode ?? null,
+              price: item.price ?? sole?.price ?? null,
+              cost: item.cost ?? sole?.cost ?? null,
+              trackStock: item.trackStock,
+              taxes: (item.taxExternalIds ?? [])
+                .map((id) => taxNameById.get(id) ?? id)
+                .filter(Boolean),
+              modifiers: (item.modifierExternalIds ?? [])
+                .map((id) => modifierNameById.get(id) ?? id)
+                .filter(Boolean),
+              inventoryByStore: soleDefault || !real ? inventoryByStore : [],
+              variants: real
+                ? itemVariants.map((v) => ({
+                    name: v.name,
+                    sku: v.sku,
+                    barcode: v.barcode,
+                    price: v.price,
+                    cost: v.cost,
+                    options: [v.option1Value, v.option2Value, v.option3Value]
+                      .filter(Boolean)
+                      .join(" / "),
+                    inventoryByStore: inventoryFor(v.externalId),
+                  }))
+                : [],
+            };
+          });
+
+          if (!products.length) {
             return {
               status: "empty" as const,
               message: "Catálogo vacío en mirror. Ejecuta sync primero.",
@@ -361,11 +626,9 @@ export function createTenantTools(tenantId: string | null) {
             source: "postgres_mirror",
             totals: {
               itemsInMirror: itemCountRow[0]?.count ?? 0,
-              returned: catalog.length,
+              returned: products.length,
             },
-            catalog,
-            orphanVariants,
-            categories,
+            products,
           };
         } catch (err) {
           return {

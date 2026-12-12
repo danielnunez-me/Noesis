@@ -26,6 +26,10 @@ import {
   stores,
 } from "@/lib/db/schema";
 import { resolveDataTenantId } from "@/lib/tenancy/data-tenant";
+import {
+  isRealVariantSet,
+  isSoleDefaultVariantSet,
+} from "@/modules/sync/loyverse-item-shape";
 
 /**
  * Top-level browser resources. Variants + inventory nest under productos
@@ -96,6 +100,15 @@ export async function GET(req: NextRequest) {
         description: mirroredItems.description,
         categoryExternalId: mirroredItems.categoryExternalId,
         trackStock: mirroredItems.trackStock,
+        sku: mirroredItems.sku,
+        barcode: mirroredItems.barcode,
+        price: mirroredItems.price,
+        cost: mirroredItems.cost,
+        option1Name: mirroredItems.option1Name,
+        option2Name: mirroredItems.option2Name,
+        option3Name: mirroredItems.option3Name,
+        taxExternalIds: mirroredItems.taxExternalIds,
+        modifierExternalIds: mirroredItems.modifierExternalIds,
         deletedAt: mirroredItems.deletedAt,
         updatedAt: mirroredItems.updatedAt,
       })
@@ -105,7 +118,11 @@ export async function GET(req: NextRequest) {
           eq(mirroredItems.tenantId, tenantId),
           includeDeleted ? undefined : sql`${mirroredItems.deletedAt} is null`,
           needle
-            ? sql`lower(coalesce(${mirroredItems.name}, '')) like ${needle}`
+            ? sql`(
+                lower(coalesce(${mirroredItems.name}, '')) like ${needle}
+                or lower(coalesce(${mirroredItems.sku}, '')) like ${needle}
+                or lower(coalesce(${mirroredItems.barcode}, '')) like ${needle}
+              )`
             : undefined,
         ),
       )
@@ -113,27 +130,97 @@ export async function GET(req: NextRequest) {
       .limit(limit);
 
     const itemIds = items.map((i) => i.externalId);
-    const variants =
-      itemIds.length === 0
-        ? []
-        : await db
-            .select({
-              id: mirroredVariants.id,
-              externalId: mirroredVariants.externalId,
-              itemExternalId: mirroredVariants.itemExternalId,
-              sku: mirroredVariants.sku,
-              barcode: mirroredVariants.barcode,
-              price: mirroredVariants.price,
-              cost: mirroredVariants.cost,
-              deletedAt: mirroredVariants.deletedAt,
-            })
-            .from(mirroredVariants)
-            .where(
-              and(
-                eq(mirroredVariants.tenantId, tenantId),
-                inArray(mirroredVariants.itemExternalId, itemIds),
+    const categoryIds = Array.from(
+      new Set(
+        items
+          .map((i) => i.categoryExternalId)
+          .filter((id): id is string => Boolean(id)),
+      ),
+    );
+    const taxIdSet = new Set<string>();
+    const modifierIdSet = new Set<string>();
+    for (const item of items) {
+      for (const id of item.taxExternalIds ?? []) taxIdSet.add(id);
+      for (const id of item.modifierExternalIds ?? []) modifierIdSet.add(id);
+    }
+
+    const [variants, categories, storeRows, taxRows, modifierRows] =
+      await Promise.all([
+        itemIds.length === 0
+          ? Promise.resolve([])
+          : db
+              .select({
+                id: mirroredVariants.id,
+                externalId: mirroredVariants.externalId,
+                itemExternalId: mirroredVariants.itemExternalId,
+                name: mirroredVariants.name,
+                sku: mirroredVariants.sku,
+                barcode: mirroredVariants.barcode,
+                price: mirroredVariants.price,
+                cost: mirroredVariants.cost,
+                option1Value: mirroredVariants.option1Value,
+                option2Value: mirroredVariants.option2Value,
+                option3Value: mirroredVariants.option3Value,
+                deletedAt: mirroredVariants.deletedAt,
+              })
+              .from(mirroredVariants)
+              .where(
+                and(
+                  eq(mirroredVariants.tenantId, tenantId),
+                  inArray(mirroredVariants.itemExternalId, itemIds),
+                ),
               ),
-            );
+        categoryIds.length === 0
+          ? Promise.resolve([])
+          : db
+              .select({
+                externalId: mirroredCategories.externalId,
+                name: mirroredCategories.name,
+              })
+              .from(mirroredCategories)
+              .where(
+                and(
+                  eq(mirroredCategories.tenantId, tenantId),
+                  inArray(mirroredCategories.externalId, categoryIds),
+                ),
+              ),
+        db
+          .select({
+            externalRef: stores.externalRef,
+            name: stores.name,
+          })
+          .from(stores)
+          .where(eq(stores.tenantId, tenantId)),
+        taxIdSet.size === 0
+          ? Promise.resolve([])
+          : db
+              .select({
+                externalId: mirroredTaxes.externalId,
+                name: mirroredTaxes.name,
+                rate: mirroredTaxes.rate,
+              })
+              .from(mirroredTaxes)
+              .where(
+                and(
+                  eq(mirroredTaxes.tenantId, tenantId),
+                  inArray(mirroredTaxes.externalId, Array.from(taxIdSet)),
+                ),
+              ),
+        modifierIdSet.size === 0
+          ? Promise.resolve([])
+          : db
+              .select({
+                externalId: mirroredModifiers.externalId,
+                name: mirroredModifiers.name,
+              })
+              .from(mirroredModifiers)
+              .where(
+                and(
+                  eq(mirroredModifiers.tenantId, tenantId),
+                  inArray(mirroredModifiers.externalId, Array.from(modifierIdSet)),
+                ),
+              ),
+      ]);
 
     const variantIds = variants.map((v) => v.externalId);
     const levels =
@@ -153,17 +240,106 @@ export async function GET(req: NextRequest) {
               ),
             );
 
+    const categoryNameById = new Map(
+      categories.map((c) => [c.externalId, c.name ?? c.externalId]),
+    );
+    const storeNameByRef = new Map(
+      storeRows
+        .filter((s) => s.externalRef)
+        .map((s) => [s.externalRef as string, s.name]),
+    );
+    const taxNameById = new Map(
+      taxRows.map((t) => [t.externalId, t.name ?? t.externalId]),
+    );
+    const modifierNameById = new Map(
+      modifierRows.map((m) => [m.externalId, m.name ?? m.externalId]),
+    );
+
+    function mapInventory(
+      variantExternalId: string,
+    ): { storeExternalId: string; storeName: string; inStock: number | null }[] {
+      return levels
+        .filter((l) => l.variantExternalId === variantExternalId)
+        .map((l) => ({
+          storeExternalId: l.storeExternalId,
+          storeName:
+            storeNameByRef.get(l.storeExternalId) ?? l.storeExternalId,
+          inStock: l.inStock,
+        }));
+    }
+
     const rows = items.map((item) => {
       const itemVariants = variants.filter(
         (v) => v.itemExternalId === item.externalId,
       );
+      const real = isRealVariantSet(itemVariants);
+      const soleDefault = isSoleDefaultVariantSet(itemVariants);
+      const inventorySourceIds = soleDefault
+        ? itemVariants[0]
+          ? [itemVariants[0].externalId]
+          : []
+        : itemVariants.map((v) => v.externalId);
+      const inventoryByStore = inventorySourceIds.flatMap((id) =>
+        mapInventory(id),
+      );
+      // Collapse duplicate stores when summing sole-default / multi lines.
+      const inventoryCollapsed = new Map<
+        string,
+        { storeExternalId: string; storeName: string; inStock: number | null }
+      >();
+      for (const inv of inventoryByStore) {
+        const prev = inventoryCollapsed.get(inv.storeExternalId);
+        if (!prev) {
+          inventoryCollapsed.set(inv.storeExternalId, { ...inv });
+        } else if (inv.inStock != null) {
+          prev.inStock = (prev.inStock ?? 0) + inv.inStock;
+        }
+      }
+      const inventory = Array.from(inventoryCollapsed.values());
+      const inventoryLabel =
+        inventory
+          .map((inv) => `${inv.storeName}: ${inv.inStock ?? "—"}`)
+          .join(" · ") || "—";
+
+      const taxNames = (item.taxExternalIds ?? [])
+        .map((id) => taxNameById.get(id) ?? id)
+        .filter(Boolean);
+      const modifierNames = (item.modifierExternalIds ?? [])
+        .map((id) => modifierNameById.get(id) ?? id)
+        .filter(Boolean);
+
+      const nestedVariants = real
+        ? itemVariants.map((v) => ({
+            ...v,
+            inventory: mapInventory(v.externalId),
+          }))
+        : [];
+
       return {
-        ...item,
-        variants: itemVariants.map((v) => ({
-          ...v,
-          inventory: levels.filter((l) => l.variantExternalId === v.externalId),
-        })),
-        variantCount: itemVariants.length,
+        id: item.id,
+        externalId: item.externalId,
+        name: item.name,
+        description: item.description,
+        category:
+          (item.categoryExternalId &&
+            categoryNameById.get(item.categoryExternalId)) ||
+          item.categoryExternalId ||
+          "—",
+        sku: item.sku ?? (soleDefault ? itemVariants[0]?.sku : null) ?? null,
+        barcode:
+          item.barcode ?? (soleDefault ? itemVariants[0]?.barcode : null) ?? null,
+        price: item.price ?? (soleDefault ? itemVariants[0]?.price : null) ?? null,
+        cost: item.cost ?? (soleDefault ? itemVariants[0]?.cost : null) ?? null,
+        trackStock: item.trackStock,
+        inventory: inventoryLabel,
+        taxes: taxNames.length ? taxNames.join(", ") : "—",
+        modifiers: modifierNames.length ? modifierNames.join(", ") : "—",
+        deletedAt: item.deletedAt,
+        updatedAt: item.updatedAt,
+        hasRealVariants: real,
+        variants: nestedVariants,
+        variantCount: nestedVariants.length,
+        inventoryByStore: inventory,
       };
     });
 
