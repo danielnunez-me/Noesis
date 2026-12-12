@@ -207,7 +207,10 @@ export function SettingsTabStrip({
         </button>
       ) : null}
 
-      <div ref={viewportRef} className="min-w-0 flex-1 overflow-hidden">
+      <div
+        ref={viewportRef}
+        className="flex min-w-0 flex-1 justify-center overflow-hidden"
+      >
         <div
           className="overflow-hidden"
           style={
