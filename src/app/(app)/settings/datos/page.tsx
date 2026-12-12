@@ -450,6 +450,7 @@ export default function DatosSettingsPage() {
   function openEdit(row: Record<string, unknown>) {
     setMessage(null);
     setError(null);
+    setColsOpen(false);
     if (editable) {
       setDrawerMode("manual");
       setEditingRow(row);
@@ -480,13 +481,15 @@ export default function DatosSettingsPage() {
   }
 
   useEffect(() => {
-    if (!drawerOpen) return;
+    if (!drawerOpen && !colsOpen) return;
     function onKey(e: KeyboardEvent) {
-      if (e.key === "Escape") closeDrawer();
+      if (e.key !== "Escape") return;
+      if (drawerOpen) closeDrawer();
+      else setColsOpen(false);
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [drawerOpen]);
+  }, [drawerOpen, colsOpen]);
 
   async function onSaveDrawer(e: React.FormEvent) {
     e.preventDefault();
@@ -728,7 +731,7 @@ export default function DatosSettingsPage() {
       {error ? <p className="mt-3 text-sm text-red-700">{error}</p> : null}
 
       <div className="relative mt-4 min-h-0 flex-1 overflow-hidden rounded-lg border border-[var(--border)]">
-        <div className="max-h-[min(70vh,42rem)] overflow-auto overscroll-contain">
+        <div className="max-h-[min(70vh,42rem)] overflow-x-auto overflow-y-auto overscroll-contain">
           {loading ? (
             <p className="p-4 text-sm text-[var(--muted-foreground)]">
               Cargando…
