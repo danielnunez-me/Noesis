@@ -71,8 +71,8 @@ export async function GET(req: NextRequest) {
     "productos") as string;
   const q = req.nextUrl.searchParams.get("q")?.trim().toLowerCase() ?? "";
   const limit = Math.min(
-    100,
-    Math.max(1, Number(req.nextUrl.searchParams.get("limit") ?? 50) || 50),
+    1000,
+    Math.max(1, Number(req.nextUrl.searchParams.get("limit") ?? 200) || 200),
   );
   const includeDeleted =
     req.nextUrl.searchParams.get("includeDeleted") === "1";
