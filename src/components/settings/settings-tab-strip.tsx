@@ -115,12 +115,16 @@ export function SettingsTabStrip({
     return viewportRef.current?.clientWidth ?? 0;
   }, []);
 
-  // Initial measure + when the item list identity/length changes.
+  // Remeasure when the tab set actually changes (ids/labels), not on every
+  // parent render that passes a fresh items array reference.
+  const itemsKey = items.map((i) => `${i.id}:${i.label}`).join("|");
+
   useLayoutEffect(() => {
     const next = refreshWidths();
     setWidths(next);
     pageTo(0, next, availableWidth());
-  }, [items, refreshWidths, pageTo, availableWidth]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- itemsKey captures list content
+  }, [itemsKey, refreshWidths, pageTo, availableWidth]);
 
   // Resize: keep the current page start; never jump to the selected tab.
   useLayoutEffect(() => {
