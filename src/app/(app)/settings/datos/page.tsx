@@ -8,6 +8,7 @@ import {
   ChevronDown,
   ChevronRight,
   Columns3,
+  ListFilter,
   Search,
   X,
 } from "lucide-react";
@@ -17,6 +18,13 @@ import {
   SETTINGS_STICKY_HEADER,
   SETTINGS_SUBTITLE,
 } from "@/components/settings/settings-chrome";
+import {
+  applyDatosFilters,
+  countActiveDatosFilters,
+  DatosFilterDrawer,
+  EMPTY_DATOS_FILTERS,
+  type DatosFilters,
+} from "@/components/settings/datos-filter-drawer";
 import { cn } from "@/lib/utils";
 
 const RESOURCES = [
@@ -276,7 +284,10 @@ function loyverseEditSpec(writable: string | null): {
 export default function DatosSettingsPage() {
   const [resource, setResource] = useState<ResourceId>("productos");
   const [query, setQuery] = useState("");
-  const [quickFilter, setQuickFilter] = useState("all");
+  const [filters, setFilters] = useState<DatosFilters>(EMPTY_DATOS_FILTERS);
+  const [filterDraft, setFilterDraft] =
+    useState<DatosFilters>(EMPTY_DATOS_FILTERS);
+  const [filterOpen, setFilterOpen] = useState(false);
   const [rows, setRows] = useState<ProductRow[]>([]);
   const [editable, setEditable] = useState(false);
   const [writableResource, setWritableResource] = useState<string | null>(
@@ -353,7 +364,9 @@ export default function DatosSettingsPage() {
     setSortDir("asc");
     setColsOpen(false);
     setQuery("");
-    setQuickFilter("all");
+    setFilters(EMPTY_DATOS_FILTERS);
+    setFilterDraft(EMPTY_DATOS_FILTERS);
+    setFilterOpen(false);
   }, [resource]);
 
   useEffect(() => {
@@ -376,8 +389,10 @@ export default function DatosSettingsPage() {
     return visibleCols.filter((c) => allColumns.includes(c));
   }, [visibleCols, allColumns]);
 
+  const activeFilterCount = countActiveDatosFilters(filters, resource);
+
   const filteredSorted = useMemo(() => {
-    let list = rows;
+    let list = applyDatosFilters(rows, filters, resource) as ProductRow[];
     const needle = query.trim().toLowerCase();
     if (needle) {
       list = list.filter((row) =>
@@ -385,35 +400,6 @@ export default function DatosSettingsPage() {
           formatCell(c, row[c]).toLowerCase().includes(needle),
         ),
       );
-    }
-    if (quickFilter === "has_description") {
-      list = list.filter((row) => {
-        const raw = row.description ?? row.Descripcion ?? row.body;
-        return stripHtml(String(raw ?? "")).length > 0;
-      });
-    } else if (quickFilter === "no_description") {
-      list = list.filter((row) => {
-        const raw = row.description ?? row.Descripcion ?? row.body;
-        return stripHtml(String(raw ?? "")).length === 0;
-      });
-    } else if (quickFilter === "track_stock") {
-      list = list.filter((row) => Boolean(row.trackStock));
-    } else if (quickFilter === "no_track_stock") {
-      list = list.filter((row) => row.trackStock === false);
-    } else if (quickFilter === "has_email") {
-      list = list.filter((row) => String(row.email ?? "").trim().length > 0);
-    } else if (quickFilter === "no_email") {
-      list = list.filter((row) => String(row.email ?? "").trim().length === 0);
-    } else if (quickFilter === "has_name") {
-      list = list.filter((row) => {
-        const raw = row.name ?? row.Nombre ?? row.title;
-        return String(raw ?? "").trim().length > 0;
-      });
-    } else if (quickFilter === "no_name") {
-      list = list.filter((row) => {
-        const raw = row.name ?? row.Nombre ?? row.title;
-        return String(raw ?? "").trim().length === 0;
-      });
     }
     if (sortKey) {
       const key = sortKey;
@@ -423,7 +409,7 @@ export default function DatosSettingsPage() {
       });
     }
     return list;
-  }, [rows, query, quickFilter, displayColumns, sortKey, sortDir]);
+  }, [rows, query, filters, resource, displayColumns, sortKey, sortDir]);
 
   const total = filteredSorted.length;
   const pageCount = Math.max(1, Math.ceil(total / pageSize));
@@ -464,12 +450,37 @@ export default function DatosSettingsPage() {
     setEditingRow(null);
   }
 
+  function openFilterDrawer() {
+    setFilterDraft(filters);
+    setColsOpen(false);
+    closeDrawer();
+    setFilterOpen(true);
+  }
+
+  function closeFilterDrawer() {
+    setFilterOpen(false);
+  }
+
+  function applyFilterDrawer() {
+    setFilters(filterDraft);
+    setPage(1);
+    setFilterOpen(false);
+  }
+
+  function clearFilterDrawer() {
+    setFilterDraft(EMPTY_DATOS_FILTERS);
+    setFilters(EMPTY_DATOS_FILTERS);
+    setPage(1);
+    setFilterOpen(false);
+  }
+
   function openCreateManual() {
     setDrawerMode("manual");
     setEditingRow({ id: null });
     setManualTitle("");
     setManualBody("");
     setManualCategory("general");
+    setFilterOpen(false);
     setDrawerOpen(true);
     setMessage(null);
     setError(null);
@@ -479,6 +490,7 @@ export default function DatosSettingsPage() {
     setMessage(null);
     setError(null);
     setColsOpen(false);
+    setFilterOpen(false);
     if (editable) {
       setDrawerMode("manual");
       setEditingRow(row);
@@ -509,15 +521,16 @@ export default function DatosSettingsPage() {
   }
 
   useEffect(() => {
-    if (!drawerOpen && !colsOpen) return;
+    if (!drawerOpen && !colsOpen && !filterOpen) return;
     function onKey(e: KeyboardEvent) {
       if (e.key !== "Escape") return;
-      if (drawerOpen) closeDrawer();
+      if (filterOpen) closeFilterDrawer();
+      else if (drawerOpen) closeDrawer();
       else setColsOpen(false);
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [drawerOpen, colsOpen]);
+  }, [drawerOpen, colsOpen, filterOpen]);
 
   async function onSaveDrawer(e: React.FormEvent) {
     e.preventDefault();
@@ -667,48 +680,23 @@ export default function DatosSettingsPage() {
           />
         </label>
         <div className="flex flex-wrap items-center gap-2">
-          <select
-            value={quickFilter}
-            onChange={(e) => {
-              setQuickFilter(e.target.value);
-              setPage(1);
-            }}
-            className="h-10 rounded-md border border-[var(--border)] bg-transparent px-3 text-sm sm:w-52"
-            aria-label="Filtro rápido"
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-10"
+            aria-expanded={filterOpen}
+            aria-haspopup="dialog"
+            onClick={openFilterDrawer}
           >
-            <option value="all">Todos los registros</option>
-            {resource === "productos" ||
-            resource === "categorias" ||
-            resource === "manuales" ? (
-              <>
-                <option value="has_description">Con descripción</option>
-                <option value="no_description">Sin descripción</option>
-              </>
+            <ListFilter className="size-4" aria-hidden />
+            Filtros
+            {activeFilterCount > 0 ? (
+              <span className="ml-1 inline-flex min-w-5 items-center justify-center rounded-md bg-[var(--foreground)] px-1.5 text-[10px] font-medium text-[var(--background)]">
+                {activeFilterCount}
+              </span>
             ) : null}
-            {resource === "productos" ? (
-              <>
-                <option value="track_stock">Con control de stock</option>
-                <option value="no_track_stock">Sin control de stock</option>
-              </>
-            ) : null}
-            {resource === "clientes" || resource === "empleados" || resource === "proveedores" ? (
-              <>
-                <option value="has_email">Con email</option>
-                <option value="no_email">Sin email</option>
-              </>
-            ) : null}
-            {resource !== "productos" &&
-            resource !== "categorias" &&
-            resource !== "manuales" &&
-            resource !== "clientes" &&
-            resource !== "empleados" &&
-            resource !== "proveedores" ? (
-              <>
-                <option value="has_name">Con nombre</option>
-                <option value="no_name">Sin nombre</option>
-              </>
-            ) : null}
-          </select>
+          </Button>
           <div className="relative">
             <Button
               type="button"
@@ -765,7 +753,7 @@ export default function DatosSettingsPage() {
             </p>
           ) : pageRows.length === 0 ? (
             <p className="p-4 text-sm text-[var(--muted-foreground)]">
-              Sin filas. Ajusta la búsqueda o el filtro.
+              Sin filas. Ajusta la búsqueda o los filtros.
             </p>
           ) : (
             <table className="min-w-full text-left text-sm">
@@ -881,6 +869,19 @@ export default function DatosSettingsPage() {
           </Button>
         </div>
       </div>
+
+      <DatosFilterDrawer
+        open={filterOpen}
+        resource={resource}
+        resourceLabel={
+          RESOURCES.find((r) => r.id === resource)?.label ?? resource
+        }
+        draft={filterDraft}
+        onDraftChange={setFilterDraft}
+        onApply={applyFilterDrawer}
+        onClear={clearFilterDrawer}
+        onClose={closeFilterDrawer}
+      />
 
       {drawerOpen ? (
         <div className="fixed inset-0 z-50 flex justify-end">
