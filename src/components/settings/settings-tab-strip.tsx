@@ -209,7 +209,10 @@ export function SettingsTabStrip({
 
       <div
         ref={viewportRef}
-        className="flex min-w-0 flex-1 justify-center overflow-hidden"
+        className={cn(
+          "flex min-w-0 flex-1 overflow-hidden",
+          showArrows ? "justify-center" : "justify-start",
+        )}
       >
         <div
           className="overflow-hidden"
