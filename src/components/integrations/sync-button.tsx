@@ -3,7 +3,13 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 
-export function SyncButton() {
+export function SyncButton({
+  className,
+  label = "Sync → mirrors (PAT)",
+}: {
+  className?: string;
+  label?: string;
+}) {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
 
@@ -38,9 +44,9 @@ export function SyncButton() {
   }
 
   return (
-    <div className="space-y-2">
+    <div className={className ?? "inline-flex flex-col gap-1"}>
       <Button type="button" variant="secondary" disabled={busy} onClick={onSync}>
-        {busy ? "Sincronizando…" : "Sync → mirrors (PAT)"}
+        {busy ? "Sincronizando…" : label}
       </Button>
       {msg ? (
         <p className="max-w-xl text-xs text-[var(--muted-foreground)]">{msg}</p>

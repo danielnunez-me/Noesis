@@ -41,6 +41,15 @@ export async function GET() {
       ? storedModel.trim()
       : envModel;
 
+  const scopeList = env.loyverse.scopes
+    .split(/\s+/)
+    .map((s) => s.trim())
+    .filter(Boolean);
+  const clientId = env.loyverse.clientId;
+  const clientIdMasked = clientId
+    ? `${clientId.slice(0, 4)}…${clientId.slice(-4)}`
+    : null;
+
   return NextResponse.json({
     categories: [
       { id: "pos", label: "POS" },
@@ -57,6 +66,13 @@ export async function GET() {
         patConfigured: isLoyversePatConfigured(),
         redirectUri: env.loyverse.redirectUri,
         scopes: env.loyverse.scopes,
+        scopeList,
+        clientIdMasked,
+        hasClientSecret: Boolean(env.loyverse.clientSecret),
+        hasPatToken: isLoyversePatConfigured(),
+        authorizeUrl: "https://api.loyverse.com/oauth/authorize",
+        tokenUrl: "https://api.loyverse.com/oauth/token",
+        webhookPath: "/api/webhooks/loyverse",
         /** Connection status is independent of editable display config. */
         connectionPreserved: true,
       },
@@ -67,6 +83,7 @@ export async function GET() {
         configured: isGeminiConfigured(),
         model,
         envModel,
+        hasApiKey: isGeminiConfigured(),
         hasTenantOverride:
           typeof storedModel === "string" && Boolean(storedModel.trim()),
       },
@@ -80,6 +97,24 @@ export async function GET() {
             : "Próximamente: WhatsApp / Telegram. Guarda notas internas sin afectar otras integraciones.",
         connected: false,
       },
+    },
+    catalog: {
+      pos: [
+        { id: "loyverse", name: "Loyverse", available: true },
+        { id: "square", name: "Square", available: false },
+        { id: "shopify_pos", name: "Shopify POS", available: false },
+      ],
+      ai: [
+        { id: "gemini", name: "Google Gemini", available: true },
+        { id: "openai", name: "OpenAI", available: false },
+      ],
+      messaging: [
+        { id: "whatsapp", name: "WhatsApp", available: false },
+        { id: "telegram", name: "Telegram", available: false },
+      ],
+      other: [
+        { id: "webhooks_custom", name: "Webhook personalizado", available: false },
+      ],
     },
     canEdit: sessionHasPermission(session, PERMISSIONS.SETTINGS_MANAGE) ||
       sessionHasPermission(session, PERMISSIONS.POS_CONNECT) ||
