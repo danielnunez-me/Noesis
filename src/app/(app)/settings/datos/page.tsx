@@ -275,8 +275,8 @@ function loyverseEditSpec(writable: string | null): {
 
 export default function DatosSettingsPage() {
   const [resource, setResource] = useState<ResourceId>("productos");
-  const [q, setQ] = useState("");
-  const [qDraft, setQDraft] = useState("");
+  const [query, setQuery] = useState("");
+  const [quickFilter, setQuickFilter] = useState("all");
   const [rows, setRows] = useState<ProductRow[]>([]);
   const [editable, setEditable] = useState(false);
   const [writableResource, setWritableResource] = useState<string | null>(
@@ -286,7 +286,6 @@ export default function DatosSettingsPage() {
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
   const [expanded, setExpanded] = useState<Record<string, boolean>>({});
-  const [syncing, setSyncing] = useState(false);
 
   const [sortKey, setSortKey] = useState<string | null>(null);
   const [sortDir, setSortDir] = useState<SortDir>("asc");
@@ -314,7 +313,6 @@ export default function DatosSettingsPage() {
       resource,
       limit: "1000",
     });
-    if (q.trim()) params.set("q", q.trim());
     const res = await fetch(`/api/settings/datos?${params}`);
     const data = (await res.json()) as {
       rows?: ProductRow[];
@@ -332,7 +330,7 @@ export default function DatosSettingsPage() {
     setWritableResource(data.writableResource ?? null);
     setError(null);
     setLoading(false);
-  }, [resource, q]);
+  }, [resource]);
 
   useEffect(() => {
     void load();
@@ -354,7 +352,8 @@ export default function DatosSettingsPage() {
     setSortKey(null);
     setSortDir("asc");
     setColsOpen(false);
-    setQDraft("");
+    setQuery("");
+    setQuickFilter("all");
   }, [resource]);
 
   useEffect(() => {
@@ -379,13 +378,42 @@ export default function DatosSettingsPage() {
 
   const filteredSorted = useMemo(() => {
     let list = rows;
-    const needle = qDraft.trim().toLowerCase();
+    const needle = query.trim().toLowerCase();
     if (needle) {
       list = list.filter((row) =>
         displayColumns.some((c) =>
           formatCell(c, row[c]).toLowerCase().includes(needle),
         ),
       );
+    }
+    if (quickFilter === "has_description") {
+      list = list.filter((row) => {
+        const raw = row.description ?? row.Descripcion ?? row.body;
+        return stripHtml(String(raw ?? "")).length > 0;
+      });
+    } else if (quickFilter === "no_description") {
+      list = list.filter((row) => {
+        const raw = row.description ?? row.Descripcion ?? row.body;
+        return stripHtml(String(raw ?? "")).length === 0;
+      });
+    } else if (quickFilter === "track_stock") {
+      list = list.filter((row) => Boolean(row.trackStock));
+    } else if (quickFilter === "no_track_stock") {
+      list = list.filter((row) => row.trackStock === false);
+    } else if (quickFilter === "has_email") {
+      list = list.filter((row) => String(row.email ?? "").trim().length > 0);
+    } else if (quickFilter === "no_email") {
+      list = list.filter((row) => String(row.email ?? "").trim().length === 0);
+    } else if (quickFilter === "has_name") {
+      list = list.filter((row) => {
+        const raw = row.name ?? row.Nombre ?? row.title;
+        return String(raw ?? "").trim().length > 0;
+      });
+    } else if (quickFilter === "no_name") {
+      list = list.filter((row) => {
+        const raw = row.name ?? row.Nombre ?? row.title;
+        return String(raw ?? "").trim().length === 0;
+      });
     }
     if (sortKey) {
       const key = sortKey;
@@ -395,7 +423,7 @@ export default function DatosSettingsPage() {
       });
     }
     return list;
-  }, [rows, qDraft, displayColumns, sortKey, sortDir]);
+  }, [rows, query, quickFilter, displayColumns, sortKey, sortDir]);
 
   const total = filteredSorted.length;
   const pageCount = Math.max(1, Math.ceil(total / pageSize));
@@ -553,28 +581,6 @@ export default function DatosSettingsPage() {
     await load();
   }
 
-  async function onSync() {
-    setSyncing(true);
-    setError(null);
-    try {
-      const res = await fetch(
-        "/api/integrations/loyverse/sync?mode=inline&kind=backfill",
-        { method: "POST" },
-      );
-      const data = (await res.json()) as { ok?: boolean; message?: string };
-      if (!res.ok || !data.ok) {
-        setError(data.message ?? "Sync falló");
-      } else {
-        setMessage("Sincronización Loyverse completada.");
-        await load();
-      }
-    } catch {
-      setError("No se pudo sincronizar");
-    } finally {
-      setSyncing(false);
-    }
-  }
-
   async function onSoftDeleteRemote(row: Record<string, unknown>) {
     if (!writableResource) return;
     const externalId = String(row.externalId ?? "");
@@ -625,8 +631,6 @@ export default function DatosSettingsPage() {
               onClick={() => {
                 setResource(r.id);
                 setExpanded({});
-                setQ("");
-                setQDraft("");
                 closeDrawer();
                 setMessage(null);
               }}
@@ -652,33 +656,65 @@ export default function DatosSettingsPage() {
             aria-hidden
           />
           <input
-            value={qDraft}
+            value={query}
             onChange={(e) => {
-              setQDraft(e.target.value);
+              setQuery(e.target.value);
               setPage(1);
             }}
-            placeholder="Filtrar en columnas visibles…"
+            placeholder="Buscar…"
             className="h-10 w-full rounded-md border border-[var(--border)] bg-transparent py-2 pl-9 pr-3 text-sm"
+            aria-label="Buscar en la tabla"
           />
         </label>
         <div className="flex flex-wrap items-center gap-2">
-          <input
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") void load();
+          <select
+            value={quickFilter}
+            onChange={(e) => {
+              setQuickFilter(e.target.value);
+              setPage(1);
             }}
-            placeholder="Buscar en servidor…"
-            className="h-10 min-w-[10rem] rounded-md border border-[var(--border)] bg-transparent px-3 text-sm"
-          />
-          <Button type="button" variant="outline" size="sm" onClick={() => load()}>
-            Buscar
-          </Button>
+            className="h-10 rounded-md border border-[var(--border)] bg-transparent px-3 text-sm sm:w-52"
+            aria-label="Filtro rápido"
+          >
+            <option value="all">Todos los registros</option>
+            {resource === "productos" ||
+            resource === "categorias" ||
+            resource === "manuales" ? (
+              <>
+                <option value="has_description">Con descripción</option>
+                <option value="no_description">Sin descripción</option>
+              </>
+            ) : null}
+            {resource === "productos" ? (
+              <>
+                <option value="track_stock">Con control de stock</option>
+                <option value="no_track_stock">Sin control de stock</option>
+              </>
+            ) : null}
+            {resource === "clientes" || resource === "empleados" || resource === "proveedores" ? (
+              <>
+                <option value="has_email">Con email</option>
+                <option value="no_email">Sin email</option>
+              </>
+            ) : null}
+            {resource !== "productos" &&
+            resource !== "categorias" &&
+            resource !== "manuales" &&
+            resource !== "clientes" &&
+            resource !== "empleados" &&
+            resource !== "proveedores" ? (
+              <>
+                <option value="has_name">Con nombre</option>
+                <option value="no_name">Sin nombre</option>
+              </>
+            ) : null}
+          </select>
           <div className="relative">
             <Button
               type="button"
               variant="outline"
               size="sm"
+              className="h-10"
               aria-expanded={colsOpen}
               onClick={() => setColsOpen((v) => !v)}
             >
@@ -706,17 +742,8 @@ export default function DatosSettingsPage() {
               </div>
             ) : null}
           </div>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            disabled={syncing}
-            onClick={() => void onSync()}
-          >
-            {syncing ? "Sync…" : "Sync Loyverse"}
-          </Button>
           {editable ? (
-            <Button type="button" size="sm" onClick={openCreateManual}>
+            <Button type="button" size="sm" className="h-10" onClick={openCreateManual}>
               Nuevo
             </Button>
           ) : null}
@@ -738,7 +765,7 @@ export default function DatosSettingsPage() {
             </p>
           ) : pageRows.length === 0 ? (
             <p className="p-4 text-sm text-[var(--muted-foreground)]">
-              Sin filas. Ajusta el filtro o ejecuta Sync Loyverse.
+              Sin filas. Ajusta la búsqueda o el filtro.
             </p>
           ) : (
             <table className="min-w-full text-left text-sm">
