@@ -494,8 +494,8 @@ export default function UsuariosPage() {
           Usuarios y roles
         </h1>
         <p className={SETTINGS_SUBTITLE}>
-          Invita o crea cuentas del tenant. Define títulos y permisos por
-          función. Sin registro público.
+          Agrega personas de tu negocio, asígnales un rol y decide qué pueden
+          ver o hacer. Solo quien invites puede entrar; no hay registro abierto.
         </p>
         <nav
           className="mt-3 flex gap-1 overflow-x-auto pb-1"
