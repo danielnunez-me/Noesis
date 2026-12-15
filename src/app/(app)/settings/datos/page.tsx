@@ -296,10 +296,28 @@ function isDescriptionKey(key: string) {
   return key.toLowerCase() === "description" || key.toLowerCase() === "descripcion";
 }
 
+function isDateKey(key: string) {
+  const k = key.toLowerCase();
+  return (
+    k.endsWith("at") ||
+    k.endsWith("date") ||
+    k === "firstvisit" ||
+    k === "lastvisit" ||
+    k === "openedat" ||
+    k === "closedat"
+  );
+}
+
 function formatCell(key: string, v: unknown): string {
   if (v == null) return "—";
   if (typeof v === "boolean") return v ? "Sí" : "No";
   if (typeof v === "object") {
+    if (v instanceof Date && !Number.isNaN(v.getTime())) {
+      return v.toLocaleString("es-VE", {
+        dateStyle: "short",
+        timeStyle: "short",
+      });
+    }
     try {
       return JSON.stringify(v);
     } catch {
@@ -308,6 +326,15 @@ function formatCell(key: string, v: unknown): string {
   }
   const raw = String(v);
   if (isDescriptionKey(key)) return stripHtml(raw) || "—";
+  if (isDateKey(key) && /^\d{4}-\d{2}-\d{2}T/.test(raw)) {
+    const d = new Date(raw);
+    if (!Number.isNaN(d.getTime())) {
+      return d.toLocaleString("es-VE", {
+        dateStyle: "short",
+        timeStyle: "short",
+      });
+    }
+  }
   return raw;
 }
 

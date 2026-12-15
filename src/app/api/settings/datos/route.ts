@@ -737,20 +737,29 @@ export async function GET(req: NextRequest) {
       paymentTypeRows.map((p) => [p.externalId, p.name ?? p.externalId]),
     );
     const rows = shiftRows.map((s) => {
-      const payments = Array.isArray(s.payments) ? s.payments : [];
-      const cashMovements = Array.isArray(s.cashMovements)
+      const paymentsRaw = Array.isArray(s.payments) ? s.payments : [];
+      const cashMovementsRaw = Array.isArray(s.cashMovements)
         ? s.cashMovements
         : [];
       const taxes = Array.isArray(s.taxes) ? s.taxes : [];
+      const payments = paymentsRaw.map((p) => {
+        const typeId =
+          typeof p.payment_type_id === "string" ? p.payment_type_id : "";
+        const name =
+          (typeId && paymentNameById.get(typeId)) || typeId || "Pago";
+        return { ...p, payment_type_name: name };
+      });
+      const cashMovements = cashMovementsRaw.map((m) => {
+        const empId =
+          typeof m.employee_id === "string" ? m.employee_id : "";
+        const empName =
+          (empId && employeeNameById.get(empId)) || empId || null;
+        return empName ? { ...m, employee_name: empName } : { ...m };
+      });
       const paymentsLabel = payments.length
         ? payments
             .map((p) => {
-              const typeId =
-                typeof p.payment_type_id === "string"
-                  ? p.payment_type_id
-                  : "";
-              const name =
-                (typeId && paymentNameById.get(typeId)) || typeId || "Pago";
+              const name = String(p.payment_type_name ?? "Pago");
               const amount =
                 p.money_amount != null ? String(p.money_amount) : "—";
               return `${name}: ${amount}`;

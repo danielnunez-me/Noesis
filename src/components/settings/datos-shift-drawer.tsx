@@ -157,7 +157,11 @@ export function DatosShiftDrawer(props: {
                     >
                       <div className="flex justify-between gap-2">
                         <span className="truncate text-[var(--muted-foreground)]">
-                          {String(item.payment_type_id ?? "tipo")}
+                          {String(
+                            item.payment_type_name ??
+                              item.payment_type_id ??
+                              "Pago",
+                          )}
                         </span>
                         <span className="font-medium">{money(item.money_amount)}</span>
                       </div>
@@ -197,7 +201,14 @@ export function DatosShiftDrawer(props: {
                         </p>
                       ) : null}
                       <p className="mt-1 text-[11px] text-[var(--muted-foreground)]">
-                        {when(item.created_at)}
+                        {[
+                          item.employee_name
+                            ? String(item.employee_name)
+                            : null,
+                          when(item.created_at),
+                        ]
+                          .filter(Boolean)
+                          .join(" · ")}
                       </p>
                     </li>
                   );
