@@ -128,7 +128,21 @@ const CLIENTES_COL_ORDER = [
   "id",
 ];
 
-const COLS_STORAGE_PREFIX = "noesis-datos-cols:v1:";
+const COLS_STORAGE_PREFIX = "noesis-datos-cols:v2:";
+
+/** Default visible columns when storage is empty / stale. */
+const CLIENTES_DEFAULT_VISIBLE = [
+  "name",
+  "customerCode",
+  "email",
+  "phoneNumber",
+  "totalPoints",
+  "totalVisits",
+  "totalSpent",
+  "city",
+  "note",
+  "lastVisit",
+];
 
 function stripHtml(input: string): string {
   return input
@@ -198,19 +212,36 @@ function compareValues(a: unknown, b: unknown): number {
   return as.localeCompare(bs, "es", { numeric: true, sensitivity: "base" });
 }
 
+function defaultVisibleCols(resource: ResourceId, all: string[]): string[] {
+  if (resource === "clientes") {
+    const preferred = CLIENTES_DEFAULT_VISIBLE.filter((k) => all.includes(k));
+    return preferred.length ? preferred : all;
+  }
+  return all;
+}
+
 function readVisibleCols(resource: ResourceId, all: string[]): string[] {
-  if (typeof window === "undefined") return all;
+  const fallback = defaultVisibleCols(resource, all);
+  if (typeof window === "undefined") return fallback;
   try {
     const raw = window.localStorage.getItem(`${COLS_STORAGE_PREFIX}${resource}`);
-    if (!raw) return all;
+    if (!raw) return fallback;
     const parsed = JSON.parse(raw) as unknown;
-    if (!Array.isArray(parsed)) return all;
+    if (!Array.isArray(parsed)) return fallback;
     const allowed = parsed.filter(
       (k): k is string => typeof k === "string" && all.includes(k),
     );
-    return allowed.length ? allowed : all;
+    // Stale prefs (pre-enrichment) missing points → use clientes defaults.
+    if (
+      resource === "clientes" &&
+      all.includes("totalPoints") &&
+      !allowed.includes("totalPoints")
+    ) {
+      return fallback;
+    }
+    return allowed.length ? allowed : fallback;
   } catch {
-    return all;
+    return fallback;
   }
 }
 
@@ -325,15 +356,16 @@ export default function DatosSettingsPage() {
     setFilters(EMPTY_DATOS_FILTERS);
     setFilterDraft(EMPTY_DATOS_FILTERS);
     setFilterOpen(false);
+    setVisibleCols([]);
   }, [resource]);
 
   useEffect(() => {
     if (!allColumns.length) return;
     setVisibleCols((prev) => {
-      // First load for this tab / after schema change: hydrate from storage.
+      // Hydrate from storage per resource (reset on tab change via empty prev).
       if (!prev.length) return readVisibleCols(resource, allColumns);
       const kept = prev.filter((c) => allColumns.includes(c));
-      return kept.length ? kept : allColumns;
+      return kept.length ? kept : readVisibleCols(resource, allColumns);
     });
   }, [resource, allColumns]);
 
