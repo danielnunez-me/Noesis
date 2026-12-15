@@ -120,7 +120,7 @@ export default function PresetsSettingsPage() {
             <select
               value={agent}
               onChange={(e) => onSelectAgent(e.target.value)}
-              className="mt-1 w-full rounded-md border border-[var(--border)] bg-transparent px-3 py-2"
+              className="mt-1 w-full rounded-md border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-[var(--foreground)]"
             >
               {presets.map((p) => (
                 <option key={p.agent} value={p.agent}>

@@ -937,7 +937,7 @@ export default function DatosSettingsPage() {
                 setPageSize(Number(e.target.value) as (typeof PAGE_SIZES)[number]);
                 setPage(1);
               }}
-              className="h-8 rounded-md border border-[var(--border)] bg-transparent px-2 text-sm text-[var(--foreground)]"
+              className="h-8 rounded-md border border-[var(--border)] bg-[var(--background)] px-2 text-sm text-[var(--foreground)]"
             >
               {PAGE_SIZES.map((n) => (
                 <option key={n} value={n}>
@@ -1029,7 +1029,7 @@ export default function DatosSettingsPage() {
                   <select
                     value={manualCategory}
                     onChange={(e) => setManualCategory(e.target.value)}
-                    className="mt-1 w-full rounded-md border border-[var(--border)] bg-transparent px-3 py-2"
+                    className="mt-1 w-full rounded-md border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-[var(--foreground)]"
                   >
                     <option value="general">General</option>
                     <option value="gastos">Gastos</option>

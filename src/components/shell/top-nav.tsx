@@ -3,7 +3,15 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useId, useRef, useState } from "react";
-import { Bell, ChevronDown, Menu, Moon, Sun, X } from "lucide-react";
+import {
+  Bell,
+  ChevronDown,
+  Menu,
+  Monitor,
+  Moon,
+  Sun,
+  X,
+} from "lucide-react";
 import { useTheme } from "@/components/theme/theme-provider";
 import {
   APP_NAV,
@@ -279,9 +287,13 @@ function NotificationsButton({
 }
 
 function ThemeToggleButton({ className }: { className?: string }) {
-  const { theme, toggleTheme } = useTheme();
+  const { preference, theme, toggleTheme } = useTheme();
   const themeLabel =
-    theme === "dark" ? "Cambiar a modo claro" : "Cambiar a modo oscuro";
+    preference === "system"
+      ? `Tema del sistema (${theme === "dark" ? "oscuro" : "claro"}) — clic para modo claro`
+      : preference === "light"
+        ? "Modo claro — clic para modo oscuro"
+        : "Modo oscuro — clic para seguir el sistema";
   return (
     <button
       type="button"
@@ -290,7 +302,9 @@ function ThemeToggleButton({ className }: { className?: string }) {
       aria-label={themeLabel}
       title={themeLabel}
     >
-      {theme === "dark" ? (
+      {preference === "system" ? (
+        <Monitor className="size-4" aria-hidden />
+      ) : theme === "dark" ? (
         <Sun className="size-4" aria-hidden />
       ) : (
         <Moon className="size-4" aria-hidden />

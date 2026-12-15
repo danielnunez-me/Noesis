@@ -1,6 +1,6 @@
 @import "tailwindcss";
 
-/* Class-based dark mode (html.dark from theme toggle), not prefers-color-scheme. */
+/* Class-based dark mode (html.dark). Preference may be system / light / dark. */
 @custom-variant dark (&:where(.dark, .dark *));
 
 :root {
@@ -58,6 +58,22 @@ body {
     var(--background);
   color: var(--foreground);
   font-family: var(--font-sans), ui-sans-serif, system-ui, sans-serif;
+}
+
+/*
+ * Native <select>/<option> often ignore transparent backgrounds and keep a
+ * light OS popup with dark text (or gray-on-dark) in class-based dark mode.
+ */
+select {
+  color: var(--foreground);
+  background-color: var(--background);
+  color-scheme: inherit;
+}
+
+select option,
+select optgroup {
+  color: var(--foreground);
+  background-color: var(--background);
 }
 
 @media (prefers-reduced-motion: no-preference) {

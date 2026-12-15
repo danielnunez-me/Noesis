@@ -142,7 +142,7 @@ function FieldInputs({
               onChange={(e) =>
                 setDraft({ ...draft, [f.key]: e.target.value })
               }
-              className="mt-1 w-full rounded-md border border-[var(--border)] bg-transparent px-3 py-2"
+              className="mt-1 w-full rounded-md border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-[var(--foreground)]"
             >
               {(optionOverrides?.[f.key] ?? f.options ?? []).map((o) => (
                 <option key={o.value || "__empty"} value={o.value}>

@@ -548,7 +548,7 @@ export default function UsuariosPage() {
             <select
               value={roleFilter}
               onChange={(e) => setRoleFilter(e.target.value)}
-              className="h-10 rounded-md border border-[var(--border)] bg-transparent px-3 text-sm sm:w-48"
+              className="h-10 rounded-md border border-[var(--border)] bg-[var(--background)] px-3 text-sm text-[var(--foreground)] sm:w-48"
               aria-label="Filtrar por rol"
             >
               <option value="all">Todos los roles</option>
