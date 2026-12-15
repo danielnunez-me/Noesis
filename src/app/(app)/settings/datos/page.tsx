@@ -101,6 +101,8 @@ const HIDDEN_KEYS = new Set([
   "taxes",
   "payments",
   "cashMovements",
+  // Alias of `pagos` — keep one column only.
+  "paymentsLabel",
 ]);
 
 const PRODUCTOS_COL_ORDER = [
@@ -195,12 +197,14 @@ const TURNOS_COL_ORDER = [
   "paidOut",
   "expectedCash",
   "actualCash",
+  "descuadre",
   "grossSales",
   "refunds",
   "discounts",
   "netSales",
   "tip",
   "surcharge",
+  "pagos",
   "paymentsLabel",
   "cashMovementsCount",
   "taxesCount",
@@ -209,8 +213,8 @@ const TURNOS_COL_ORDER = [
   "id",
 ];
 
-/** Per-resource key: noesis-datos-cols:v3:<resourceId> */
-const COLS_STORAGE_PREFIX = "noesis-datos-cols:v3:";
+/** Per-resource key: noesis-datos-cols:v4:<resourceId> (v4 = turnos pagos/descuadre). */
+const COLS_STORAGE_PREFIX = "noesis-datos-cols:v4:";
 
 /** Default visible columns when storage is empty / stale. */
 const CLIENTES_DEFAULT_VISIBLE = [
@@ -256,6 +260,8 @@ const TURNOS_DEFAULT_VISIBLE = [
   "netSales",
   "expectedCash",
   "actualCash",
+  "descuadre",
+  "pagos",
 ];
 
 function stripHtml(input: string): string {
@@ -323,6 +329,16 @@ function formatCell(key: string, v: unknown): string {
     } catch {
       return String(v);
     }
+  }
+  if (key === "descuadre") {
+    const n = typeof v === "number" ? v : Number(String(v));
+    if (!Number.isFinite(n)) return "—";
+    if (n === 0) return "0";
+    const abs = Math.abs(n).toLocaleString("es", {
+      minimumFractionDigits: 0,
+      maximumFractionDigits: 4,
+    });
+    return n > 0 ? `+${abs}` : `−${abs}`;
   }
   const raw = String(v);
   if (isDescriptionKey(key)) return stripHtml(raw) || "—";

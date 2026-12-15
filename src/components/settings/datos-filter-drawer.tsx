@@ -53,6 +53,8 @@ export type DatosFilters = {
   maxNetSales: string;
   minActualCash: string;
   maxActualCash: string;
+  /** Turnos: actual cash ≠ expected cash. */
+  hasDescuadre: TriState;
   /** When true, Datos API includes soft-deleted rows (visual cue in table). */
   showDeleted: boolean;
 };
@@ -101,6 +103,7 @@ export const EMPTY_DATOS_FILTERS: DatosFilters = {
   maxNetSales: "",
   minActualCash: "",
   maxActualCash: "",
+  hasDescuadre: "any",
   showDeleted: false,
 };
 
@@ -429,6 +432,7 @@ function relevantKeys(resource: ResourceId): (keyof DatosFilters)[] {
         "maxNetSales",
         "minActualCash",
         "maxActualCash",
+        "hasDescuadre",
       ];
     default:
       return ["hasName"];
@@ -667,6 +671,9 @@ export function applyDatosFilters(
       const maxCash = numOf(filters.maxActualCash);
       if (minCash != null && (cash == null || cash < minCash)) return false;
       if (maxCash != null && (cash == null || cash > maxCash)) return false;
+      const descuadre = numOf(row.descuadre);
+      const hasDiff = descuadre != null && descuadre !== 0;
+      if (!matchesTri(hasDiff, filters.hasDescuadre)) return false;
     }
 
     return true;
@@ -1257,6 +1264,13 @@ export function DatosFilterDrawer(props: {
                   onChange={(v) => set("maxActualCash", v)}
                 />
               </div>
+              <TriField
+                label="Descuadre de caja"
+                value={draft.hasDescuadre}
+                onChange={(v) => set("hasDescuadre", v)}
+                yesLabel="Con descuadre"
+                noLabel="Cuadrado"
+              />
             </Section>
           )}
         </div>

@@ -32,6 +32,32 @@ function text(v: unknown): string {
   return String(v);
 }
 
+/** actual − expected; Spanish label for drawer. */
+function descuadreLabel(
+  descuadre: unknown,
+  actual: unknown,
+  expected: unknown,
+): string {
+  let diff: number | null =
+    typeof descuadre === "number" && Number.isFinite(descuadre)
+      ? descuadre
+      : descuadre != null && descuadre !== ""
+        ? Number(String(descuadre))
+        : null;
+  if (diff == null || !Number.isFinite(diff)) {
+    const a = actual == null || actual === "" ? null : Number(String(actual));
+    const e =
+      expected == null || expected === "" ? null : Number(String(expected));
+    if (a == null || e == null || !Number.isFinite(a) || !Number.isFinite(e)) {
+      return "—";
+    }
+    diff = Number((a - e).toFixed(4));
+  }
+  if (diff === 0) return "Cuadrado (0)";
+  const abs = money(Math.abs(diff));
+  return diff > 0 ? `Sobra ${abs}` : `Falta ${abs}`;
+}
+
 function Field({
   label,
   value,
@@ -129,6 +155,10 @@ export function DatosShiftDrawer(props: {
             <Field label="Salidas (paid out)" value={money(row.paidOut)} />
             <Field label="Efectivo esperado" value={money(row.expectedCash)} />
             <Field label="Efectivo real" value={money(row.actualCash)} />
+            <Field
+              label="Descuadre"
+              value={descuadreLabel(row.descuadre, row.actualCash, row.expectedCash)}
+            />
           </Section>
 
           <Section title="Ventas">
@@ -157,11 +187,7 @@ export function DatosShiftDrawer(props: {
                     >
                       <div className="flex justify-between gap-2">
                         <span className="truncate text-[var(--muted-foreground)]">
-                          {String(
-                            item.payment_type_name ??
-                              item.payment_type_id ??
-                              "Pago",
-                          )}
+                          {String(item.payment_type_name ?? "Pago desconocido")}
                         </span>
                         <span className="font-medium">{money(item.money_amount)}</span>
                       </div>
@@ -191,7 +217,7 @@ export function DatosShiftDrawer(props: {
                     >
                       <div className="flex justify-between gap-2">
                         <span className="font-medium">
-                          {String(item.type ?? "—")}
+                          {String(item.typeLabel ?? item.type ?? "—")}
                         </span>
                         <span>{money(item.money_amount)}</span>
                       </div>

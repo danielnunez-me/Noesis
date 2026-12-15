@@ -746,28 +746,58 @@ export async function GET(req: NextRequest) {
         const typeId =
           typeof p.payment_type_id === "string" ? p.payment_type_id : "";
         const name =
-          (typeId && paymentNameById.get(typeId)) || typeId || "Pago";
-        return { ...p, payment_type_name: name };
+          (typeId && paymentNameById.get(typeId)) || "Pago desconocido";
+        // Never expose raw payment_type_id in UI rows — titles only.
+        return {
+          payment_type_name: name,
+          money_amount: p.money_amount ?? null,
+        };
       });
       const cashMovements: Record<string, unknown>[] = cashMovementsRaw.map(
         (m) => {
           const empId =
             typeof m.employee_id === "string" ? m.employee_id : "";
           const empName =
-            (empId && employeeNameById.get(empId)) || empId || null;
-          return empName ? { ...m, employee_name: empName } : { ...m };
+            (empId && employeeNameById.get(empId)) || null;
+          const typeRaw =
+            typeof m.type === "string" ? m.type.toUpperCase() : "";
+          const typeLabel =
+            typeRaw === "PAY_IN"
+              ? "Entrada"
+              : typeRaw === "PAY_OUT"
+                ? "Salida"
+                : typeRaw || "—";
+          return {
+            type: typeRaw || null,
+            typeLabel,
+            money_amount: m.money_amount ?? null,
+            comment: m.comment ?? null,
+            created_at: m.created_at ?? null,
+            employee_name: empName,
+          };
         },
       );
-      const paymentsLabel = payments.length
+      const pagos = payments.length
         ? payments
             .map((p) => {
-              const name = String(p.payment_type_name ?? "Pago");
+              const name = String(p.payment_type_name ?? "Pago desconocido");
               const amount =
                 p.money_amount != null ? String(p.money_amount) : "—";
               return `${name}: ${amount}`;
             })
             .join(" · ")
         : "—";
+      const toNum = (v: unknown): number | null => {
+        if (v == null || v === "") return null;
+        const n = typeof v === "number" ? v : Number(String(v));
+        return Number.isFinite(n) ? n : null;
+      };
+      const expectedN = toNum(s.expectedCash);
+      const actualN = toNum(s.actualCash);
+      const descuadre =
+        expectedN != null && actualN != null
+          ? Number((actualN - expectedN).toFixed(4))
+          : null;
       const openedById =
         s.openedByEmployeeExternalId ?? s.employeeExternalId ?? null;
       const closedById = s.closedByEmployeeExternalId ?? null;
@@ -796,16 +826,20 @@ export async function GET(req: NextRequest) {
         paidOut: s.paidOut,
         expectedCash: s.expectedCash,
         actualCash: s.actualCash,
+        /** actual − expected; 0 = cuadrado; null if either cash field missing. */
+        descuadre,
         grossSales: s.grossSales,
         refunds: s.refunds,
         discounts: s.discounts,
         netSales: s.netSales,
         tip: s.tip,
         surcharge: s.surcharge,
-        paymentsLabel,
+        pagos,
+        /** @deprecated alias kept for old column prefs */
+        paymentsLabel: pagos,
         cashMovementsCount: cashMovements.length,
         taxesCount: taxes.length,
-        // Nested official arrays for read-only detail drawer.
+        // Nested official arrays for read-only detail drawer (names only).
         taxes,
         payments,
         cashMovements,
