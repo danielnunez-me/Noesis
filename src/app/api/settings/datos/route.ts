@@ -18,6 +18,7 @@ import {
   mirroredModifiers,
   mirroredPaymentTypes,
   mirroredPosDevices,
+  mirroredReceiptLines,
   mirroredReceipts,
   mirroredShifts,
   mirroredSuppliers,
@@ -860,24 +861,171 @@ export async function GET(req: NextRequest) {
     });
   }
   if (resource === "recibos") {
-    const rows = await db
-      .select({
-        id: mirroredReceipts.id,
-        externalId: mirroredReceipts.externalId,
-        receiptNumber: mirroredReceipts.receiptNumber,
-        storeExternalId: mirroredReceipts.storeExternalId,
-        totalMoney: mirroredReceipts.totalMoney,
-        receiptDate: mirroredReceipts.receiptDate,
-      })
-      .from(mirroredReceipts)
-      .where(eq(mirroredReceipts.tenantId, tenantId))
-      .orderBy(desc(mirroredReceipts.receiptDate))
-      .limit(limit);
+    const [receiptRows, storeRows, employeeRows, customerRows, posRows] =
+      await Promise.all([
+        db
+          .select()
+          .from(mirroredReceipts)
+          .where(eq(mirroredReceipts.tenantId, tenantId))
+          .orderBy(desc(mirroredReceipts.receiptDate))
+          .limit(limit),
+        db
+          .select({
+            name: stores.name,
+            externalRef: stores.externalRef,
+          })
+          .from(stores)
+          .where(eq(stores.tenantId, tenantId)),
+        db
+          .select({
+            name: mirroredEmployees.name,
+            externalId: mirroredEmployees.externalId,
+          })
+          .from(mirroredEmployees)
+          .where(eq(mirroredEmployees.tenantId, tenantId)),
+        db
+          .select({
+            name: mirroredCustomers.name,
+            externalId: mirroredCustomers.externalId,
+          })
+          .from(mirroredCustomers)
+          .where(eq(mirroredCustomers.tenantId, tenantId)),
+        db
+          .select({
+            name: mirroredPosDevices.name,
+            externalId: mirroredPosDevices.externalId,
+          })
+          .from(mirroredPosDevices)
+          .where(eq(mirroredPosDevices.tenantId, tenantId)),
+      ]);
+    const receiptIds = receiptRows.map((r) => r.id);
+    const lineRows =
+      receiptIds.length === 0
+        ? []
+        : await db
+            .select()
+            .from(mirroredReceiptLines)
+            .where(
+              and(
+                eq(mirroredReceiptLines.tenantId, tenantId),
+                inArray(mirroredReceiptLines.receiptId, receiptIds),
+              ),
+            );
+    const storeNameByRef = new Map(
+      storeRows
+        .filter((s) => s.externalRef)
+        .map((s) => [s.externalRef as string, s.name ?? s.externalRef!]),
+    );
+    const employeeNameById = new Map(
+      employeeRows.map((e) => [e.externalId, e.name ?? e.externalId]),
+    );
+    const customerNameById = new Map(
+      customerRows.map((c) => [c.externalId, c.name ?? c.externalId]),
+    );
+    const posNameById = new Map(
+      posRows.map((p) => [p.externalId, p.name ?? p.externalId]),
+    );
+    const linesByReceipt = new Map<string, typeof lineRows>();
+    for (const line of lineRows) {
+      const list = linesByReceipt.get(line.receiptId) ?? [];
+      list.push(line);
+      linesByReceipt.set(line.receiptId, list);
+    }
+    const rows = receiptRows.map((r) => {
+      const paymentsRaw = Array.isArray(r.payments) ? r.payments : [];
+      const payments: Record<string, unknown>[] = paymentsRaw.map((p) => {
+        const name =
+          (typeof p.name === "string" && p.name.trim()) ||
+          "Pago desconocido";
+        return {
+          payment_type_name: name,
+          type: typeof p.type === "string" ? p.type : null,
+          money_amount: p.money_amount ?? null,
+          paid_at: p.paid_at ?? null,
+        };
+      });
+      const pagos = payments.length
+        ? payments
+            .map((p) => {
+              const name = String(p.payment_type_name ?? "Pago");
+              const amount =
+                p.money_amount != null ? String(p.money_amount) : "—";
+              return `${name}: ${amount}`;
+            })
+            .join(" · ")
+        : "—";
+      const tipoRaw = (r.receiptType ?? "").toUpperCase();
+      const tipo =
+        tipoRaw === "REFUND"
+          ? "Reembolso"
+          : tipoRaw === "SALE"
+            ? "Venta"
+            : r.receiptType || "—";
+      const lines = (linesByReceipt.get(r.id) ?? []).map((l) => ({
+        id: l.id,
+        name: l.name,
+        sku: l.sku,
+        quantity: l.quantity,
+        price: l.price,
+        externalItemId: l.externalItemId,
+        externalVariantId: l.externalVariantId,
+      }));
+      return {
+        id: r.id,
+        externalId: r.externalId,
+        receiptNumber: r.receiptNumber,
+        note: r.note,
+        receiptType: r.receiptType,
+        tipo,
+        refundFor: r.refundFor,
+        orderName: r.orderName,
+        store: r.storeExternalId
+          ? (storeNameByRef.get(r.storeExternalId) ?? r.storeExternalId)
+          : null,
+        customer: r.customerExternalId
+          ? (customerNameById.get(r.customerExternalId) ??
+            r.customerExternalId)
+          : null,
+        employee: r.employeeExternalId
+          ? (employeeNameById.get(r.employeeExternalId) ??
+            r.employeeExternalId)
+          : null,
+        posDevice: r.posDeviceExternalId
+          ? (posNameById.get(r.posDeviceExternalId) ?? r.posDeviceExternalId)
+          : null,
+        source: r.source,
+        diningOption: r.diningOption,
+        totalMoney: r.totalMoney,
+        totalTax: r.totalTax,
+        totalDiscount: r.totalDiscount,
+        tip: r.tip,
+        surcharge: r.surcharge,
+        pointsEarned: r.pointsEarned,
+        pointsDeducted: r.pointsDeducted,
+        pointsBalance: r.pointsBalance,
+        receiptDate: r.receiptDate,
+        cancelledAt: r.cancelledAt,
+        pagos,
+        lineCount: lines.length,
+        payments,
+        totalDiscounts: Array.isArray(r.totalDiscounts)
+          ? r.totalDiscounts
+          : [],
+        totalTaxes: Array.isArray(r.totalTaxes) ? r.totalTaxes : [],
+        lineItems: lines,
+        storeExternalId: r.storeExternalId,
+        customerExternalId: r.customerExternalId,
+        employeeExternalId: r.employeeExternalId,
+        posDeviceExternalId: r.posDeviceExternalId,
+        updatedAt: r.updatedAt,
+      };
+    });
     return NextResponse.json({
       tenantId,
       resource,
       editable: false,
       writableResource: null,
+      viewOnly: true,
       rows,
     });
   }

@@ -58,6 +58,14 @@ export type DatosFilters = {
   /** Turnos / Recibos: inclusive date range (YYYY-MM-DD). */
   dateFrom: string;
   dateTo: string;
+  /** Recibos: SALE / REFUND. */
+  receiptType: string;
+  /** Recibos: has associated customer. */
+  hasReceiptCustomer: TriState;
+  /** Recibos: total_discount > 0. */
+  hasReceiptDiscount: TriState;
+  /** Recibos: resolved store name. */
+  receiptStoreName: string;
   /** When true, Datos API includes soft-deleted rows (visual cue in table). */
   showDeleted: boolean;
 };
@@ -109,6 +117,10 @@ export const EMPTY_DATOS_FILTERS: DatosFilters = {
   hasDescuadre: "any",
   dateFrom: "",
   dateTo: "",
+  receiptType: "",
+  hasReceiptCustomer: "any",
+  hasReceiptDiscount: "any",
+  receiptStoreName: "",
   showDeleted: false,
 };
 
@@ -366,6 +378,13 @@ export function collectTurnosFilterOptions(
   };
 }
 
+/** Store names from recibos enriched `store` label. */
+export function collectRecibosFilterOptions(
+  rows: Record<string, unknown>[],
+): DatosFilterOptions {
+  return collectTurnosFilterOptions(rows);
+}
+
 export function countActiveDatosFilters(
   filters: DatosFilters,
   resource: ResourceId,
@@ -444,7 +463,16 @@ function relevantKeys(resource: ResourceId): (keyof DatosFilters)[] {
         "discountStoreName",
       ];
     case "recibos":
-      return ["dateFrom", "dateTo", "minTotal", "maxTotal"];
+      return [
+        "dateFrom",
+        "dateTo",
+        "receiptType",
+        "receiptStoreName",
+        "hasReceiptCustomer",
+        "hasReceiptDiscount",
+        "minTotal",
+        "maxTotal",
+      ];
     case "manuales":
       return ["hasName", "hasDescription", "manualCategory"];
     case "modificadores":
@@ -688,6 +716,31 @@ export function applyDatosFilters(
     if (resource === "recibos") {
       if (
         !matchesDateRange(row.receiptDate, filters.dateFrom, filters.dateTo)
+      ) {
+        return false;
+      }
+      if (filters.receiptType) {
+        if (String(row.receiptType ?? "") !== filters.receiptType) return false;
+      }
+      if (filters.receiptStoreName) {
+        if (textOf(row, ["store"]).trim() !== filters.receiptStoreName) {
+          return false;
+        }
+      }
+      if (
+        !matchesTri(
+          Boolean(textOf(row, ["customer"]).trim()),
+          filters.hasReceiptCustomer,
+        )
+      ) {
+        return false;
+      }
+      const disc = numOf(row.totalDiscount);
+      if (
+        !matchesTri(
+          disc != null && disc > 0,
+          filters.hasReceiptDiscount,
+        )
       ) {
         return false;
       }
@@ -1291,6 +1344,38 @@ export function DatosFilterDrawer(props: {
                 <p className="text-[11px] text-[var(--muted-foreground)]">
                   Según la fecha del recibo.
                 </p>
+              </Section>
+              <Section title="Recibo">
+                <SelectField
+                  label="Tipo"
+                  value={draft.receiptType}
+                  onChange={(v) => set("receiptType", v)}
+                  options={[
+                    { value: "", label: "Cualquiera" },
+                    { value: "SALE", label: "Venta" },
+                    { value: "REFUND", label: "Reembolso" },
+                  ]}
+                />
+                <SelectField
+                  label="Tienda"
+                  value={draft.receiptStoreName}
+                  onChange={(v) => set("receiptStoreName", v)}
+                  options={storeOptions}
+                />
+                <TriField
+                  label="Cliente"
+                  value={draft.hasReceiptCustomer}
+                  onChange={(v) => set("hasReceiptCustomer", v)}
+                  yesLabel="Con cliente"
+                  noLabel="Sin cliente"
+                />
+                <TriField
+                  label="Descuento"
+                  value={draft.hasReceiptDiscount}
+                  onChange={(v) => set("hasReceiptDiscount", v)}
+                  yesLabel="Con descuento"
+                  noLabel="Sin descuento"
+                />
               </Section>
               <Section title="Importe">
                 <div className="grid grid-cols-2 gap-3">

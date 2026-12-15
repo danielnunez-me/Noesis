@@ -16,6 +16,7 @@ import { posConnections } from "./pos";
  * Chat tools read these tables; never call Loyverse in the hot path.
  */
 
+/** Official GET/POST /receipts (+ refund). Datos UI is read-only detail. */
 export const mirroredReceipts = pgTable(
   "mirrored_receipts",
   {
@@ -28,9 +29,35 @@ export const mirroredReceipts = pgTable(
       .references(() => posConnections.id, { onDelete: "cascade" }),
     externalId: text("external_id").notNull(),
     receiptNumber: text("receipt_number"),
+    note: text("note"),
+    receiptType: text("receipt_type"),
+    refundFor: text("refund_for"),
+    orderName: text("order_name"),
     storeExternalId: text("store_external_id"),
+    customerExternalId: text("customer_external_id"),
+    employeeExternalId: text("employee_external_id"),
+    posDeviceExternalId: text("pos_device_external_id"),
+    source: text("source"),
+    diningOption: text("dining_option"),
     totalMoney: numeric("total_money", { precision: 18, scale: 4 }),
+    totalTax: numeric("total_tax", { precision: 18, scale: 4 }),
+    totalDiscount: numeric("total_discount", { precision: 18, scale: 4 }),
+    tip: numeric("tip", { precision: 18, scale: 4 }),
+    surcharge: numeric("surcharge", { precision: 18, scale: 4 }),
+    pointsEarned: numeric("points_earned", { precision: 18, scale: 4 }),
+    pointsDeducted: numeric("points_deducted", { precision: 18, scale: 4 }),
+    pointsBalance: numeric("points_balance", { precision: 18, scale: 4 }),
     receiptDate: timestamp("receipt_date", { withTimezone: true }),
+    cancelledAt: timestamp("cancelled_at", { withTimezone: true }),
+    payments: jsonb("payments")
+      .$type<Array<Record<string, unknown>>>()
+      .default([]),
+    totalDiscounts: jsonb("total_discounts")
+      .$type<Array<Record<string, unknown>>>()
+      .default([]),
+    totalTaxes: jsonb("total_taxes")
+      .$type<Array<Record<string, unknown>>>()
+      .default([]),
     raw: jsonb("raw").$type<Record<string, unknown>>(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),

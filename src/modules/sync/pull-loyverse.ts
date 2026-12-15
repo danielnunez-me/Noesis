@@ -1256,15 +1256,42 @@ export async function pullLoyverseIntoMirrors(params: {
           asNumberString(
             (receipt.total_money as { amount?: unknown } | undefined)?.amount,
           ) ?? asNumberString(receipt.total_money);
+        const asJsonArray = (v: unknown): Record<string, unknown>[] =>
+          Array.isArray(v)
+            ? (v as unknown[]).filter(
+                (x): x is Record<string, unknown> =>
+                  Boolean(x) && typeof x === "object" && !Array.isArray(x),
+              )
+            : [];
         const payload = {
           tenantId: params.tenantId,
           connectionId: params.connectionId,
           externalId: ext,
           receiptNumber: asString(receipt.receipt_number) ?? ext,
+          note: asString(receipt.note) ?? undefined,
+          receiptType: asString(receipt.receipt_type) ?? undefined,
+          refundFor: asString(receipt.refund_for) ?? undefined,
+          orderName: asString(receipt.order) ?? undefined,
           storeExternalId: asString(receipt.store_id) ?? undefined,
+          customerExternalId: asString(receipt.customer_id) ?? undefined,
+          employeeExternalId: asString(receipt.employee_id) ?? undefined,
+          posDeviceExternalId: asString(receipt.pos_device_id) ?? undefined,
+          source: asString(receipt.source) ?? undefined,
+          diningOption: asString(receipt.dining_option) ?? undefined,
           totalMoney: total ?? undefined,
+          totalTax: asNumberString(receipt.total_tax) ?? undefined,
+          totalDiscount: asNumberString(receipt.total_discount) ?? undefined,
+          tip: asNumberString(receipt.tip) ?? undefined,
+          surcharge: asNumberString(receipt.surcharge) ?? undefined,
+          pointsEarned: asNumberString(receipt.points_earned) ?? undefined,
+          pointsDeducted: asNumberString(receipt.points_deducted) ?? undefined,
+          pointsBalance: asNumberString(receipt.points_balance) ?? undefined,
           receiptDate:
             asDate(receipt.receipt_date) ?? asDate(receipt.created_at),
+          cancelledAt: asDate(receipt.cancelled_at),
+          payments: asJsonArray(receipt.payments),
+          totalDiscounts: asJsonArray(receipt.total_discounts),
+          totalTaxes: asJsonArray(receipt.total_taxes),
           raw: receipt,
           updatedAt: new Date(),
         };

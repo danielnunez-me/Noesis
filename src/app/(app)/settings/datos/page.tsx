@@ -29,6 +29,7 @@ import {
   applyDatosFilters,
   collectDescuentosFilterOptions,
   collectProductosFilterOptions,
+  collectRecibosFilterOptions,
   collectTurnosFilterOptions,
   countActiveDatosFilters,
   DatosFilterDrawer,
@@ -37,6 +38,7 @@ import {
 } from "@/components/settings/datos-filter-drawer";
 import { DatosDeleteDialog } from "@/components/settings/datos-delete-dialog";
 import { DatosEditDrawer } from "@/components/settings/datos-edit-drawer";
+import { DatosReceiptDrawer } from "@/components/settings/datos-receipt-drawer";
 import { DatosShiftDrawer } from "@/components/settings/datos-shift-drawer";
 import { SettingsTabStrip } from "@/components/settings/settings-tab-strip";
 import { cn } from "@/lib/utils";
@@ -103,6 +105,13 @@ const HIDDEN_KEYS = new Set([
   "cashMovements",
   // Alias of `pagos` — keep one column only.
   "paymentsLabel",
+  // Recibos: IDs + nested arrays belong in the detail drawer.
+  "customerExternalId",
+  "employeeExternalId",
+  "totalDiscounts",
+  "totalTaxes",
+  "lineItems",
+  "receiptType",
 ]);
 
 const PRODUCTOS_COL_ORDER = [
@@ -177,6 +186,36 @@ const DESCUENTOS_COL_ORDER = [
   "stores",
   "updatedAt",
   "deletedAt",
+  "externalId",
+  "id",
+];
+
+/** Official Loyverse Receipt fields (GET /receipts; display order). */
+const RECIBOS_COL_ORDER = [
+  "receiptNumber",
+  "tipo",
+  "store",
+  "employee",
+  "customer",
+  "posDevice",
+  "receiptDate",
+  "totalMoney",
+  "totalTax",
+  "totalDiscount",
+  "tip",
+  "surcharge",
+  "pagos",
+  "diningOption",
+  "source",
+  "orderName",
+  "refundFor",
+  "pointsEarned",
+  "pointsDeducted",
+  "pointsBalance",
+  "note",
+  "lineCount",
+  "cancelledAt",
+  "updatedAt",
   "externalId",
   "id",
 ];
@@ -261,6 +300,18 @@ const TURNOS_DEFAULT_VISIBLE = [
   "expectedCash",
   "actualCash",
   "descuadre",
+  "pagos",
+];
+
+const RECIBOS_DEFAULT_VISIBLE = [
+  "receiptNumber",
+  "tipo",
+  "store",
+  "employee",
+  "customer",
+  "receiptDate",
+  "totalMoney",
+  "totalDiscount",
   "pagos",
 ];
 
@@ -384,6 +435,10 @@ function defaultVisibleCols(resource: ResourceId, all: string[]): string[] {
   }
   if (resource === "turnos") {
     const preferred = TURNOS_DEFAULT_VISIBLE.filter((k) => all.includes(k));
+    return preferred.length ? preferred : all;
+  }
+  if (resource === "recibos") {
+    const preferred = RECIBOS_DEFAULT_VISIBLE.filter((k) => all.includes(k));
     return preferred.length ? preferred : all;
   }
   return all;
@@ -523,7 +578,9 @@ export default function DatosSettingsPage() {
               ? DESCUENTOS_COL_ORDER
               : resource === "turnos"
                 ? TURNOS_COL_ORDER
-                : null;
+                : resource === "recibos"
+                  ? RECIBOS_COL_ORDER
+                  : null;
     if (!order) return list;
     const rank = new Map(order.map((k, i) => [k, i]));
     return list.sort((a, b) => {
@@ -593,7 +650,9 @@ export default function DatosSettingsPage() {
           ? collectDescuentosFilterOptions(rows as Record<string, unknown>[])
           : resource === "turnos"
             ? collectTurnosFilterOptions(rows as Record<string, unknown>[])
-            : { categories: [], stores: [] },
+            : resource === "recibos"
+              ? collectRecibosFilterOptions(rows as Record<string, unknown>[])
+              : { categories: [], stores: [] },
     [resource, rows],
   );
 
@@ -631,7 +690,7 @@ export default function DatosSettingsPage() {
   const canEditRow = Boolean(
     editable || writableResource || writableForResource(resource),
   );
-  const canViewRow = resource === "turnos";
+  const canViewRow = resource === "turnos" || resource === "recibos";
 
   function toggleSort(col: string) {
     if (sortKey !== col) {
@@ -711,7 +770,7 @@ export default function DatosSettingsPage() {
       setDrawerOpen(true);
       return;
     }
-    if (resource === "turnos") {
+    if (resource === "turnos" || resource === "recibos") {
       setDrawerMode("view");
       setEditingRow(row);
       setDrawerOpen(true);
@@ -1098,7 +1157,8 @@ export default function DatosSettingsPage() {
         filterOptions={
           resource === "productos" ||
           resource === "descuentos" ||
-          resource === "turnos"
+          resource === "turnos" ||
+          resource === "recibos"
             ? productosFilterOptions
             : undefined
         }
@@ -1200,7 +1260,11 @@ export default function DatosSettingsPage() {
       ) : null}
 
       {drawerOpen && drawerMode === "view" && editingRow ? (
-        <DatosShiftDrawer open row={editingRow} onClose={closeDrawer} />
+        resource === "recibos" ? (
+          <DatosReceiptDrawer open row={editingRow} onClose={closeDrawer} />
+        ) : (
+          <DatosShiftDrawer open row={editingRow} onClose={closeDrawer} />
+        )
       ) : null}
 
       {deleteRow &&
