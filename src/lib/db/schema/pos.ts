@@ -71,7 +71,7 @@ export const syncRuns = pgTable("sync_runs", {
   connectionId: text("connection_id")
     .notNull()
     .references(() => posConnections.id, { onDelete: "cascade" }),
-  kind: text("kind").notNull(), // backfill | incremental | reconcile | webhook
+  kind: text("kind").notNull(), // backfill | incremental | historical | reconcile | webhook
   status: text("status").notNull().default("queued"),
   startedAt: timestamp("started_at", { withTimezone: true }),
   finishedAt: timestamp("finished_at", { withTimezone: true }),

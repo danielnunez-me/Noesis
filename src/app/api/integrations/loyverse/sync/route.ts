@@ -1,12 +1,38 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isLoyversePatConfigured } from "@/lib/env";
 import { ensureLocalPatConnection } from "@/modules/sync/ensure-local-connection";
+import {
+  LOYVERSE_HISTORY_DEFAULT_SINCE,
+  pullLoyverseHistory,
+  type HistoryResource,
+} from "@/modules/sync/loyverse-history";
 import { pullLoyverseIntoMirrors } from "@/modules/sync/pull-loyverse";
+
+type SyncKind = "backfill" | "incremental" | "historical";
+
+function parseKind(raw: string | null): SyncKind {
+  if (raw === "incremental") return "incremental";
+  if (raw === "historical") return "historical";
+  return "backfill";
+}
+
+function parseResources(raw: string | null): HistoryResource[] | undefined {
+  if (!raw) return undefined;
+  const allowed = new Set<HistoryResource>(["shifts", "receipts"]);
+  const list = raw
+    .split(",")
+    .map((s) => s.trim())
+    .filter((s): s is HistoryResource => allowed.has(s as HistoryResource));
+  return list.length ? list : undefined;
+}
 
 /**
  * Trigger Loyverse → Postgres mirror sync.
  * Uses PAT when OAuth unset (local/dev). Prefer inline for VM smoke;
  * queue mode dynamically imports BullMQ so Next compile stays light.
+ *
+ * Historical: POST ?kind=historical&since=2026-01-01T00:00:00.000Z&resources=shifts,receipts
+ * Streams GET /shifts + /receipts (limit=250) with batch upserts + 429 retry.
  */
 export async function POST(req: NextRequest) {
   if (!isLoyversePatConfigured()) {
@@ -22,8 +48,10 @@ export async function POST(req: NextRequest) {
 
   const url = new URL(req.url);
   const mode = url.searchParams.get("mode") ?? "inline";
-  const kind =
-    url.searchParams.get("kind") === "incremental" ? "incremental" : "backfill";
+  const kind = parseKind(url.searchParams.get("kind"));
+  const since =
+    url.searchParams.get("since") ?? LOYVERSE_HISTORY_DEFAULT_SINCE;
+  const resources = parseResources(url.searchParams.get("resources"));
 
   try {
     const { tenantId, connectionId } = await ensureLocalPatConnection();
@@ -34,7 +62,12 @@ export async function POST(req: NextRequest) {
         const queue = getSyncQueue();
         const job = await queue.add(
           kind,
-          { tenantId, connectionId },
+          {
+            tenantId,
+            connectionId,
+            since: kind === "historical" ? since : undefined,
+            resources: kind === "historical" ? resources : undefined,
+          },
           { jobId: `loyverse-${kind}-${connectionId}-${Date.now()}` },
         );
         return NextResponse.json({
@@ -43,10 +76,31 @@ export async function POST(req: NextRequest) {
           jobId: job.id,
           tenantId,
           connectionId,
+          kind,
+          since: kind === "historical" ? since : undefined,
           message: "Job encolado en BullMQ loyverse-sync (worker).",
         });
       } catch (err) {
         const detail = err instanceof Error ? err.message : "queue error";
+        if (kind === "historical") {
+          const result = await pullLoyverseHistory({
+            tenantId,
+            connectionId,
+            since,
+            resources,
+          });
+          return NextResponse.json({
+            ok: result.ok,
+            mode: "inline_fallback",
+            queueError: detail,
+            tenantId,
+            connectionId,
+            kind,
+            since: result.since,
+            stats: result.stats,
+            message: result.message,
+          });
+        }
         const result = await pullLoyverseIntoMirrors({
           tenantId,
           connectionId,
@@ -64,6 +118,25 @@ export async function POST(req: NextRequest) {
       }
     }
 
+    if (kind === "historical") {
+      const result = await pullLoyverseHistory({
+        tenantId,
+        connectionId,
+        since,
+        resources,
+      });
+      return NextResponse.json({
+        ok: result.ok,
+        mode: "inline",
+        tenantId,
+        connectionId,
+        kind,
+        since: result.since,
+        stats: result.stats,
+        message: result.message,
+      });
+    }
+
     const result = await pullLoyverseIntoMirrors({
       tenantId,
       connectionId,
@@ -74,6 +147,7 @@ export async function POST(req: NextRequest) {
       mode: "inline",
       tenantId,
       connectionId,
+      kind,
       stats: result.stats,
       message: result.message,
     });
@@ -87,6 +161,7 @@ export async function GET() {
   return NextResponse.json({
     ok: true,
     usage:
-      "POST /api/integrations/loyverse/sync?mode=inline|queue&kind=backfill|incremental",
+      "POST /api/integrations/loyverse/sync?mode=inline|queue&kind=backfill|incremental|historical&since=ISO&resources=shifts,receipts",
+    historicalDefaultSince: LOYVERSE_HISTORY_DEFAULT_SINCE,
   });
 }

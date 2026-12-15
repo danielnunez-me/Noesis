@@ -1,0 +1,82 @@
+/**
+ * Historical Loyverse sync (Shifts + Receipts) → Postgres mirrors.
+ *
+ * Safe, reusable for current + future tenants (PAT local or tenant/connection ids).
+ *
+ *   npm run sync:history
+ *   npm run sync:history -- --since 2026-01-01T00:00:00.000Z
+ *   npm run sync:history -- --resources shifts
+ *   npm run sync:history -- --tenant <id> --connection <id>
+ *
+ * Official GET /shifts and /receipts only (cursor, limit=250, 429 pause/retry).
+ */
+import "dotenv/config";
+import {
+  ensureLocalPatConnection,
+  LOCAL_CONNECTION_ID,
+  LOCAL_TENANT_ID,
+} from "../src/modules/sync/ensure-local-connection";
+import {
+  LOYVERSE_HISTORY_DEFAULT_SINCE,
+  pullLoyverseHistory,
+  type HistoryResource,
+} from "../src/modules/sync/loyverse-history";
+
+function arg(flag: string): string | undefined {
+  const i = process.argv.indexOf(flag);
+  if (i === -1) return undefined;
+  return process.argv[i + 1];
+}
+
+function parseResources(raw: string | undefined): HistoryResource[] | undefined {
+  if (!raw) return undefined;
+  const allowed = new Set<HistoryResource>(["shifts", "receipts"]);
+  const list = raw
+    .split(",")
+    .map((s) => s.trim())
+    .filter((s): s is HistoryResource => allowed.has(s as HistoryResource));
+  return list.length ? list : undefined;
+}
+
+async function main() {
+  const since = arg("--since") ?? LOYVERSE_HISTORY_DEFAULT_SINCE;
+  const resources = parseResources(arg("--resources"));
+  const tenantArg = arg("--tenant");
+  const connectionArg = arg("--connection");
+
+  let tenantId = tenantArg;
+  let connectionId = connectionArg;
+
+  if (!tenantId || !connectionId) {
+    const local = await ensureLocalPatConnection();
+    tenantId = tenantId ?? local.tenantId;
+    connectionId = connectionId ?? local.connectionId;
+  }
+
+  console.info("[sync:history] start", {
+    tenantId,
+    connectionId,
+    since,
+    resources: resources ?? ["shifts", "receipts"],
+    localDefaults:
+      tenantId === LOCAL_TENANT_ID && connectionId === LOCAL_CONNECTION_ID,
+  });
+
+  const result = await pullLoyverseHistory({
+    tenantId,
+    connectionId,
+    since,
+    resources,
+    onProgress: (p) => {
+      console.info(`[sync:history] ${p.phase}`, p.message);
+    },
+  });
+
+  console.info("[sync:history] done", JSON.stringify(result, null, 2));
+  if (!result.ok) process.exit(1);
+}
+
+main().catch((err) => {
+  console.error("[sync:history] fatal", err);
+  process.exit(1);
+});

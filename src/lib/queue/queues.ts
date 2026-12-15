@@ -6,6 +6,7 @@ export const SYNC_QUEUE_NAME = "loyverse-sync";
 export type SyncJobName =
   | "backfill"
   | "incremental"
+  | "historical"
   | "reconcile"
   | "webhook-event";
 
@@ -16,6 +17,10 @@ export type SyncJobData = {
   cursor?: string;
   webhookType?: string;
   payload?: unknown;
+  /** ISO since for kind=historical (default 2026-01-01). */
+  since?: string;
+  /** Subset for historical: shifts, receipts. */
+  resources?: Array<"shifts" | "receipts">;
 };
 
 let _syncQueue: Queue<SyncJobData, unknown, SyncJobName> | null = null;

@@ -640,7 +640,14 @@ export function IntegrationsPanel({
                             Probar estado API
                           </Button>
                           {loy.patConfigured ? (
-                            <SyncButton label="Sincronizar mirrors (PAT)" />
+                            <>
+                              <SyncButton label="Sincronizar mirrors (PAT)" />
+                              <SyncButton
+                                kind="historical"
+                                label="Histórico turnos + recibos (desde 2026)"
+                                resources="shifts,receipts"
+                              />
+                            </>
                           ) : null}
                         </div>
                         {statusProbe ? (

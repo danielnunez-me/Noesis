@@ -3,12 +3,22 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 
+type SyncKind = "backfill" | "incremental" | "historical";
+
 export function SyncButton({
   className,
   label = "Sync → mirrors (PAT)",
+  kind = "backfill",
+  since,
+  resources,
 }: {
   className?: string;
   label?: string;
+  kind?: SyncKind;
+  /** ISO start for historical (default server-side 2026-01-01). */
+  since?: string;
+  /** Comma list: shifts,receipts */
+  resources?: string;
 }) {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
@@ -17,8 +27,13 @@ export function SyncButton({
     setBusy(true);
     setMsg(null);
     try {
+      const qs = new URLSearchParams({ mode: "inline", kind });
+      if (kind === "historical") {
+        if (since) qs.set("since", since);
+        if (resources) qs.set("resources", resources);
+      }
       const res = await fetch(
-        "/api/integrations/loyverse/sync?mode=inline&kind=backfill",
+        `/api/integrations/loyverse/sync?${qs.toString()}`,
         { method: "POST" },
       );
       const data = (await res.json()) as {
