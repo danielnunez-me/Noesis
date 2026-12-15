@@ -27,6 +27,7 @@ import {
 } from "@/components/settings/settings-chrome";
 import {
   applyDatosFilters,
+  collectDescuentosFilterOptions,
   collectProductosFilterOptions,
   countActiveDatosFilters,
   DatosFilterDrawer,
@@ -85,6 +86,7 @@ const HIDDEN_KEYS = new Set([
   "option1Name",
   "option2Name",
   "option3Name",
+  "storeExternalIds",
 ]);
 
 const PRODUCTOS_COL_ORDER = [
@@ -149,6 +151,20 @@ const PROVEEDORES_COL_ORDER = [
   "id",
 ];
 
+/** Official Loyverse Discount fields (display order). */
+const DESCUENTOS_COL_ORDER = [
+  "name",
+  "type",
+  "discountPercent",
+  "discountAmount",
+  "restrictedAccess",
+  "stores",
+  "updatedAt",
+  "deletedAt",
+  "externalId",
+  "id",
+];
+
 /** Per-resource key: noesis-datos-cols:v3:<resourceId> */
 const COLS_STORAGE_PREFIX = "noesis-datos-cols:v3:";
 
@@ -175,6 +191,15 @@ const PROVEEDORES_DEFAULT_VISIBLE = [
   "city",
   "countryCode",
   "note",
+];
+
+const DESCUENTOS_DEFAULT_VISIBLE = [
+  "name",
+  "type",
+  "discountPercent",
+  "discountAmount",
+  "restrictedAccess",
+  "stores",
 ];
 
 function stripHtml(input: string): string {
@@ -252,6 +277,10 @@ function defaultVisibleCols(resource: ResourceId, all: string[]): string[] {
   }
   if (resource === "proveedores") {
     const preferred = PROVEEDORES_DEFAULT_VISIBLE.filter((k) => all.includes(k));
+    return preferred.length ? preferred : all;
+  }
+  if (resource === "descuentos") {
+    const preferred = DESCUENTOS_DEFAULT_VISIBLE.filter((k) => all.includes(k));
     return preferred.length ? preferred : all;
   }
   return all;
@@ -384,7 +413,9 @@ export default function DatosSettingsPage() {
           ? CLIENTES_COL_ORDER
           : resource === "proveedores"
             ? PROVEEDORES_COL_ORDER
-            : null;
+            : resource === "descuentos"
+              ? DESCUENTOS_COL_ORDER
+              : null;
     if (!order) return list;
     const rank = new Map(order.map((k, i) => [k, i]));
     return list.sort((a, b) => {
@@ -450,7 +481,9 @@ export default function DatosSettingsPage() {
     () =>
       resource === "productos"
         ? collectProductosFilterOptions(rows as Record<string, unknown>[])
-        : { categories: [], stores: [] },
+        : resource === "descuentos"
+          ? collectDescuentosFilterOptions(rows as Record<string, unknown>[])
+          : { categories: [], stores: [] },
     [resource, rows],
   );
 
@@ -941,7 +974,9 @@ export default function DatosSettingsPage() {
         onClear={clearFilterDrawer}
         onClose={closeFilterDrawer}
         filterOptions={
-          resource === "productos" ? productosFilterOptions : undefined
+          resource === "productos" || resource === "descuentos"
+            ? productosFilterOptions
+            : undefined
         }
       />
 

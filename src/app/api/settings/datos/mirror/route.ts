@@ -389,6 +389,16 @@ export async function POST(req: NextRequest) {
       if (!existing) {
         return NextResponse.json({ error: "No encontrado" }, { status: 404 });
       }
+      const parseStoreIds = (v: unknown): string[] => {
+        if (Array.isArray(v)) return v.map(String).map((s) => s.trim()).filter(Boolean);
+        if (typeof v === "string") {
+          return v
+            .split(",")
+            .map((s) => s.trim())
+            .filter(Boolean);
+        }
+        return [];
+      };
       await db
         .update(mirroredDiscounts)
         .set({
@@ -402,6 +412,14 @@ export async function POST(req: NextRequest) {
             patch.discountAmount !== undefined
               ? asNullableNumeric(patch.discountAmount)
               : existing.discountAmount,
+          restrictedAccess:
+            patch.restrictedAccess !== undefined
+              ? Boolean(patch.restrictedAccess)
+              : existing.restrictedAccess,
+          storeExternalIds:
+            patch.storeExternalIds !== undefined
+              ? parseStoreIds(patch.storeExternalIds)
+              : existing.storeExternalIds,
           updatedAt: now,
         })
         .where(eq(mirroredDiscounts.id, existing.id));

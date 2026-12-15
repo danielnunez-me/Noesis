@@ -11,7 +11,8 @@ export type FieldType =
   | "textarea"
   | "number"
   | "checkbox"
-  | "select";
+  | "select"
+  | "multiselect";
 
 export type EditField = {
   key: string;
@@ -174,7 +175,7 @@ export function fieldsForWritable(writable: string): EditField[] {
       ];
     case "discounts":
       return [
-        { key: "name", label: "Nombre", required: true },
+        { key: "name", label: "Nombre", required: true, maxLength: 64 },
         {
           key: "type",
           label: "Tipo",
@@ -183,10 +184,35 @@ export function fieldsForWritable(writable: string): EditField[] {
           options: [
             { value: "FIXED_PERCENT", label: "Porcentaje fijo" },
             { value: "FIXED_AMOUNT", label: "Monto fijo" },
+            { value: "VARIABLE_PERCENT", label: "Porcentaje variable" },
+            { value: "VARIABLE_AMOUNT", label: "Monto variable" },
+            { value: "DISCOUNT_BY_POINTS", label: "Por puntos" },
           ],
         },
-        { key: "discountPercent", label: "Porcentaje", type: "number" },
-        { key: "discountAmount", label: "Monto", type: "number" },
+        {
+          key: "discountPercent",
+          label: "Porcentaje",
+          type: "number",
+          hint: "Solo FIXED_PERCENT (0.01–100)",
+        },
+        {
+          key: "discountAmount",
+          label: "Monto",
+          type: "number",
+          hint: "Solo FIXED_AMOUNT",
+        },
+        {
+          key: "restrictedAccess",
+          label: "Acceso restringido (PIN en POS)",
+          type: "checkbox",
+        },
+        {
+          key: "storeExternalIds",
+          label: "Tiendas",
+          type: "multiselect",
+          hint: "Vacío = disponible en todas las tiendas (API oficial)",
+          options: [], // filled at runtime from mirrored stores
+        },
       ];
     case "modifiers":
       return [{ key: "name", label: "Nombre", required: true }];
@@ -255,12 +281,16 @@ export function validateSimpleDraft(
       const p = numOrNull(String(draft.discountPercent ?? ""));
       if (p == null || Number.isNaN(p)) {
         errors.push("Porcentaje es obligatorio para descuentos FIXED_PERCENT.");
+      } else if (p < 0.01 || p > 100) {
+        errors.push("Porcentaje debe estar entre 0.01 y 100.");
       }
     }
     if (type === "FIXED_AMOUNT") {
       const a = numOrNull(String(draft.discountAmount ?? ""));
       if (a == null || Number.isNaN(a)) {
         errors.push("Monto es obligatorio para descuentos FIXED_AMOUNT.");
+      } else if (a < 0.01 || a > 999999.99) {
+        errors.push("Monto debe estar entre 0.01 y 999999.99.");
       }
     }
   }
@@ -365,15 +395,30 @@ export function toLoyversePayload(
         note: String(draft.note ?? "").trim() || null,
       };
     case "discounts": {
+      const type = String(draft.type || "FIXED_PERCENT");
       const payload: Record<string, unknown> = {
         id,
         name: String(draft.name ?? "").trim(),
-        type: String(draft.type || "FIXED_PERCENT"),
+        type,
+        restricted_access: Boolean(draft.restrictedAccess),
       };
       const pct = numOrNull(String(draft.discountPercent ?? ""));
       const amt = numOrNull(String(draft.discountAmount ?? ""));
-      if (pct != null && !Number.isNaN(pct)) payload.discount_percent = pct;
-      if (amt != null && !Number.isNaN(amt)) payload.discount_amount = amt;
+      if (type === "FIXED_PERCENT" && pct != null && !Number.isNaN(pct)) {
+        payload.discount_percent = pct;
+      }
+      if (type === "FIXED_AMOUNT" && amt != null && !Number.isNaN(amt)) {
+        payload.discount_amount = amt;
+      }
+      const storesRaw = String(draft.storeExternalIds ?? "").trim();
+      if (storesRaw) {
+        payload.stores = storesRaw
+          .split(",")
+          .map((s) => s.trim())
+          .filter(Boolean);
+      } else {
+        payload.stores = [];
+      }
       return payload;
     }
     case "modifiers":
@@ -565,6 +610,14 @@ export function simpleDraftFromRow(
     const val = row[f.key];
     if (f.type === "checkbox") {
       draft[f.key] = Boolean(val);
+    } else if (f.type === "multiselect") {
+      if (Array.isArray(val)) {
+        draft[f.key] = val.map(String).filter(Boolean).join(",");
+      } else if (typeof val === "string") {
+        draft[f.key] = val;
+      } else {
+        draft[f.key] = "";
+      }
     } else if (f.key === "description") {
       draft[f.key] = String(val ?? "")
         .replace(/<[^>]+>/g, " ")

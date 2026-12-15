@@ -512,30 +512,58 @@ export async function GET(req: NextRequest) {
     });
   }
   if (resource === "descuentos") {
-    const rows = await db
-      .select({
-        id: mirroredDiscounts.id,
-        externalId: mirroredDiscounts.externalId,
-        name: mirroredDiscounts.name,
-        type: mirroredDiscounts.type,
-        discountAmount: mirroredDiscounts.discountAmount,
-        discountPercent: mirroredDiscounts.discountPercent,
-        deletedAt: mirroredDiscounts.deletedAt,
-        updatedAt: mirroredDiscounts.updatedAt,
-      })
-      .from(mirroredDiscounts)
-      .where(
-        and(
-          eq(mirroredDiscounts.tenantId, tenantId),
-          includeDeleted
-            ? undefined
-            : sql`${mirroredDiscounts.deletedAt} is null`,
-          needle
-            ? sql`lower(coalesce(${mirroredDiscounts.name}, '')) like ${needle}`
-            : undefined,
-        ),
-      )
-      .limit(limit);
+    const [discountRows, storeRows] = await Promise.all([
+      db
+        .select({
+          id: mirroredDiscounts.id,
+          externalId: mirroredDiscounts.externalId,
+          name: mirroredDiscounts.name,
+          type: mirroredDiscounts.type,
+          discountAmount: mirroredDiscounts.discountAmount,
+          discountPercent: mirroredDiscounts.discountPercent,
+          restrictedAccess: mirroredDiscounts.restrictedAccess,
+          storeExternalIds: mirroredDiscounts.storeExternalIds,
+          deletedAt: mirroredDiscounts.deletedAt,
+          updatedAt: mirroredDiscounts.updatedAt,
+        })
+        .from(mirroredDiscounts)
+        .where(
+          and(
+            eq(mirroredDiscounts.tenantId, tenantId),
+            includeDeleted
+              ? undefined
+              : sql`${mirroredDiscounts.deletedAt} is null`,
+            needle
+              ? sql`lower(coalesce(${mirroredDiscounts.name}, '')) like ${needle}`
+              : undefined,
+          ),
+        )
+        .limit(limit),
+      db
+        .select({
+          externalRef: stores.externalRef,
+          name: stores.name,
+        })
+        .from(stores)
+        .where(eq(stores.tenantId, tenantId)),
+    ]);
+    const storeNameByRef = new Map(
+      storeRows
+        .filter((s) => s.externalRef)
+        .map((s) => [s.externalRef as string, s.name ?? s.externalRef!]),
+    );
+    const rows = discountRows.map((d) => {
+      const ids = Array.isArray(d.storeExternalIds)
+        ? d.storeExternalIds.filter(Boolean)
+        : [];
+      const storeNames = ids.map(
+        (id) => storeNameByRef.get(id) ?? id,
+      );
+      return {
+        ...d,
+        stores: storeNames.length ? storeNames.join(", ") : "Todas",
+      };
+    });
     return NextResponse.json({
       tenantId,
       resource,

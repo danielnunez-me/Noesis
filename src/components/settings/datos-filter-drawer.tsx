@@ -40,6 +40,8 @@ export type DatosFilters = {
   discountType: string;
   minDiscountPct: string;
   maxDiscountPct: string;
+  restrictedAccess: TriState;
+  discountStoreName: string;
   minTotal: string;
   maxTotal: string;
   manualCategory: string;
@@ -78,6 +80,8 @@ export const EMPTY_DATOS_FILTERS: DatosFilters = {
   discountType: "",
   minDiscountPct: "",
   maxDiscountPct: "",
+  restrictedAccess: "any",
+  discountStoreName: "",
   minTotal: "",
   maxTotal: "",
   manualCategory: "",
@@ -258,6 +262,27 @@ export function collectProductosFilterOptions(
   };
 }
 
+/** Store names from discount `stores` label (comma-joined). */
+export function collectDescuentosFilterOptions(
+  rows: Record<string, unknown>[],
+): DatosFilterOptions {
+  const stores = new Set<string>();
+  for (const row of rows) {
+    const label = textOf(row, ["stores"]).trim();
+    if (!label || label === "Todas" || label === "—") continue;
+    for (const part of label.split(",")) {
+      const name = part.trim();
+      if (name) stores.add(name);
+    }
+  }
+  return {
+    categories: [],
+    stores: Array.from(stores).sort((a, b) =>
+      a.localeCompare(b, "es", { sensitivity: "base" }),
+    ),
+  };
+}
+
 export function countActiveDatosFilters(
   filters: DatosFilters,
   resource: ResourceId,
@@ -318,7 +343,14 @@ function relevantKeys(resource: ResourceId): (keyof DatosFilters)[] {
         "hasCity",
       ];
     case "descuentos":
-      return ["hasName", "discountType", "minDiscountPct", "maxDiscountPct"];
+      return [
+        "hasName",
+        "discountType",
+        "minDiscountPct",
+        "maxDiscountPct",
+        "restrictedAccess",
+        "discountStoreName",
+      ];
     case "recibos":
       return ["minTotal", "maxTotal"];
     case "manuales":
@@ -517,6 +549,27 @@ export function applyDatosFilters(
     const maxPct = numOf(filters.maxDiscountPct);
     if (minPct != null && (pct == null || pct < minPct)) return false;
     if (maxPct != null && (pct == null || pct > maxPct)) return false;
+    if (
+      !matchesTri(Boolean(row.restrictedAccess), filters.restrictedAccess)
+    ) {
+      return false;
+    }
+    if (filters.discountStoreName) {
+      const storesLabel = textOf(row, ["stores"]).trim();
+      const ids = Array.isArray(row.storeExternalIds)
+        ? (row.storeExternalIds as unknown[]).map(String)
+        : [];
+      const needle = filters.discountStoreName.trim();
+      const matchLabel =
+        storesLabel === needle ||
+        storesLabel
+          .split(",")
+          .map((s) => s.trim())
+          .includes(needle);
+      // Empty stores = available in all (official default)
+      const matchAll = ids.length === 0 && storesLabel === "Todas";
+      if (!matchLabel && !matchAll) return false;
+    }
 
     const total = numOf(row.totalMoney);
     const minTotal = numOf(filters.minTotal);
@@ -1007,6 +1060,9 @@ export function DatosFilterDrawer(props: {
                   { value: "", label: "Cualquiera" },
                   { value: "FIXED_PERCENT", label: "Porcentaje fijo" },
                   { value: "FIXED_AMOUNT", label: "Monto fijo" },
+                  { value: "VARIABLE_PERCENT", label: "Porcentaje variable" },
+                  { value: "VARIABLE_AMOUNT", label: "Monto variable" },
+                  { value: "DISCOUNT_BY_POINTS", label: "Por puntos" },
                 ]}
               />
               <div className="grid grid-cols-2 gap-3">
@@ -1021,6 +1077,19 @@ export function DatosFilterDrawer(props: {
                   onChange={(v) => set("maxDiscountPct", v)}
                 />
               </div>
+              <TriField
+                label="Acceso restringido"
+                value={draft.restrictedAccess}
+                onChange={(v) => set("restrictedAccess", v)}
+                yesLabel="Con PIN"
+                noLabel="Sin PIN"
+              />
+              <SelectField
+                label="Tienda"
+                value={draft.discountStoreName}
+                onChange={(v) => set("discountStoreName", v)}
+                options={storeOptions}
+              />
             </Section>
           )}
 

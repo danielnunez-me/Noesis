@@ -156,6 +156,57 @@ function FieldInputs({
               </span>
             ) : null}
           </label>
+        ) : f.type === "multiselect" ? (
+          <div key={f.key} className="space-y-1.5 text-sm">
+            <span className="block">
+              {f.label}
+              {f.required ? " *" : ""}
+            </span>
+            {(() => {
+              const options = optionOverrides?.[f.key] ?? f.options ?? [];
+              const selected = new Set(
+                String(draft[f.key] ?? "")
+                  .split(",")
+                  .map((s) => s.trim())
+                  .filter(Boolean),
+              );
+              const toggle = (id: string) => {
+                const next = new Set(selected);
+                if (next.has(id)) next.delete(id);
+                else next.add(id);
+                setDraft({ ...draft, [f.key]: [...next].join(",") });
+              };
+              if (!options.length) {
+                return (
+                  <p className="text-[11px] text-[var(--muted-foreground)]">
+                    No hay tiendas sincronizadas. Vacío = todas.
+                  </p>
+                );
+              }
+              return (
+                <div className="max-h-40 space-y-1 overflow-y-auto rounded-md border border-[var(--border)] p-2">
+                  {options.map((o) => (
+                    <label
+                      key={o.value}
+                      className="flex cursor-pointer items-center gap-2 rounded px-1 py-0.5 hover:bg-[var(--muted)]/30"
+                    >
+                      <input
+                        type="checkbox"
+                        checked={selected.has(o.value)}
+                        onChange={() => toggle(o.value)}
+                      />
+                      <span className="truncate">{o.label}</span>
+                    </label>
+                  ))}
+                </div>
+              );
+            })()}
+            {f.hint ? (
+              <span className="block text-[11px] text-[var(--muted-foreground)]">
+                {f.hint}
+              </span>
+            ) : null}
+          </div>
         ) : (
           <label key={f.key} className="block text-sm">
             {f.label}
@@ -459,7 +510,8 @@ export function DatosEditDrawer(props: Props) {
 
     async function loadLookups() {
       const needsCategories = writable === "items";
-      const needsStores = writable === "pos_devices";
+      const needsStores =
+        writable === "pos_devices" || writable === "discounts";
       if (!needsCategories && !needsStores) return;
 
       try {
@@ -496,18 +548,20 @@ export function DatosEditDrawer(props: Props) {
             }>;
           };
           if (cancelled) return;
-          const opts: LookupOption[] = [
-            { value: "", label: "Sin tienda" },
-            ...(data.rows ?? [])
-              .filter((r) => r.externalRef)
-              .map((r) => ({
-                value: String(r.externalRef),
-                label: String(r.name ?? r.externalRef),
-              }))
-              .sort((a, b) =>
-                a.label.localeCompare(b.label, "es", { sensitivity: "base" }),
-              ),
-          ];
+          const storeList = (data.rows ?? [])
+            .filter((r) => r.externalRef)
+            .map((r) => ({
+              value: String(r.externalRef),
+              label: String(r.name ?? r.externalRef),
+            }))
+            .sort((a, b) =>
+              a.label.localeCompare(b.label, "es", { sensitivity: "base" }),
+            );
+          // POS device: optional single store. Discounts: multi, empty = all.
+          const opts: LookupOption[] =
+            writable === "discounts"
+              ? storeList
+              : [{ value: "", label: "Sin tienda" }, ...storeList];
           setStoreOptions(opts);
         }
       } catch {
@@ -843,7 +897,17 @@ export function DatosEditDrawer(props: Props) {
                           String(simpleDraft.storeExternalId ?? ""),
                         ),
                       }
-                    : undefined
+                    : writable === "discounts"
+                      ? {
+                          type: withCurrentOption(
+                            fieldsForWritable("discounts").find(
+                              (f) => f.key === "type",
+                            )?.options ?? [],
+                            String(simpleDraft.type ?? ""),
+                          ),
+                          storeExternalIds: storeOptions,
+                        }
+                      : undefined
                 }
               />
             ) : null}
