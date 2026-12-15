@@ -1222,35 +1222,43 @@ function FragmentRow(props: {
           );
         })}
         {showActions ? (
-          <td className="whitespace-nowrap px-3 py-2 text-right">
-            {canEdit ? (
-              <button
-                type="button"
-                className="mr-2 text-xs font-medium text-[var(--brand)] hover:underline"
-                onClick={onEdit}
-              >
-                Editar
-              </button>
-            ) : null}
-            {editableManual ? (
-              <button
-                type="button"
-                className="mr-2 text-xs text-red-700 hover:underline"
-                onClick={onDeleteManual}
-              >
-                Eliminar
-              </button>
-            ) : null}
-            {writableResource ? (
-              <button
-                type="button"
-                disabled={saving}
-                className="text-xs text-red-700 hover:underline disabled:opacity-50"
-                onClick={onDeleteMirror}
-              >
-                Eliminar
-              </button>
-            ) : null}
+          <td className="whitespace-nowrap px-3 py-2 text-right no-underline">
+            {isDeleted ? (
+              <span className="text-[11px] text-[var(--muted-foreground)]">
+                Solo lectura
+              </span>
+            ) : (
+              <>
+                {canEdit ? (
+                  <button
+                    type="button"
+                    className="mr-2 text-xs font-medium text-[var(--brand)] hover:underline"
+                    onClick={onEdit}
+                  >
+                    Editar
+                  </button>
+                ) : null}
+                {editableManual ? (
+                  <button
+                    type="button"
+                    className="mr-2 text-xs text-red-700 hover:underline"
+                    onClick={onDeleteManual}
+                  >
+                    Eliminar
+                  </button>
+                ) : null}
+                {writableResource ? (
+                  <button
+                    type="button"
+                    disabled={saving}
+                    className="text-xs text-red-700 hover:underline disabled:opacity-50"
+                    onClick={onDeleteMirror}
+                  >
+                    Eliminar
+                  </button>
+                ) : null}
+              </>
+            )}
           </td>
         ) : null}
       </tr>
