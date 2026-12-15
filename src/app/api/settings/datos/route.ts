@@ -75,8 +75,9 @@ export async function GET(req: NextRequest) {
   const resource = (req.nextUrl.searchParams.get("resource") ??
     "productos") as string;
   const q = req.nextUrl.searchParams.get("q")?.trim().toLowerCase() ?? "";
+  // Historical mirrors (receipts ~10k+) need a higher ceiling than the old 1k cap.
   const limit = Math.min(
-    1000,
+    25_000,
     Math.max(1, Number(req.nextUrl.searchParams.get("limit") ?? 200) || 200),
   );
   const includeDeleted =
@@ -899,18 +900,22 @@ export async function GET(req: NextRequest) {
           .where(eq(mirroredPosDevices.tenantId, tenantId)),
       ]);
     const receiptIds = receiptRows.map((r) => r.id);
-    const lineRows =
-      receiptIds.length === 0
-        ? []
-        : await db
-            .select()
-            .from(mirroredReceiptLines)
-            .where(
-              and(
-                eq(mirroredReceiptLines.tenantId, tenantId),
-                inArray(mirroredReceiptLines.receiptId, receiptIds),
-              ),
-            );
+    // Batch line loads so large historical mirrors do not blow query param limits.
+    const lineRows: (typeof mirroredReceiptLines.$inferSelect)[] = [];
+    for (let i = 0; i < receiptIds.length; i += 500) {
+      const slice = receiptIds.slice(i, i + 500);
+      if (!slice.length) continue;
+      const batch = await db
+        .select()
+        .from(mirroredReceiptLines)
+        .where(
+          and(
+            eq(mirroredReceiptLines.tenantId, tenantId),
+            inArray(mirroredReceiptLines.receiptId, slice),
+          ),
+        );
+      lineRows.push(...batch);
+    }
     const storeNameByRef = new Map(
       storeRows
         .filter((s) => s.externalRef)

@@ -528,7 +528,8 @@ export default function DatosSettingsPage() {
     setLoading(true);
     const params = new URLSearchParams({
       resource: requested,
-      limit: "1000",
+      // High enough for historical receipt/shift mirrors after sync:history.
+      limit: "20000",
     });
     if (filters.showDeleted) params.set("includeDeleted", "1");
     const res = await fetch(`/api/settings/datos?${params}`);
