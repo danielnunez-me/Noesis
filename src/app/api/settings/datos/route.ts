@@ -742,20 +742,22 @@ export async function GET(req: NextRequest) {
         ? s.cashMovements
         : [];
       const taxes = Array.isArray(s.taxes) ? s.taxes : [];
-      const payments = paymentsRaw.map((p) => {
+      const payments: Record<string, unknown>[] = paymentsRaw.map((p) => {
         const typeId =
           typeof p.payment_type_id === "string" ? p.payment_type_id : "";
         const name =
           (typeId && paymentNameById.get(typeId)) || typeId || "Pago";
         return { ...p, payment_type_name: name };
       });
-      const cashMovements = cashMovementsRaw.map((m) => {
-        const empId =
-          typeof m.employee_id === "string" ? m.employee_id : "";
-        const empName =
-          (empId && employeeNameById.get(empId)) || empId || null;
-        return empName ? { ...m, employee_name: empName } : { ...m };
-      });
+      const cashMovements: Record<string, unknown>[] = cashMovementsRaw.map(
+        (m) => {
+          const empId =
+            typeof m.employee_id === "string" ? m.employee_id : "";
+          const empName =
+            (empId && employeeNameById.get(empId)) || empId || null;
+          return empName ? { ...m, employee_name: empName } : { ...m };
+        },
+      );
       const paymentsLabel = payments.length
         ? payments
             .map((p) => {
