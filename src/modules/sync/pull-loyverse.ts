@@ -137,6 +137,61 @@ function maxUpdated(
 }
 
 /**
+ * Loyverse `show_deleted=true` can return multiple rows for the same id:
+ * the live object (deleted_at null) plus historical tombstones. Last-write
+ * without dedupe incorrectly soft-deletes live POS discounts/etc.
+ * Prefer non-deleted; if all deleted, keep the newest updated_at.
+ */
+function pickCanonicalByExternalId(
+  rows: Record<string, unknown>[],
+): Record<string, unknown>[] {
+  const best = new Map<string, Record<string, unknown>>();
+  for (const row of rows) {
+    const id = asString(row.id);
+    if (!id) continue;
+    const prev = best.get(id);
+    if (!prev) {
+      best.set(id, row);
+      continue;
+    }
+    const prevDel = asDate(prev.deleted_at);
+    const rowDel = asDate(row.deleted_at);
+    if (prevDel && !rowDel) {
+      best.set(id, row);
+      continue;
+    }
+    if (!prevDel && rowDel) continue;
+    const prevUp =
+      asDate(prev.updated_at)?.getTime() ??
+      asDate(prev.created_at)?.getTime() ??
+      0;
+    const rowUp =
+      asDate(row.updated_at)?.getTime() ??
+      asDate(row.created_at)?.getTime() ??
+      0;
+    if (rowUp >= prevUp) best.set(id, row);
+  }
+  return Array.from(best.values());
+}
+
+/** Skip older tombstones so they cannot overwrite an active mirror row. */
+function shouldApplyRemoteVersion(params: {
+  existingDeletedAt: Date | null | undefined;
+  existingRawUpdatedAt: unknown;
+  incoming: Record<string, unknown>;
+}): boolean {
+  const incomingDel = asDate(params.incoming.deleted_at);
+  if (!incomingDel) return true;
+  if (params.existingDeletedAt) return true;
+  const existingUp = asDate(params.existingRawUpdatedAt);
+  const incomingUp = asDate(params.incoming.updated_at);
+  if (existingUp && incomingUp && incomingUp.getTime() < existingUp.getTime()) {
+    return false;
+  }
+  return true;
+}
+
+/**
  * Pull official Loyverse resources into Postgres mirrors.
  * AI chat tools must read mirrors only — never call Loyverse in the hot path.
  * Endpoints: stores, categories, items(+variants), inventory, receipts,
@@ -951,10 +1006,32 @@ export async function pullLoyverseIntoMirrors(params: {
           ? { updated_at_min: updatedAtMin, show_deleted: "true" }
           : { show_deleted: "true" },
       );
-      for (const row of rows) {
+      const canonicalDiscounts = pickCanonicalByExternalId(rows);
+      for (const row of canonicalDiscounts) {
         const ext = asString(row.id);
         if (!ext) continue;
         const id = stableId("discount", params.tenantId, ext);
+        const existing = await db.query.mirroredDiscounts.findFirst({
+          where: and(
+            eq(mirroredDiscounts.tenantId, params.tenantId),
+            eq(mirroredDiscounts.externalId, ext),
+          ),
+        });
+        if (
+          existing &&
+          !shouldApplyRemoteVersion({
+            existingDeletedAt: existing.deletedAt,
+            existingRawUpdatedAt:
+              existing.raw &&
+              typeof existing.raw === "object" &&
+              !Array.isArray(existing.raw)
+                ? (existing.raw as Record<string, unknown>).updated_at
+                : null,
+            incoming: row,
+          })
+        ) {
+          continue;
+        }
         const payload = {
           tenantId: params.tenantId,
           connectionId: params.connectionId,
@@ -971,12 +1048,6 @@ export async function pullLoyverseIntoMirrors(params: {
           raw: row,
           updatedAt: new Date(),
         };
-        const existing = await db.query.mirroredDiscounts.findFirst({
-          where: and(
-            eq(mirroredDiscounts.tenantId, params.tenantId),
-            eq(mirroredDiscounts.externalId, ext),
-          ),
-        });
         if (!existing) {
           await db
             .insert(mirroredDiscounts)
@@ -1014,7 +1085,8 @@ export async function pullLoyverseIntoMirrors(params: {
           ? { updated_at_min: updatedAtMin, show_deleted: "true" }
           : { show_deleted: "true" },
       );
-      for (const row of rows) {
+      const canonicalModifiers = pickCanonicalByExternalId(rows);
+      for (const row of canonicalModifiers) {
         const ext = asString(row.id);
         if (!ext) continue;
         const id = stableId("mod", params.tenantId, ext);
@@ -1067,7 +1139,8 @@ export async function pullLoyverseIntoMirrors(params: {
         "pos_devices",
         { show_deleted: "true" },
       );
-      for (const row of rows) {
+      const canonicalPosDevices = pickCanonicalByExternalId(rows);
+      for (const row of canonicalPosDevices) {
         const ext = asString(row.id);
         if (!ext) continue;
         const id = stableId("posdev", params.tenantId, ext);
