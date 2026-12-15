@@ -330,8 +330,6 @@ export default function DatosSettingsPage() {
   const [filterDraft, setFilterDraft] =
     useState<DatosFilters>(EMPTY_DATOS_FILTERS);
   const [filterOpen, setFilterOpen] = useState(false);
-  /** Soft-deleted rows hidden by default; toolbar toggle can reveal them. */
-  const [showDeleted, setShowDeleted] = useState(false);
   const [rows, setRows] = useState<ProductRow[]>([]);
   const [editable, setEditable] = useState(false);
   const [writableResource, setWritableResource] = useState<string | null>(
@@ -375,7 +373,7 @@ export default function DatosSettingsPage() {
       resource: requested,
       limit: "1000",
     });
-    if (showDeleted) params.set("includeDeleted", "1");
+    if (filters.showDeleted) params.set("includeDeleted", "1");
     const res = await fetch(`/api/settings/datos?${params}`);
     const data = (await res.json()) as {
       rows?: ProductRow[];
@@ -396,7 +394,7 @@ export default function DatosSettingsPage() {
     setWritableResource(data.writableResource ?? null);
     setError(null);
     setLoading(false);
-  }, [resource, showDeleted]);
+  }, [resource, filters.showDeleted]);
 
   useEffect(() => {
     void load();
@@ -441,7 +439,6 @@ export default function DatosSettingsPage() {
     setFilters(EMPTY_DATOS_FILTERS);
     setFilterDraft(EMPTY_DATOS_FILTERS);
     setFilterOpen(false);
-    setShowDeleted(false);
     colsOwnerRef.current = null;
     setVisibleCols([]);
     setRows([]);
@@ -775,32 +772,9 @@ export default function DatosSettingsPage() {
             size="sm"
             className={cn(
               "h-10 px-2.5 sm:px-3",
-              showDeleted &&
+              filters.showDeleted &&
                 "border-amber-500/60 bg-amber-50 text-amber-950 dark:bg-amber-950/30 dark:text-amber-100",
             )}
-            aria-pressed={showDeleted}
-            aria-label={
-              showDeleted
-                ? "Ocultar registros eliminados"
-                : "Mostrar registros eliminados"
-            }
-            onClick={() => {
-              setShowDeleted((v) => !v);
-              setPage(1);
-            }}
-          >
-            <span className="hidden min-[400px]:inline">
-              {showDeleted ? "Ocultar eliminados" : "Mostrar eliminados"}
-            </span>
-            <span className="min-[400px]:hidden" aria-hidden>
-              {showDeleted ? "Ocultar" : "Elim."}
-            </span>
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            className="h-10 px-2.5 sm:px-3"
             aria-label={
               activeFilterCount > 0
                 ? `Filtros (${activeFilterCount} activos)`

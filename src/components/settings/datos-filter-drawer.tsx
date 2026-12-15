@@ -45,6 +45,8 @@ export type DatosFilters = {
   minTotal: string;
   maxTotal: string;
   manualCategory: string;
+  /** When true, Datos API includes soft-deleted rows (visual cue in table). */
+  showDeleted: boolean;
 };
 
 export const EMPTY_DATOS_FILTERS: DatosFilters = {
@@ -85,7 +87,24 @@ export const EMPTY_DATOS_FILTERS: DatosFilters = {
   minTotal: "",
   maxTotal: "",
   manualCategory: "",
+  showDeleted: false,
 };
+
+/** Resources whose mirrors have deleted_at (toggle is meaningful). */
+export function resourceSupportsSoftDelete(resource: ResourceId): boolean {
+  return (
+    resource === "productos" ||
+    resource === "categorias" ||
+    resource === "clientes" ||
+    resource === "empleados" ||
+    resource === "proveedores" ||
+    resource === "descuentos" ||
+    resource === "modificadores" ||
+    resource === "tipos_pago" ||
+    resource === "impuestos" ||
+    resource === "dispositivos_pos"
+  );
+}
 
 export type DatosFilterOptions = {
   categories: string[];
@@ -297,9 +316,15 @@ export function countActiveDatosFilters(
 }
 
 function relevantKeys(resource: ResourceId): (keyof DatosFilters)[] {
+  const softDelete: (keyof DatosFilters)[] = resourceSupportsSoftDelete(
+    resource,
+  )
+    ? ["showDeleted"]
+    : [];
   switch (resource) {
     case "productos":
       return [
+        ...softDelete,
         "hasName",
         "hasDescription",
         "hasSku",
@@ -318,9 +343,10 @@ function relevantKeys(resource: ResourceId): (keyof DatosFilters)[] {
         "maxCost",
       ];
     case "categorias":
-      return ["hasName", "hasColor"];
+      return [...softDelete, "hasName", "hasColor"];
     case "clientes":
       return [
+        ...softDelete,
         "hasName",
         "hasEmail",
         "hasPhone",
@@ -332,9 +358,10 @@ function relevantKeys(resource: ResourceId): (keyof DatosFilters)[] {
         "maxPoints",
       ];
     case "empleados":
-      return ["hasName", "hasEmail", "isOwner"];
+      return [...softDelete, "hasName", "hasEmail", "isOwner"];
     case "proveedores":
       return [
+        ...softDelete,
         "hasName",
         "hasEmail",
         "hasPhone",
@@ -344,6 +371,7 @@ function relevantKeys(resource: ResourceId): (keyof DatosFilters)[] {
       ];
     case "descuentos":
       return [
+        ...softDelete,
         "hasName",
         "discountType",
         "minDiscountPct",
@@ -359,6 +387,7 @@ function relevantKeys(resource: ResourceId): (keyof DatosFilters)[] {
     case "tipos_pago":
     case "impuestos":
     case "dispositivos_pos":
+      return [...softDelete, "hasName"];
     case "tiendas":
     case "turnos":
       return ["hasName"];
@@ -780,6 +809,28 @@ export function DatosFilterDrawer(props: {
         </div>
 
         <div className="min-h-0 flex-1 space-y-6 overflow-y-auto px-4 py-4">
+          {resourceSupportsSoftDelete(resource) ? (
+            <Section title="Registros eliminados">
+              <label className="flex cursor-pointer items-start gap-3 rounded-md border border-[var(--border)] px-3 py-3 text-sm">
+                <input
+                  type="checkbox"
+                  className="mt-0.5"
+                  checked={draft.showDeleted}
+                  onChange={(e) => set("showDeleted", e.target.checked)}
+                />
+                <span>
+                  <span className="block font-medium">
+                    Mostrar eliminados
+                  </span>
+                  <span className="mt-0.5 block text-[11px] text-[var(--muted-foreground)]">
+                    Por defecto están ocultos. Si los muestras, aparecen con
+                    la etiqueta «Eliminado».
+                  </span>
+                </span>
+              </label>
+            </Section>
+          ) : null}
+
           {(resource === "productos" ||
             resource === "categorias" ||
             resource === "clientes" ||
