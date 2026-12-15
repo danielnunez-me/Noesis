@@ -432,7 +432,7 @@ export function TopNav() {
         <div className="fixed inset-0 z-50 md:hidden" role="dialog" aria-modal="true">
           <button
             type="button"
-            className="absolute inset-0 bg-[color-mix(in_srgb,var(--foreground)_35%,transparent)]"
+            className="absolute inset-0 bg-black/45"
             aria-label="Cerrar menú"
             onClick={() => setMobileOpen(false)}
           />

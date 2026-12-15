@@ -856,7 +856,7 @@ export default function UsuariosPage() {
         <div className="fixed inset-0 z-50 flex justify-end">
           <button
             type="button"
-            className="absolute inset-0 bg-[color-mix(in_srgb,var(--foreground)_35%,transparent)]"
+            className="absolute inset-0 bg-black/45"
             aria-label="Cerrar panel"
             onClick={closeDrawer}
           />
