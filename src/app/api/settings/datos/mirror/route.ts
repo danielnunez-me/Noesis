@@ -425,3 +425,188 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: false, error: message }, { status: 500 });
   }
 }
+
+/**
+ * Local-only soft-delete: sets deleted_at on the mirror row. Does not call Loyverse.
+ * DELETE body { resource, externalId }
+ */
+export async function DELETE(req: NextRequest) {
+  const session = await getAppSession();
+  if (!session) {
+    return NextResponse.json({ error: "No autenticado" }, { status: 401 });
+  }
+  if (
+    !sessionHasPermission(session, PERMISSIONS.DATA_MANAGE) &&
+    !sessionHasPermission(session, PERMISSIONS.SETTINGS_MANAGE)
+  ) {
+    return NextResponse.json({ error: "Sin permiso" }, { status: 403 });
+  }
+
+  const tenantId = resolveDataTenantId(session.tenantId);
+  const body = (await req.json().catch(() => null)) as {
+    resource?: string;
+    externalId?: string;
+  } | null;
+  const resource = body?.resource?.trim() || "";
+  const externalId = body?.externalId?.trim() || "";
+  if (!resource || !externalId) {
+    return NextResponse.json(
+      { error: "resource y externalId son requeridos" },
+      { status: 400 },
+    );
+  }
+
+  const db = getDb();
+  const now = new Date();
+  const soft = { deletedAt: now, updatedAt: now };
+
+  try {
+    async function softDeleteRow(
+      find: () => Promise<{ id: string } | undefined>,
+      updateById: (id: string) => Promise<unknown>,
+    ) {
+      const existing = await find();
+      if (!existing) {
+        return NextResponse.json({ error: "No encontrado" }, { status: 404 });
+      }
+      await updateById(existing.id);
+      return NextResponse.json({
+        ok: true,
+        mode: "local",
+        resource,
+        softDeleted: true,
+      });
+    }
+
+    if (resource === "items") {
+      return softDeleteRow(
+        () =>
+          db.query.mirroredItems.findFirst({
+            where: and(
+              eq(mirroredItems.tenantId, tenantId),
+              eq(mirroredItems.externalId, externalId),
+            ),
+          }),
+        (id) =>
+          db.update(mirroredItems).set(soft).where(eq(mirroredItems.id, id)),
+      );
+    }
+    if (resource === "categories") {
+      return softDeleteRow(
+        () =>
+          db.query.mirroredCategories.findFirst({
+            where: and(
+              eq(mirroredCategories.tenantId, tenantId),
+              eq(mirroredCategories.externalId, externalId),
+            ),
+          }),
+        (id) =>
+          db
+            .update(mirroredCategories)
+            .set(soft)
+            .where(eq(mirroredCategories.id, id)),
+      );
+    }
+    if (resource === "customers") {
+      return softDeleteRow(
+        () =>
+          db.query.mirroredCustomers.findFirst({
+            where: and(
+              eq(mirroredCustomers.tenantId, tenantId),
+              eq(mirroredCustomers.externalId, externalId),
+            ),
+          }),
+        (id) =>
+          db
+            .update(mirroredCustomers)
+            .set(soft)
+            .where(eq(mirroredCustomers.id, id)),
+      );
+    }
+    if (resource === "suppliers") {
+      return softDeleteRow(
+        () =>
+          db.query.mirroredSuppliers.findFirst({
+            where: and(
+              eq(mirroredSuppliers.tenantId, tenantId),
+              eq(mirroredSuppliers.externalId, externalId),
+            ),
+          }),
+        (id) =>
+          db
+            .update(mirroredSuppliers)
+            .set(soft)
+            .where(eq(mirroredSuppliers.id, id)),
+      );
+    }
+    if (resource === "discounts") {
+      return softDeleteRow(
+        () =>
+          db.query.mirroredDiscounts.findFirst({
+            where: and(
+              eq(mirroredDiscounts.tenantId, tenantId),
+              eq(mirroredDiscounts.externalId, externalId),
+            ),
+          }),
+        (id) =>
+          db
+            .update(mirroredDiscounts)
+            .set(soft)
+            .where(eq(mirroredDiscounts.id, id)),
+      );
+    }
+    if (resource === "modifiers") {
+      return softDeleteRow(
+        () =>
+          db.query.mirroredModifiers.findFirst({
+            where: and(
+              eq(mirroredModifiers.tenantId, tenantId),
+              eq(mirroredModifiers.externalId, externalId),
+            ),
+          }),
+        (id) =>
+          db
+            .update(mirroredModifiers)
+            .set(soft)
+            .where(eq(mirroredModifiers.id, id)),
+      );
+    }
+    if (resource === "taxes") {
+      return softDeleteRow(
+        () =>
+          db.query.mirroredTaxes.findFirst({
+            where: and(
+              eq(mirroredTaxes.tenantId, tenantId),
+              eq(mirroredTaxes.externalId, externalId),
+            ),
+          }),
+        (id) =>
+          db.update(mirroredTaxes).set(soft).where(eq(mirroredTaxes.id, id)),
+      );
+    }
+    if (resource === "pos_devices") {
+      return softDeleteRow(
+        () =>
+          db.query.mirroredPosDevices.findFirst({
+            where: and(
+              eq(mirroredPosDevices.tenantId, tenantId),
+              eq(mirroredPosDevices.externalId, externalId),
+            ),
+          }),
+        (id) =>
+          db
+            .update(mirroredPosDevices)
+            .set(soft)
+            .where(eq(mirroredPosDevices.id, id)),
+      );
+    }
+
+    return NextResponse.json(
+      { error: `Recurso no admite soft-delete local: ${resource}` },
+      { status: 400 },
+    );
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Error local";
+    return NextResponse.json({ ok: false, error: message }, { status: 500 });
+  }
+}

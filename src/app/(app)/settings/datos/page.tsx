@@ -32,6 +32,7 @@ import {
   EMPTY_DATOS_FILTERS,
   type DatosFilters,
 } from "@/components/settings/datos-filter-drawer";
+import { DatosDeleteDialog } from "@/components/settings/datos-delete-dialog";
 import { DatosEditDrawer } from "@/components/settings/datos-edit-drawer";
 import { SettingsTabStrip } from "@/components/settings/settings-tab-strip";
 import { cn } from "@/lib/utils";
@@ -233,6 +234,9 @@ export default function DatosSettingsPage() {
   const [manualBody, setManualBody] = useState("");
   const [manualCategory, setManualCategory] = useState("general");
   const [saving, setSaving] = useState(false);
+  const [deleteRow, setDeleteRow] = useState<Record<string, unknown> | null>(
+    null,
+  );
 
   const load = useCallback(async () => {
     setLoading(true);
@@ -441,16 +445,17 @@ export default function DatosSettingsPage() {
   }
 
   useEffect(() => {
-    if (!drawerOpen && !colsOpen && !filterOpen) return;
+    if (!drawerOpen && !colsOpen && !filterOpen && !deleteRow) return;
     function onKey(e: KeyboardEvent) {
       if (e.key !== "Escape") return;
-      if (filterOpen) closeFilterDrawer();
+      if (deleteRow) closeDeleteDialog();
+      else if (filterOpen) closeFilterDrawer();
       else if (drawerOpen) closeDrawer();
       else setColsOpen(false);
     }
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
-  }, [drawerOpen, colsOpen, filterOpen]);
+  }, [drawerOpen, colsOpen, filterOpen, deleteRow]);
 
   async function onSaveDrawer(e: FormEvent) {
     e.preventDefault();
@@ -488,35 +493,69 @@ export default function DatosSettingsPage() {
     await load();
   }
 
-  async function onSoftDeleteRemote(row: Record<string, unknown>) {
-    if (!writableResource) return;
-    const externalId = String(row.externalId ?? "");
+  function openDeleteDialog(row: Record<string, unknown>) {
+    setMessage(null);
+    setError(null);
+    setDeleteRow(row);
+  }
+
+  function closeDeleteDialog() {
+    if (saving) return;
+    setDeleteRow(null);
+  }
+
+  async function confirmDeleteLocal() {
+    const writable = writableResource ?? writableForResource(resource);
+    if (!writable || !deleteRow) return;
+    const externalId = String(deleteRow.externalId ?? "");
     if (!externalId) return;
-    if (
-      !confirm(
-        `¿Eliminar en Loyverse (${writableResource}/${externalId})? Usa el DELETE oficial.`,
-      )
-    ) {
-      return;
-    }
     setSaving(true);
-    const res = await fetch("/api/integrations/loyverse/write", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        action: "delete",
-        resource: writableResource,
-        externalId,
-      }),
-    });
-    setSaving(false);
-    const data = (await res.json()) as { error?: string };
-    if (!res.ok) {
-      setError(data.error ?? "Delete falló");
-      return;
+    setError(null);
+    try {
+      const res = await fetch("/api/settings/datos/mirror", {
+        method: "DELETE",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ resource: writable, externalId }),
+      });
+      const data = (await res.json()) as { error?: string };
+      if (!res.ok) throw new Error(data.error ?? "No se pudo eliminar local");
+      setMessage("Eliminado solo en Postgres (soft-delete local).");
+      setDeleteRow(null);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Error al eliminar");
+    } finally {
+      setSaving(false);
     }
-    setMessage("Eliminación enviada a Loyverse.");
-    await load();
+  }
+
+  async function confirmDeleteLoyverse() {
+    const writable = writableResource ?? writableForResource(resource);
+    if (!writable || !deleteRow) return;
+    const externalId = String(deleteRow.externalId ?? "");
+    if (!externalId) return;
+    setSaving(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/integrations/loyverse/write", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "delete",
+          resource: writable,
+          externalId,
+        }),
+      });
+      const data = (await res.json()) as { error?: string };
+      if (!res.ok) throw new Error(data.error ?? "Delete en Loyverse falló");
+      setMessage("Eliminación enviada a Loyverse (POS) y mirror actualizado.");
+      setDeleteRow(null);
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Error al eliminar");
+    } finally {
+      setSaving(false);
+    }
   }
 
   return (
@@ -701,7 +740,7 @@ export default function DatosSettingsPage() {
                       }
                       onEdit={() => openEdit(row)}
                       onDeleteManual={() => onDelete(String(row.id))}
-                      onSoftDelete={() => void onSoftDeleteRemote(row)}
+                      onDeleteMirror={() => openDeleteDialog(row)}
                       editableManual={editable}
                     />
                   );
@@ -870,6 +909,29 @@ export default function DatosSettingsPage() {
           onError={(msg) => setError(msg)}
         />
       ) : null}
+
+      {deleteRow &&
+      (writableResource ?? writableForResource(resource)) ? (
+        <DatosDeleteDialog
+          open
+          resourceLabel={
+            RESOURCES.find((r) => r.id === resource)?.label ?? resource
+          }
+          writable={
+            (writableResource ?? writableForResource(resource)) as string
+          }
+          rowLabel={String(
+            deleteRow.name ??
+              deleteRow.title ??
+              deleteRow.externalId ??
+              "registro",
+          )}
+          saving={saving}
+          onClose={closeDeleteDialog}
+          onConfirmLocal={() => void confirmDeleteLocal()}
+          onConfirmLoyverse={() => void confirmDeleteLoyverse()}
+        />
+      ) : null}
     </div>
   );
 }
@@ -886,7 +948,7 @@ function FragmentRow(props: {
   onToggle: () => void;
   onEdit: () => void;
   onDeleteManual: () => void;
-  onSoftDelete: () => void;
+  onDeleteMirror: () => void;
 }) {
   const {
     row,
@@ -900,7 +962,7 @@ function FragmentRow(props: {
     onToggle,
     onEdit,
     onDeleteManual,
-    onSoftDelete,
+    onDeleteMirror,
   } = props;
   const variants = Array.isArray(row.variants) ? row.variants : [];
   const hasRealVariants = Boolean(row.hasRealVariants) && variants.length > 0;
@@ -967,9 +1029,9 @@ function FragmentRow(props: {
                 type="button"
                 disabled={saving}
                 className="text-xs text-red-700 hover:underline disabled:opacity-50"
-                onClick={onSoftDelete}
+                onClick={onDeleteMirror}
               >
-                Eliminar en Loyverse
+                Eliminar
               </button>
             ) : null}
           </td>
