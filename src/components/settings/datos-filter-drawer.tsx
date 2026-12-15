@@ -34,6 +34,9 @@ export type DatosFilters = {
   minPoints: string;
   maxPoints: string;
   hasCustomerCode: TriState;
+  hasContact: TriState;
+  hasWebsite: TriState;
+  hasCity: TriState;
   discountType: string;
   minDiscountPct: string;
   maxDiscountPct: string;
@@ -69,6 +72,9 @@ export const EMPTY_DATOS_FILTERS: DatosFilters = {
   minPoints: "",
   maxPoints: "",
   hasCustomerCode: "any",
+  hasContact: "any",
+  hasWebsite: "any",
+  hasCity: "any",
   discountType: "",
   minDiscountPct: "",
   maxDiscountPct: "",
@@ -303,7 +309,14 @@ function relevantKeys(resource: ResourceId): (keyof DatosFilters)[] {
     case "empleados":
       return ["hasName", "hasEmail", "isOwner"];
     case "proveedores":
-      return ["hasName", "hasEmail", "hasPhone"];
+      return [
+        "hasName",
+        "hasEmail",
+        "hasPhone",
+        "hasContact",
+        "hasWebsite",
+        "hasCity",
+      ];
     case "descuentos":
       return ["hasName", "discountType", "minDiscountPct", "maxDiscountPct"];
     case "recibos":
@@ -462,6 +475,27 @@ export function applyDatosFilters(
         Boolean(textOf(row, ["customerCode"]).trim()),
         filters.hasCustomerCode,
       )
+    ) {
+      return false;
+    }
+    if (
+      !matchesTri(
+        Boolean(textOf(row, ["contact"]).trim()),
+        filters.hasContact,
+      )
+    ) {
+      return false;
+    }
+    if (
+      !matchesTri(
+        Boolean(textOf(row, ["website"]).trim()),
+        filters.hasWebsite,
+      )
+    ) {
+      return false;
+    }
+    if (
+      !matchesTri(Boolean(textOf(row, ["city"]).trim()), filters.hasCity)
     ) {
       return false;
     }
@@ -883,6 +917,31 @@ export function DatosFilterDrawer(props: {
                   yesLabel="Con teléfono"
                   noLabel="Sin teléfono"
                 />
+              )}
+              {resource === "proveedores" && (
+                <>
+                  <TriField
+                    label="Persona de contacto"
+                    value={draft.hasContact}
+                    onChange={(v) => set("hasContact", v)}
+                    yesLabel="Con contacto"
+                    noLabel="Sin contacto"
+                  />
+                  <TriField
+                    label="Sitio web"
+                    value={draft.hasWebsite}
+                    onChange={(v) => set("hasWebsite", v)}
+                    yesLabel="Con web"
+                    noLabel="Sin web"
+                  />
+                  <TriField
+                    label="Ciudad"
+                    value={draft.hasCity}
+                    onChange={(v) => set("hasCity", v)}
+                    yesLabel="Con ciudad"
+                    noLabel="Sin ciudad"
+                  />
+                </>
               )}
               {resource === "empleados" && (
                 <TriField

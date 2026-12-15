@@ -154,10 +154,23 @@ export function fieldsForWritable(writable: string): EditField[] {
       ];
     case "suppliers":
       return [
-        { key: "name", label: "Nombre", required: true },
-        { key: "contact", label: "Contacto" },
-        { key: "email", label: "Email" },
-        { key: "phoneNumber", label: "Teléfono" },
+        { key: "name", label: "Nombre", required: true, maxLength: 64 },
+        { key: "contact", label: "Contacto", maxLength: 64 },
+        { key: "email", label: "Email", maxLength: 100 },
+        { key: "phoneNumber", label: "Teléfono", maxLength: 15 },
+        { key: "website", label: "Sitio web" },
+        { key: "address1", label: "Dirección 1", maxLength: 192 },
+        { key: "address2", label: "Dirección 2", maxLength: 192 },
+        { key: "city", label: "Ciudad", maxLength: 64 },
+        { key: "region", label: "Región / estado", maxLength: 64 },
+        { key: "postalCode", label: "Código postal", maxLength: 20 },
+        {
+          key: "countryCode",
+          label: "País (ISO)",
+          hint: "Código ISO 3166-1-alpha-2 (ej. VE, US)",
+          maxLength: 2,
+        },
+        { key: "note", label: "Nota", type: "textarea", maxLength: 500 },
       ];
     case "discounts":
       return [
@@ -225,6 +238,12 @@ export function validateSimpleDraft(
     if (points && Number.isNaN(numOrNull(points))) {
       errors.push("Puntos debe ser un número.");
     }
+    const cc = String(draft.countryCode ?? "").trim();
+    if (cc && !/^[A-Za-z]{2}$/.test(cc)) {
+      errors.push("País (ISO) debe ser un código de 2 letras.");
+    }
+  }
+  if (writable === "suppliers") {
     const cc = String(draft.countryCode ?? "").trim();
     if (cc && !/^[A-Za-z]{2}$/.test(cc)) {
       errors.push("País (ISO) debe ser un código de 2 letras.");
@@ -335,6 +354,15 @@ export function toLoyversePayload(
         contact: String(draft.contact ?? "").trim() || null,
         email: String(draft.email ?? "").trim() || null,
         phone_number: String(draft.phoneNumber ?? "").trim() || null,
+        website: String(draft.website ?? "").trim() || null,
+        address_1: String(draft.address1 ?? "").trim() || null,
+        address_2: String(draft.address2 ?? "").trim() || null,
+        city: String(draft.city ?? "").trim() || null,
+        region: String(draft.region ?? "").trim() || null,
+        postal_code: String(draft.postalCode ?? "").trim() || null,
+        country_code:
+          String(draft.countryCode ?? "").trim().toUpperCase() || null,
+        note: String(draft.note ?? "").trim() || null,
       };
     case "discounts": {
       const payload: Record<string, unknown> = {

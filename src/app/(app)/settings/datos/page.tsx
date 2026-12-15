@@ -129,6 +129,26 @@ const CLIENTES_COL_ORDER = [
   "id",
 ];
 
+/** Official Loyverse Supplier fields (display order). */
+const PROVEEDORES_COL_ORDER = [
+  "name",
+  "contact",
+  "email",
+  "phoneNumber",
+  "website",
+  "city",
+  "region",
+  "address1",
+  "address2",
+  "postalCode",
+  "countryCode",
+  "note",
+  "updatedAt",
+  "deletedAt",
+  "externalId",
+  "id",
+];
+
 /** Per-resource key: noesis-datos-cols:v3:<resourceId> */
 const COLS_STORAGE_PREFIX = "noesis-datos-cols:v3:";
 
@@ -144,6 +164,17 @@ const CLIENTES_DEFAULT_VISIBLE = [
   "city",
   "note",
   "lastVisit",
+];
+
+const PROVEEDORES_DEFAULT_VISIBLE = [
+  "name",
+  "contact",
+  "email",
+  "phoneNumber",
+  "website",
+  "city",
+  "countryCode",
+  "note",
 ];
 
 function stripHtml(input: string): string {
@@ -217,6 +248,10 @@ function compareValues(a: unknown, b: unknown): number {
 function defaultVisibleCols(resource: ResourceId, all: string[]): string[] {
   if (resource === "clientes") {
     const preferred = CLIENTES_DEFAULT_VISIBLE.filter((k) => all.includes(k));
+    return preferred.length ? preferred : all;
+  }
+  if (resource === "proveedores") {
+    const preferred = PROVEEDORES_DEFAULT_VISIBLE.filter((k) => all.includes(k));
     return preferred.length ? preferred : all;
   }
   return all;
@@ -347,7 +382,9 @@ export default function DatosSettingsPage() {
         ? PRODUCTOS_COL_ORDER
         : resource === "clientes"
           ? CLIENTES_COL_ORDER
-          : null;
+          : resource === "proveedores"
+            ? PROVEEDORES_COL_ORDER
+            : null;
     if (!order) return list;
     const rank = new Map(order.map((k, i) => [k, i]));
     return list.sort((a, b) => {

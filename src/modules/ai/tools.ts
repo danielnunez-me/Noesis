@@ -795,6 +795,10 @@ export function createTenantTools(tenantId: string | null) {
               contact: mirroredSuppliers.contact,
               email: mirroredSuppliers.email,
               phoneNumber: mirroredSuppliers.phoneNumber,
+              website: mirroredSuppliers.website,
+              city: mirroredSuppliers.city,
+              countryCode: mirroredSuppliers.countryCode,
+              note: mirroredSuppliers.note,
             })
             .from(mirroredSuppliers)
             .where(eq(mirroredSuppliers.tenantId, tenantId))

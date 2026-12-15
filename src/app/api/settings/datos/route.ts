@@ -472,7 +472,24 @@ export async function GET(req: NextRequest) {
   }
   if (resource === "proveedores") {
     const rows = await db
-      .select()
+      .select({
+        id: mirroredSuppliers.id,
+        externalId: mirroredSuppliers.externalId,
+        name: mirroredSuppliers.name,
+        contact: mirroredSuppliers.contact,
+        email: mirroredSuppliers.email,
+        phoneNumber: mirroredSuppliers.phoneNumber,
+        website: mirroredSuppliers.website,
+        address1: mirroredSuppliers.address1,
+        address2: mirroredSuppliers.address2,
+        city: mirroredSuppliers.city,
+        region: mirroredSuppliers.region,
+        postalCode: mirroredSuppliers.postalCode,
+        countryCode: mirroredSuppliers.countryCode,
+        note: mirroredSuppliers.note,
+        deletedAt: mirroredSuppliers.deletedAt,
+        updatedAt: mirroredSuppliers.updatedAt,
+      })
       .from(mirroredSuppliers)
       .where(
         and(
@@ -480,6 +497,9 @@ export async function GET(req: NextRequest) {
           includeDeleted
             ? undefined
             : sql`${mirroredSuppliers.deletedAt} is null`,
+          needle
+            ? sql`(lower(coalesce(${mirroredSuppliers.name}, '')) like ${needle} or lower(coalesce(${mirroredSuppliers.contact}, '')) like ${needle} or lower(coalesce(${mirroredSuppliers.email}, '')) like ${needle} or lower(coalesce(${mirroredSuppliers.phoneNumber}, '')) like ${needle} or lower(coalesce(${mirroredSuppliers.city}, '')) like ${needle})`
+            : undefined,
         ),
       )
       .limit(limit);
