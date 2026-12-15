@@ -4,6 +4,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type FormEvent,
 } from "react";
@@ -128,7 +129,8 @@ const CLIENTES_COL_ORDER = [
   "id",
 ];
 
-const COLS_STORAGE_PREFIX = "noesis-datos-cols:v2:";
+/** Per-resource key: noesis-datos-cols:v3:<resourceId> */
+const COLS_STORAGE_PREFIX = "noesis-datos-cols:v3:";
 
 /** Default visible columns when storage is empty / stale. */
 const CLIENTES_DEFAULT_VISIBLE = [
@@ -220,25 +222,22 @@ function defaultVisibleCols(resource: ResourceId, all: string[]): string[] {
   return all;
 }
 
+function colsStorageKey(resource: ResourceId): string {
+  return `${COLS_STORAGE_PREFIX}${resource}`;
+}
+
 function readVisibleCols(resource: ResourceId, all: string[]): string[] {
   const fallback = defaultVisibleCols(resource, all);
   if (typeof window === "undefined") return fallback;
   try {
-    const raw = window.localStorage.getItem(`${COLS_STORAGE_PREFIX}${resource}`);
+    const raw = window.localStorage.getItem(colsStorageKey(resource));
     if (!raw) return fallback;
     const parsed = JSON.parse(raw) as unknown;
     if (!Array.isArray(parsed)) return fallback;
+    // Keep stored order, drop unknown keys for this table only.
     const allowed = parsed.filter(
       (k): k is string => typeof k === "string" && all.includes(k),
     );
-    // Stale prefs (pre-enrichment) missing points → use clientes defaults.
-    if (
-      resource === "clientes" &&
-      all.includes("totalPoints") &&
-      !allowed.includes("totalPoints")
-    ) {
-      return fallback;
-    }
     return allowed.length ? allowed : fallback;
   } catch {
     return fallback;
@@ -246,9 +245,10 @@ function readVisibleCols(resource: ResourceId, all: string[]): string[] {
 }
 
 function persistVisibleCols(resource: ResourceId, cols: string[]) {
+  if (!cols.length) return;
   try {
     window.localStorage.setItem(
-      `${COLS_STORAGE_PREFIX}${resource}`,
+      colsStorageKey(resource),
       JSON.stringify(cols),
     );
   } catch {
@@ -278,6 +278,12 @@ export default function DatosSettingsPage() {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState<(typeof PAGE_SIZES)[number]>(25);
   const [visibleCols, setVisibleCols] = useState<string[]>([]);
+  /** Resource whose rows currently back `allColumns` / column prefs. */
+  const [rowsResource, setRowsResource] = useState<ResourceId | null>(null);
+  /** Resource the in-memory `visibleCols` were hydrated for (blocks cross-tab persist). */
+  const colsOwnerRef = useRef<ResourceId | null>(null);
+  const resourceRef = useRef(resource);
+  resourceRef.current = resource;
   const [colsOpen, setColsOpen] = useState(false);
 
   const [drawerOpen, setDrawerOpen] = useState(false);
@@ -294,9 +300,10 @@ export default function DatosSettingsPage() {
   );
 
   const load = useCallback(async () => {
+    const requested = resource;
     setLoading(true);
     const params = new URLSearchParams({
-      resource,
+      resource: requested,
       limit: "1000",
     });
     const res = await fetch(`/api/settings/datos?${params}`);
@@ -306,12 +313,15 @@ export default function DatosSettingsPage() {
       writableResource?: string | null;
       error?: string;
     };
+    // Ignore stale responses if the user switched tabs mid-flight.
+    if (resourceRef.current !== requested) return;
     if (!res.ok) {
       setError(data.error ?? "Error al cargar");
       setLoading(false);
       return;
     }
     setRows(data.rows ?? []);
+    setRowsResource(requested);
     setEditable(Boolean(data.editable));
     setWritableResource(data.writableResource ?? null);
     setError(null);
@@ -323,7 +333,8 @@ export default function DatosSettingsPage() {
   }, [load]);
 
   const allColumns = useMemo(() => {
-    if (!rows.length) return [] as string[];
+    // Never derive columns from another tab's rows (prevents pref leaks).
+    if (rowsResource !== resource || !rows.length) return [] as string[];
     const keys = new Set<string>();
     for (const row of rows.slice(0, 40)) {
       for (const k of Object.keys(row)) {
@@ -345,7 +356,7 @@ export default function DatosSettingsPage() {
       if (ai !== bi) return ai - bi;
       return a.localeCompare(b);
     });
-  }, [rows, resource]);
+  }, [rows, resource, rowsResource]);
 
   useEffect(() => {
     setPage(1);
@@ -356,33 +367,40 @@ export default function DatosSettingsPage() {
     setFilters(EMPTY_DATOS_FILTERS);
     setFilterDraft(EMPTY_DATOS_FILTERS);
     setFilterOpen(false);
+    colsOwnerRef.current = null;
     setVisibleCols([]);
     setRows([]);
+    setRowsResource(null);
     setExpanded({});
   }, [resource]);
 
+  // Hydrate column visibility from per-resource localStorage once rows match tab.
   useEffect(() => {
+    if (rowsResource !== resource) return;
     if (!allColumns.length) return;
-    setVisibleCols((prev) => {
-      // Hydrate from storage per resource (reset on tab change via empty prev).
-      if (!prev.length) return readVisibleCols(resource, allColumns);
-      // Enrichment: force Clientes defaults when points column appears but isn't visible.
-      if (
-        resource === "clientes" &&
-        allColumns.includes("totalPoints") &&
-        !prev.includes("totalPoints")
-      ) {
-        return readVisibleCols(resource, allColumns);
-      }
-      const kept = prev.filter((c) => allColumns.includes(c));
-      return kept.length ? kept : readVisibleCols(resource, allColumns);
-    });
-  }, [resource, allColumns]);
+    if (colsOwnerRef.current === resource) {
+      // Same tab already hydrated — prune keys that vanished; don't clobber prefs.
+      setVisibleCols((prev) => {
+        const kept = prev.filter((c) => allColumns.includes(c));
+        return kept.length ? kept : readVisibleCols(resource, allColumns);
+      });
+      return;
+    }
+    const next = readVisibleCols(resource, allColumns);
+    colsOwnerRef.current = resource;
+    setVisibleCols(next);
+  }, [resource, rowsResource, allColumns]);
 
+  // Persist only when in-memory prefs belong to the active table.
   useEffect(() => {
+    if (colsOwnerRef.current !== resource) return;
+    if (rowsResource !== resource) return;
     if (!allColumns.length || !visibleCols.length) return;
-    persistVisibleCols(resource, visibleCols);
-  }, [resource, visibleCols, allColumns]);
+    // Only store keys that exist on this table.
+    const scoped = visibleCols.filter((c) => allColumns.includes(c));
+    if (!scoped.length) return;
+    persistVisibleCols(resource, scoped);
+  }, [resource, rowsResource, visibleCols, allColumns]);
 
   const displayColumns = useMemo(() => {
     if (!visibleCols.length) return allColumns;
@@ -444,13 +462,16 @@ export default function DatosSettingsPage() {
   }
 
   function toggleColumn(col: string) {
+    if (colsOwnerRef.current !== resource) return;
     setVisibleCols((prev) => {
       const base = prev.length ? prev : allColumns;
       if (base.includes(col)) {
         if (base.length <= 1) return base;
         return base.filter((c) => c !== col);
       }
-      return [...base, col];
+      // Keep table column order when adding.
+      const next = new Set([...base, col]);
+      return allColumns.filter((c) => next.has(c));
     });
   }
 
