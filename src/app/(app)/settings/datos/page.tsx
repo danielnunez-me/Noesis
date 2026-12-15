@@ -357,6 +357,8 @@ export default function DatosSettingsPage() {
     setFilterDraft(EMPTY_DATOS_FILTERS);
     setFilterOpen(false);
     setVisibleCols([]);
+    setRows([]);
+    setExpanded({});
   }, [resource]);
 
   useEffect(() => {
@@ -364,6 +366,14 @@ export default function DatosSettingsPage() {
     setVisibleCols((prev) => {
       // Hydrate from storage per resource (reset on tab change via empty prev).
       if (!prev.length) return readVisibleCols(resource, allColumns);
+      // Enrichment: force Clientes defaults when points column appears but isn't visible.
+      if (
+        resource === "clientes" &&
+        allColumns.includes("totalPoints") &&
+        !prev.includes("totalPoints")
+      ) {
+        return readVisibleCols(resource, allColumns);
+      }
       const kept = prev.filter((c) => allColumns.includes(c));
       return kept.length ? kept : readVisibleCols(resource, allColumns);
     });
