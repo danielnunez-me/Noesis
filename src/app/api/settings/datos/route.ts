@@ -685,17 +685,132 @@ export async function GET(req: NextRequest) {
     });
   }
   if (resource === "turnos") {
-    const rows = await db
-      .select()
-      .from(mirroredShifts)
-      .where(eq(mirroredShifts.tenantId, tenantId))
-      .orderBy(desc(mirroredShifts.openedAt))
-      .limit(limit);
+    const [shiftRows, storeRows, employeeRows, posRows, paymentTypeRows] =
+      await Promise.all([
+        db
+          .select()
+          .from(mirroredShifts)
+          .where(eq(mirroredShifts.tenantId, tenantId))
+          .orderBy(desc(mirroredShifts.openedAt))
+          .limit(limit),
+        db
+          .select({
+            name: stores.name,
+            externalRef: stores.externalRef,
+          })
+          .from(stores)
+          .where(eq(stores.tenantId, tenantId)),
+        db
+          .select({
+            name: mirroredEmployees.name,
+            externalId: mirroredEmployees.externalId,
+          })
+          .from(mirroredEmployees)
+          .where(eq(mirroredEmployees.tenantId, tenantId)),
+        db
+          .select({
+            name: mirroredPosDevices.name,
+            externalId: mirroredPosDevices.externalId,
+          })
+          .from(mirroredPosDevices)
+          .where(eq(mirroredPosDevices.tenantId, tenantId)),
+        db
+          .select({
+            name: mirroredPaymentTypes.name,
+            externalId: mirroredPaymentTypes.externalId,
+          })
+          .from(mirroredPaymentTypes)
+          .where(eq(mirroredPaymentTypes.tenantId, tenantId)),
+      ]);
+    const storeNameByRef = new Map(
+      storeRows
+        .filter((s) => s.externalRef)
+        .map((s) => [s.externalRef as string, s.name ?? s.externalRef!]),
+    );
+    const employeeNameById = new Map(
+      employeeRows.map((e) => [e.externalId, e.name ?? e.externalId]),
+    );
+    const posNameById = new Map(
+      posRows.map((p) => [p.externalId, p.name ?? p.externalId]),
+    );
+    const paymentNameById = new Map(
+      paymentTypeRows.map((p) => [p.externalId, p.name ?? p.externalId]),
+    );
+    const rows = shiftRows.map((s) => {
+      const payments = Array.isArray(s.payments) ? s.payments : [];
+      const cashMovements = Array.isArray(s.cashMovements)
+        ? s.cashMovements
+        : [];
+      const taxes = Array.isArray(s.taxes) ? s.taxes : [];
+      const paymentsLabel = payments.length
+        ? payments
+            .map((p) => {
+              const typeId =
+                typeof p.payment_type_id === "string"
+                  ? p.payment_type_id
+                  : "";
+              const name =
+                (typeId && paymentNameById.get(typeId)) || typeId || "Pago";
+              const amount =
+                p.money_amount != null ? String(p.money_amount) : "—";
+              return `${name}: ${amount}`;
+            })
+            .join(" · ")
+        : "—";
+      const openedById =
+        s.openedByEmployeeExternalId ?? s.employeeExternalId ?? null;
+      const closedById = s.closedByEmployeeExternalId ?? null;
+      return {
+        id: s.id,
+        externalId: s.externalId,
+        estado: s.closedAt ? "Cerrado" : "Abierto",
+        store: s.storeExternalId
+          ? (storeNameByRef.get(s.storeExternalId) ?? s.storeExternalId)
+          : null,
+        posDevice: s.posDeviceExternalId
+          ? (posNameById.get(s.posDeviceExternalId) ?? s.posDeviceExternalId)
+          : null,
+        openedBy: openedById
+          ? (employeeNameById.get(openedById) ?? openedById)
+          : null,
+        closedBy: closedById
+          ? (employeeNameById.get(closedById) ?? closedById)
+          : null,
+        openedAt: s.openedAt,
+        closedAt: s.closedAt,
+        startingCash: s.startingCash,
+        cashPayments: s.cashPayments,
+        cashRefunds: s.cashRefunds,
+        paidIn: s.paidIn,
+        paidOut: s.paidOut,
+        expectedCash: s.expectedCash,
+        actualCash: s.actualCash,
+        grossSales: s.grossSales,
+        refunds: s.refunds,
+        discounts: s.discounts,
+        netSales: s.netSales,
+        tip: s.tip,
+        surcharge: s.surcharge,
+        paymentsLabel,
+        cashMovementsCount: cashMovements.length,
+        taxesCount: taxes.length,
+        // Nested official arrays for read-only detail drawer.
+        taxes,
+        payments,
+        cashMovements,
+        storeExternalId: s.storeExternalId,
+        posDeviceExternalId: s.posDeviceExternalId,
+        openedByEmployeeExternalId: openedById,
+        closedByEmployeeExternalId: closedById,
+        updatedAt: s.updatedAt,
+      };
+    });
     return NextResponse.json({
       tenantId,
       resource,
       editable: false,
       writableResource: null,
+      viewOnly: true,
       rows,
     });
   }

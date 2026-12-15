@@ -45,6 +45,14 @@ export type DatosFilters = {
   minTotal: string;
   maxTotal: string;
   manualCategory: string;
+  /** Turnos: closed vs open (official closed_at). */
+  shiftClosed: TriState;
+  /** Turnos: store display name. */
+  shiftStoreName: string;
+  minNetSales: string;
+  maxNetSales: string;
+  minActualCash: string;
+  maxActualCash: string;
   /** When true, Datos API includes soft-deleted rows (visual cue in table). */
   showDeleted: boolean;
 };
@@ -87,6 +95,12 @@ export const EMPTY_DATOS_FILTERS: DatosFilters = {
   minTotal: "",
   maxTotal: "",
   manualCategory: "",
+  shiftClosed: "any",
+  shiftStoreName: "",
+  minNetSales: "",
+  maxNetSales: "",
+  minActualCash: "",
+  maxActualCash: "",
   showDeleted: false,
 };
 
@@ -302,6 +316,23 @@ export function collectDescuentosFilterOptions(
   };
 }
 
+/** Store names from turnos enriched `store` label. */
+export function collectTurnosFilterOptions(
+  rows: Record<string, unknown>[],
+): DatosFilterOptions {
+  const stores = new Set<string>();
+  for (const row of rows) {
+    const name = textOf(row, ["store"]).trim();
+    if (name && name !== "—") stores.add(name);
+  }
+  return {
+    categories: [],
+    stores: Array.from(stores).sort((a, b) =>
+      a.localeCompare(b, "es", { sensitivity: "base" }),
+    ),
+  };
+}
+
 export function countActiveDatosFilters(
   filters: DatosFilters,
   resource: ResourceId,
@@ -389,8 +420,16 @@ function relevantKeys(resource: ResourceId): (keyof DatosFilters)[] {
     case "dispositivos_pos":
       return [...softDelete, "hasName"];
     case "tiendas":
-    case "turnos":
       return ["hasName"];
+    case "turnos":
+      return [
+        "shiftClosed",
+        "shiftStoreName",
+        "minNetSales",
+        "maxNetSales",
+        "minActualCash",
+        "maxActualCash",
+      ];
     default:
       return ["hasName"];
   }
@@ -610,7 +649,26 @@ export function applyDatosFilters(
       if (String(row.category ?? "") !== filters.manualCategory) return false;
     }
 
-    void resource;
+    if (resource === "turnos") {
+      const closed = Boolean(row.closedAt) || row.estado === "Cerrado";
+      if (!matchesTri(closed, filters.shiftClosed)) return false;
+      if (filters.shiftStoreName) {
+        if (textOf(row, ["store"]).trim() !== filters.shiftStoreName) {
+          return false;
+        }
+      }
+      const net = numOf(row.netSales);
+      const minNet = numOf(filters.minNetSales);
+      const maxNet = numOf(filters.maxNetSales);
+      if (minNet != null && (net == null || net < minNet)) return false;
+      if (maxNet != null && (net == null || net > maxNet)) return false;
+      const cash = numOf(row.actualCash);
+      const minCash = numOf(filters.minActualCash);
+      const maxCash = numOf(filters.maxActualCash);
+      if (minCash != null && (cash == null || cash < minCash)) return false;
+      if (maxCash != null && (cash == null || cash > maxCash)) return false;
+    }
+
     return true;
   });
 }
@@ -842,7 +900,6 @@ export function DatosFilterDrawer(props: {
             resource === "impuestos" ||
             resource === "dispositivos_pos" ||
             resource === "tiendas" ||
-            resource === "turnos" ||
             resource === "manuales") && (
             <Section title="Identidad">
               <TriField
@@ -1156,6 +1213,48 @@ export function DatosFilterDrawer(props: {
                   label="Total máximo"
                   value={draft.maxTotal}
                   onChange={(v) => set("maxTotal", v)}
+                />
+              </div>
+            </Section>
+          )}
+
+          {resource === "turnos" && (
+            <Section title="Turno">
+              <TriField
+                label="Estado"
+                value={draft.shiftClosed}
+                onChange={(v) => set("shiftClosed", v)}
+                yesLabel="Cerrado"
+                noLabel="Abierto"
+              />
+              <SelectField
+                label="Tienda"
+                value={draft.shiftStoreName}
+                onChange={(v) => set("shiftStoreName", v)}
+                options={storeOptions}
+              />
+              <div className="grid grid-cols-2 gap-3">
+                <NumberField
+                  label="Ventas netas mín."
+                  value={draft.minNetSales}
+                  onChange={(v) => set("minNetSales", v)}
+                />
+                <NumberField
+                  label="Ventas netas máx."
+                  value={draft.maxNetSales}
+                  onChange={(v) => set("maxNetSales", v)}
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <NumberField
+                  label="Efectivo real mín."
+                  value={draft.minActualCash}
+                  onChange={(v) => set("minActualCash", v)}
+                />
+                <NumberField
+                  label="Efectivo real máx."
+                  value={draft.maxActualCash}
+                  onChange={(v) => set("maxActualCash", v)}
                 />
               </div>
             </Section>

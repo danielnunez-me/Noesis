@@ -338,6 +338,7 @@ export const mirroredTaxes = pgTable(
   ],
 );
 
+/** Official GET /shifts (read-only; no POST/DELETE in Loyverse OpenAPI). */
 export const mirroredShifts = pgTable(
   "mirrored_shifts",
   {
@@ -350,9 +351,34 @@ export const mirroredShifts = pgTable(
       .references(() => posConnections.id, { onDelete: "cascade" }),
     externalId: text("external_id").notNull(),
     storeExternalId: text("store_external_id"),
+    posDeviceExternalId: text("pos_device_external_id"),
+    /** @deprecated prefer openedByEmployeeExternalId (legacy column). */
     employeeExternalId: text("employee_external_id"),
+    openedByEmployeeExternalId: text("opened_by_employee_external_id"),
+    closedByEmployeeExternalId: text("closed_by_employee_external_id"),
     openedAt: timestamp("opened_at", { withTimezone: true }),
     closedAt: timestamp("closed_at", { withTimezone: true }),
+    startingCash: numeric("starting_cash", { precision: 18, scale: 4 }),
+    cashPayments: numeric("cash_payments", { precision: 18, scale: 4 }),
+    cashRefunds: numeric("cash_refunds", { precision: 18, scale: 4 }),
+    paidIn: numeric("paid_in", { precision: 18, scale: 4 }),
+    paidOut: numeric("paid_out", { precision: 18, scale: 4 }),
+    expectedCash: numeric("expected_cash", { precision: 18, scale: 4 }),
+    actualCash: numeric("actual_cash", { precision: 18, scale: 4 }),
+    grossSales: numeric("gross_sales", { precision: 18, scale: 4 }),
+    refunds: numeric("refunds", { precision: 18, scale: 4 }),
+    discounts: numeric("discounts", { precision: 18, scale: 4 }),
+    netSales: numeric("net_sales", { precision: 18, scale: 4 }),
+    tip: numeric("tip", { precision: 18, scale: 4 }),
+    surcharge: numeric("surcharge", { precision: 18, scale: 4 }),
+    /** Official nested arrays kept for detail drawer. */
+    taxes: jsonb("taxes").$type<Array<Record<string, unknown>>>().default([]),
+    payments: jsonb("payments")
+      .$type<Array<Record<string, unknown>>>()
+      .default([]),
+    cashMovements: jsonb("cash_movements")
+      .$type<Array<Record<string, unknown>>>()
+      .default([]),
     raw: jsonb("raw").$type<Record<string, unknown>>(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),

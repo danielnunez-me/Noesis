@@ -952,14 +952,43 @@ export async function pullLoyverseIntoMirrors(params: {
         const ext = asString(row.id);
         if (!ext) continue;
         const id = stableId("shift", params.tenantId, ext);
+        const openedBy =
+          asString(row.opened_by_employee) ?? asString(row.employee_id);
+        const asJsonArray = (v: unknown): Record<string, unknown>[] =>
+          Array.isArray(v)
+            ? (v as unknown[]).filter(
+                (x): x is Record<string, unknown> =>
+                  Boolean(x) && typeof x === "object" && !Array.isArray(x),
+              )
+            : [];
         const payload = {
           tenantId: params.tenantId,
           connectionId: params.connectionId,
           externalId: ext,
           storeExternalId: asString(row.store_id) ?? undefined,
-          employeeExternalId: asString(row.employee_id) ?? undefined,
+          posDeviceExternalId: asString(row.pos_device_id) ?? undefined,
+          employeeExternalId: openedBy ?? undefined,
+          openedByEmployeeExternalId: openedBy ?? undefined,
+          closedByEmployeeExternalId:
+            asString(row.closed_by_employee) ?? undefined,
           openedAt: asDate(row.opened_at) ?? asDate(row.created_at),
           closedAt: asDate(row.closed_at),
+          startingCash: asNumberString(row.starting_cash) ?? undefined,
+          cashPayments: asNumberString(row.cash_payments) ?? undefined,
+          cashRefunds: asNumberString(row.cash_refunds) ?? undefined,
+          paidIn: asNumberString(row.paid_in) ?? undefined,
+          paidOut: asNumberString(row.paid_out) ?? undefined,
+          expectedCash: asNumberString(row.expected_cash) ?? undefined,
+          actualCash: asNumberString(row.actual_cash) ?? undefined,
+          grossSales: asNumberString(row.gross_sales) ?? undefined,
+          refunds: asNumberString(row.refunds) ?? undefined,
+          discounts: asNumberString(row.discounts) ?? undefined,
+          netSales: asNumberString(row.net_sales) ?? undefined,
+          tip: asNumberString(row.tip) ?? undefined,
+          surcharge: asNumberString(row.surcharge) ?? undefined,
+          taxes: asJsonArray(row.taxes),
+          payments: asJsonArray(row.payments),
+          cashMovements: asJsonArray(row.cash_movements),
           raw: row,
           updatedAt: new Date(),
         };

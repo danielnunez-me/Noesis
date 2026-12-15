@@ -29,6 +29,7 @@ import {
   applyDatosFilters,
   collectDescuentosFilterOptions,
   collectProductosFilterOptions,
+  collectTurnosFilterOptions,
   countActiveDatosFilters,
   DatosFilterDrawer,
   EMPTY_DATOS_FILTERS,
@@ -36,6 +37,7 @@ import {
 } from "@/components/settings/datos-filter-drawer";
 import { DatosDeleteDialog } from "@/components/settings/datos-delete-dialog";
 import { DatosEditDrawer } from "@/components/settings/datos-edit-drawer";
+import { DatosShiftDrawer } from "@/components/settings/datos-shift-drawer";
 import { SettingsTabStrip } from "@/components/settings/settings-tab-strip";
 import { cn } from "@/lib/utils";
 import { writableForResource } from "@/modules/datos/edit-specs";
@@ -90,6 +92,15 @@ const HIDDEN_KEYS = new Set([
   // Soft-delete shown via row badge/styling, not as a raw column.
   "deletedAt",
   "permanentDeletionAt",
+  // Turnos: IDs + nested arrays belong in the detail drawer.
+  "storeExternalId",
+  "posDeviceExternalId",
+  "employeeExternalId",
+  "openedByEmployeeExternalId",
+  "closedByEmployeeExternalId",
+  "taxes",
+  "payments",
+  "cashMovements",
 ]);
 
 const PRODUCTOS_COL_ORDER = [
@@ -168,6 +179,36 @@ const DESCUENTOS_COL_ORDER = [
   "id",
 ];
 
+/** Official Loyverse Shift fields (GET /shifts; display order). */
+const TURNOS_COL_ORDER = [
+  "estado",
+  "store",
+  "posDevice",
+  "openedBy",
+  "closedBy",
+  "openedAt",
+  "closedAt",
+  "startingCash",
+  "cashPayments",
+  "cashRefunds",
+  "paidIn",
+  "paidOut",
+  "expectedCash",
+  "actualCash",
+  "grossSales",
+  "refunds",
+  "discounts",
+  "netSales",
+  "tip",
+  "surcharge",
+  "paymentsLabel",
+  "cashMovementsCount",
+  "taxesCount",
+  "updatedAt",
+  "externalId",
+  "id",
+];
+
 /** Per-resource key: noesis-datos-cols:v3:<resourceId> */
 const COLS_STORAGE_PREFIX = "noesis-datos-cols:v3:";
 
@@ -203,6 +244,18 @@ const DESCUENTOS_DEFAULT_VISIBLE = [
   "discountAmount",
   "restrictedAccess",
   "stores",
+];
+
+const TURNOS_DEFAULT_VISIBLE = [
+  "estado",
+  "store",
+  "openedBy",
+  "openedAt",
+  "closedAt",
+  "startingCash",
+  "netSales",
+  "expectedCash",
+  "actualCash",
 ];
 
 function stripHtml(input: string): string {
@@ -286,6 +339,10 @@ function defaultVisibleCols(resource: ResourceId, all: string[]): string[] {
     const preferred = DESCUENTOS_DEFAULT_VISIBLE.filter((k) => all.includes(k));
     return preferred.length ? preferred : all;
   }
+  if (resource === "turnos") {
+    const preferred = TURNOS_DEFAULT_VISIBLE.filter((k) => all.includes(k));
+    return preferred.length ? preferred : all;
+  }
   return all;
 }
 
@@ -354,7 +411,9 @@ export default function DatosSettingsPage() {
   const [colsOpen, setColsOpen] = useState(false);
 
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [drawerMode, setDrawerMode] = useState<"manual" | "mirror">("manual");
+  const [drawerMode, setDrawerMode] = useState<"manual" | "mirror" | "view">(
+    "manual",
+  );
   const [editingRow, setEditingRow] = useState<Record<string, unknown> | null>(
     null,
   );
@@ -419,7 +478,9 @@ export default function DatosSettingsPage() {
             ? PROVEEDORES_COL_ORDER
             : resource === "descuentos"
               ? DESCUENTOS_COL_ORDER
-              : null;
+              : resource === "turnos"
+                ? TURNOS_COL_ORDER
+                : null;
     if (!order) return list;
     const rank = new Map(order.map((k, i) => [k, i]));
     return list.sort((a, b) => {
@@ -487,7 +548,9 @@ export default function DatosSettingsPage() {
         ? collectProductosFilterOptions(rows as Record<string, unknown>[])
         : resource === "descuentos"
           ? collectDescuentosFilterOptions(rows as Record<string, unknown>[])
-          : { categories: [], stores: [] },
+          : resource === "turnos"
+            ? collectTurnosFilterOptions(rows as Record<string, unknown>[])
+            : { categories: [], stores: [] },
     [resource, rows],
   );
 
@@ -525,6 +588,7 @@ export default function DatosSettingsPage() {
   const canEditRow = Boolean(
     editable || writableResource || writableForResource(resource),
   );
+  const canViewRow = resource === "turnos";
 
   function toggleSort(col: string) {
     if (sortKey !== col) {
@@ -601,6 +665,12 @@ export default function DatosSettingsPage() {
       setManualTitle(String(row.title ?? ""));
       setManualBody(String(row.body ?? ""));
       setManualCategory(String(row.category ?? "general"));
+      setDrawerOpen(true);
+      return;
+    }
+    if (resource === "turnos") {
+      setDrawerMode("view");
+      setEditingRow(row);
       setDrawerOpen(true);
       return;
     }
@@ -885,7 +955,7 @@ export default function DatosSettingsPage() {
                       </th>
                     );
                   })}
-                  {canEditRow || writableResource ? (
+                  {canEditRow || writableResource || canViewRow ? (
                     <th className="px-3 py-2 font-medium">
                       <span className="sr-only">Acciones</span>
                     </th>
@@ -904,6 +974,7 @@ export default function DatosSettingsPage() {
                       resource={resource}
                       open={open}
                       canEdit={canEditRow}
+                      canView={canViewRow}
                       writableResource={writableResource}
                       saving={saving}
                       onToggle={() =>
@@ -982,7 +1053,9 @@ export default function DatosSettingsPage() {
         onClear={clearFilterDrawer}
         onClose={closeFilterDrawer}
         filterOptions={
-          resource === "productos" || resource === "descuentos"
+          resource === "productos" ||
+          resource === "descuentos" ||
+          resource === "turnos"
             ? productosFilterOptions
             : undefined
         }
@@ -1083,6 +1156,10 @@ export default function DatosSettingsPage() {
         />
       ) : null}
 
+      {drawerOpen && drawerMode === "view" && editingRow ? (
+        <DatosShiftDrawer open row={editingRow} onClose={closeDrawer} />
+      ) : null}
+
       {deleteRow &&
       (writableResource ?? writableForResource(resource)) ? (
         <DatosDeleteDialog
@@ -1115,6 +1192,7 @@ function FragmentRow(props: {
   resource: ResourceId;
   open: boolean;
   canEdit: boolean;
+  canView: boolean;
   editableManual: boolean;
   writableResource: string | null;
   saving: boolean;
@@ -1129,6 +1207,7 @@ function FragmentRow(props: {
     resource,
     open,
     canEdit,
+    canView,
     editableManual,
     writableResource,
     saving,
@@ -1139,7 +1218,7 @@ function FragmentRow(props: {
   } = props;
   const variants = Array.isArray(row.variants) ? row.variants : [];
   const hasRealVariants = Boolean(row.hasRealVariants) && variants.length > 0;
-  const showActions = canEdit || Boolean(writableResource);
+  const showActions = canEdit || canView || Boolean(writableResource);
   const isDeleted = Boolean(row.deletedAt);
 
   return (
@@ -1203,6 +1282,15 @@ function FragmentRow(props: {
               </span>
             ) : (
               <>
+                {canView ? (
+                  <button
+                    type="button"
+                    className="mr-2 text-xs font-medium text-[var(--brand)] hover:underline"
+                    onClick={onEdit}
+                  >
+                    Ver
+                  </button>
+                ) : null}
                 {canEdit ? (
                   <button
                     type="button"

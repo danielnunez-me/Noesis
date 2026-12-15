@@ -1,0 +1,20 @@
+-- Loyverse Shifts enrichment (official GET /shifts fields; read-only API).
+ALTER TABLE "mirrored_shifts" ADD COLUMN IF NOT EXISTS "pos_device_external_id" text;
+ALTER TABLE "mirrored_shifts" ADD COLUMN IF NOT EXISTS "opened_by_employee_external_id" text;
+ALTER TABLE "mirrored_shifts" ADD COLUMN IF NOT EXISTS "closed_by_employee_external_id" text;
+ALTER TABLE "mirrored_shifts" ADD COLUMN IF NOT EXISTS "starting_cash" numeric(18, 4);
+ALTER TABLE "mirrored_shifts" ADD COLUMN IF NOT EXISTS "cash_payments" numeric(18, 4);
+ALTER TABLE "mirrored_shifts" ADD COLUMN IF NOT EXISTS "cash_refunds" numeric(18, 4);
+ALTER TABLE "mirrored_shifts" ADD COLUMN IF NOT EXISTS "paid_in" numeric(18, 4);
+ALTER TABLE "mirrored_shifts" ADD COLUMN IF NOT EXISTS "paid_out" numeric(18, 4);
+ALTER TABLE "mirrored_shifts" ADD COLUMN IF NOT EXISTS "expected_cash" numeric(18, 4);
+ALTER TABLE "mirrored_shifts" ADD COLUMN IF NOT EXISTS "actual_cash" numeric(18, 4);
+ALTER TABLE "mirrored_shifts" ADD COLUMN IF NOT EXISTS "gross_sales" numeric(18, 4);
+ALTER TABLE "mirrored_shifts" ADD COLUMN IF NOT EXISTS "refunds" numeric(18, 4);
+ALTER TABLE "mirrored_shifts" ADD COLUMN IF NOT EXISTS "discounts" numeric(18, 4);
+ALTER TABLE "mirrored_shifts" ADD COLUMN IF NOT EXISTS "net_sales" numeric(18, 4);
+ALTER TABLE "mirrored_shifts" ADD COLUMN IF NOT EXISTS "tip" numeric(18, 4);
+ALTER TABLE "mirrored_shifts" ADD COLUMN IF NOT EXISTS "surcharge" numeric(18, 4);
+ALTER TABLE "mirrored_shifts" ADD COLUMN IF NOT EXISTS "taxes" jsonb DEFAULT '[]'::jsonb;
+ALTER TABLE "mirrored_shifts" ADD COLUMN IF NOT EXISTS "payments" jsonb DEFAULT '[]'::jsonb;
+ALTER TABLE "mirrored_shifts" ADD COLUMN IF NOT EXISTS "cash_movements" jsonb DEFAULT '[]'::jsonb;
