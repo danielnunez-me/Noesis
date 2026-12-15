@@ -55,6 +55,9 @@ export type DatosFilters = {
   maxActualCash: string;
   /** Turnos: actual cash ≠ expected cash. */
   hasDescuadre: TriState;
+  /** Turnos / Recibos: inclusive date range (YYYY-MM-DD). */
+  dateFrom: string;
+  dateTo: string;
   /** When true, Datos API includes soft-deleted rows (visual cue in table). */
   showDeleted: boolean;
 };
@@ -104,6 +107,8 @@ export const EMPTY_DATOS_FILTERS: DatosFilters = {
   minActualCash: "",
   maxActualCash: "",
   hasDescuadre: "any",
+  dateFrom: "",
+  dateTo: "",
   showDeleted: false,
 };
 
@@ -164,6 +169,31 @@ function textOf(row: Record<string, unknown>, keys: string[]): string {
     if (v != null && String(v).trim()) return String(v);
   }
   return "";
+}
+
+/** Calendar day YYYY-MM-DD from ISO / Date (UTC date portion of Loyverse timestamps). */
+function rowDateKey(v: unknown): string | null {
+  if (v == null || v === "") return null;
+  if (typeof v === "string") {
+    const m = v.trim().match(/^(\d{4}-\d{2}-\d{2})/);
+    if (m) return m[1];
+  }
+  const d = v instanceof Date ? v : new Date(String(v));
+  if (Number.isNaN(d.getTime())) return null;
+  return d.toISOString().slice(0, 10);
+}
+
+function matchesDateRange(
+  value: unknown,
+  from: string,
+  to: string,
+): boolean {
+  if (!from && !to) return true;
+  const key = rowDateKey(value);
+  if (!key) return false;
+  if (from && key < from) return false;
+  if (to && key > to) return false;
+  return true;
 }
 
 function numOf(v: unknown): number | null {
@@ -414,7 +444,7 @@ function relevantKeys(resource: ResourceId): (keyof DatosFilters)[] {
         "discountStoreName",
       ];
     case "recibos":
-      return ["minTotal", "maxTotal"];
+      return ["dateFrom", "dateTo", "minTotal", "maxTotal"];
     case "manuales":
       return ["hasName", "hasDescription", "manualCategory"];
     case "modificadores":
@@ -426,6 +456,8 @@ function relevantKeys(resource: ResourceId): (keyof DatosFilters)[] {
       return ["hasName"];
     case "turnos":
       return [
+        "dateFrom",
+        "dateTo",
         "shiftClosed",
         "shiftStoreName",
         "minNetSales",
@@ -653,7 +685,18 @@ export function applyDatosFilters(
       if (String(row.category ?? "") !== filters.manualCategory) return false;
     }
 
+    if (resource === "recibos") {
+      if (
+        !matchesDateRange(row.receiptDate, filters.dateFrom, filters.dateTo)
+      ) {
+        return false;
+      }
+    }
+
     if (resource === "turnos") {
+      if (!matchesDateRange(row.openedAt, filters.dateFrom, filters.dateTo)) {
+        return false;
+      }
       const closed = Boolean(row.closedAt) || row.estado === "Cerrado";
       if (!matchesTri(closed, filters.shiftClosed)) return false;
       if (filters.shiftStoreName) {
@@ -760,6 +803,28 @@ function NumberField({
         placeholder={placeholder}
         onChange={(e) => onChange(e.target.value)}
         className="mt-1 w-full rounded-md border border-[var(--border)] bg-transparent px-3 py-2 text-sm"
+      />
+    </label>
+  );
+}
+
+function DateField({
+  label,
+  value,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  onChange: (v: string) => void;
+}) {
+  return (
+    <label className="block text-sm">
+      {label}
+      <input
+        type="date"
+        value={value}
+        onChange={(e) => onChange(e.target.value)}
+        className="mt-1 w-full rounded-md border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-sm text-[var(--foreground)]"
       />
     </label>
   );
@@ -1209,24 +1274,58 @@ export function DatosFilterDrawer(props: {
           )}
 
           {resource === "recibos" && (
-            <Section title="Importe">
-              <div className="grid grid-cols-2 gap-3">
-                <NumberField
-                  label="Total mínimo"
-                  value={draft.minTotal}
-                  onChange={(v) => set("minTotal", v)}
-                />
-                <NumberField
-                  label="Total máximo"
-                  value={draft.maxTotal}
-                  onChange={(v) => set("maxTotal", v)}
-                />
-              </div>
-            </Section>
+            <>
+              <Section title="Fecha">
+                <div className="grid grid-cols-2 gap-3">
+                  <DateField
+                    label="Desde"
+                    value={draft.dateFrom}
+                    onChange={(v) => set("dateFrom", v)}
+                  />
+                  <DateField
+                    label="Hasta"
+                    value={draft.dateTo}
+                    onChange={(v) => set("dateTo", v)}
+                  />
+                </div>
+                <p className="text-[11px] text-[var(--muted-foreground)]">
+                  Según la fecha del recibo.
+                </p>
+              </Section>
+              <Section title="Importe">
+                <div className="grid grid-cols-2 gap-3">
+                  <NumberField
+                    label="Total mínimo"
+                    value={draft.minTotal}
+                    onChange={(v) => set("minTotal", v)}
+                  />
+                  <NumberField
+                    label="Total máximo"
+                    value={draft.maxTotal}
+                    onChange={(v) => set("maxTotal", v)}
+                  />
+                </div>
+              </Section>
+            </>
           )}
 
           {resource === "turnos" && (
             <Section title="Turno">
+              <div className="grid grid-cols-2 gap-3">
+                <DateField
+                  label="Desde"
+                  value={draft.dateFrom}
+                  onChange={(v) => set("dateFrom", v)}
+                />
+                <DateField
+                  label="Hasta"
+                  value={draft.dateTo}
+                  onChange={(v) => set("dateTo", v)}
+                />
+              </div>
+              <p className="text-[11px] text-[var(--muted-foreground)]">
+                Según la fecha de apertura del turno.
+              </p>
               <TriField
                 label="Estado"
                 value={draft.shiftClosed}
