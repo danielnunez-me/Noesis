@@ -1,5 +1,14 @@
 import { tool } from "ai";
-import { and, desc, eq, gte, inArray, lte, sql } from "drizzle-orm";
+import {
+  and,
+  desc,
+  eq,
+  gte,
+  inArray,
+  isNull,
+  lte,
+  sql,
+} from "drizzle-orm";
 import { z } from "zod";
 import { getDb } from "@/lib/db/client";
 import {
@@ -195,6 +204,8 @@ export function createTenantTools(tenantId: string | null) {
             .where(
               and(
                 eq(mirroredInventoryLevels.tenantId, tenantId),
+                isNull(mirroredItems.deletedAt),
+                isNull(mirroredVariants.deletedAt),
                 storeId
                   ? eq(mirroredInventoryLevels.storeExternalId, storeId)
                   : undefined,
@@ -238,6 +249,8 @@ export function createTenantTools(tenantId: string | null) {
                 .where(
                   and(
                     eq(mirroredVariants.tenantId, tenantId),
+                    isNull(mirroredItems.deletedAt),
+                    isNull(mirroredVariants.deletedAt),
                     sql`(
                       lower(coalesce(${mirroredItems.name}, '')) like ${needle}
                       or lower(coalesce(${mirroredItems.sku}, '')) like ${needle}
@@ -336,7 +349,7 @@ export function createTenantTools(tenantId: string | null) {
             .where(
               and(
                 eq(mirroredItems.tenantId, tenantId),
-                sql`${mirroredItems.deletedAt} is null`,
+                isNull(mirroredItems.deletedAt),
                 needle
                   ? sql`(
                       lower(coalesce(${mirroredItems.name}, '')) like ${needle}
@@ -360,6 +373,7 @@ export function createTenantTools(tenantId: string | null) {
               .where(
                 and(
                   eq(mirroredVariants.tenantId, tenantId),
+                  isNull(mirroredVariants.deletedAt),
                   sql`(
                     lower(coalesce(${mirroredVariants.sku}, '')) like ${needle}
                     or lower(coalesce(${mirroredVariants.barcode}, '')) like ${needle}
@@ -399,7 +413,7 @@ export function createTenantTools(tenantId: string | null) {
                     and(
                       eq(mirroredItems.tenantId, tenantId),
                       inArray(mirroredItems.externalId, extraItemIds),
-                      sql`${mirroredItems.deletedAt} is null`,
+                      isNull(mirroredItems.deletedAt),
                     ),
                   );
 
@@ -448,6 +462,7 @@ export function createTenantTools(tenantId: string | null) {
                     and(
                       eq(mirroredVariants.tenantId, tenantId),
                       inArray(mirroredVariants.itemExternalId, itemIds),
+                      isNull(mirroredVariants.deletedAt),
                     ),
                   ),
             categoryIds.length === 0
@@ -462,6 +477,7 @@ export function createTenantTools(tenantId: string | null) {
                     and(
                       eq(mirroredCategories.tenantId, tenantId),
                       inArray(mirroredCategories.externalId, categoryIds),
+                      isNull(mirroredCategories.deletedAt),
                     ),
                   ),
             db
@@ -484,6 +500,7 @@ export function createTenantTools(tenantId: string | null) {
                     and(
                       eq(mirroredTaxes.tenantId, tenantId),
                       inArray(mirroredTaxes.externalId, Array.from(taxIdSet)),
+                      isNull(mirroredTaxes.deletedAt),
                     ),
                   ),
             modifierIdSet.size === 0
@@ -501,12 +518,18 @@ export function createTenantTools(tenantId: string | null) {
                         mirroredModifiers.externalId,
                         Array.from(modifierIdSet),
                       ),
+                      isNull(mirroredModifiers.deletedAt),
                     ),
                   ),
             db
               .select({ count: sql<number>`count(*)::int` })
               .from(mirroredItems)
-              .where(eq(mirroredItems.tenantId, tenantId)),
+              .where(
+                and(
+                  eq(mirroredItems.tenantId, tenantId),
+                  isNull(mirroredItems.deletedAt),
+                ),
+              ),
           ]);
 
           const variantIds = variants.map((v) => v.externalId);
@@ -659,7 +682,10 @@ export function createTenantTools(tenantId: string | null) {
         }
         try {
           const db = getDb();
-          const conditions = [eq(mirroredCustomers.tenantId, tenantId)];
+          const conditions = [
+            eq(mirroredCustomers.tenantId, tenantId),
+            isNull(mirroredCustomers.deletedAt),
+          ];
           if (q?.trim()) {
             const needle = `%${q.trim().toLowerCase()}%`;
             conditions.push(
@@ -727,7 +753,10 @@ export function createTenantTools(tenantId: string | null) {
         }
         try {
           const db = getDb();
-          const conditions = [eq(mirroredEmployees.tenantId, tenantId)];
+          const conditions = [
+            eq(mirroredEmployees.tenantId, tenantId),
+            isNull(mirroredEmployees.deletedAt),
+          ];
           if (q?.trim()) {
             const needle = `%${q.trim().toLowerCase()}%`;
             conditions.push(
@@ -801,7 +830,12 @@ export function createTenantTools(tenantId: string | null) {
               note: mirroredSuppliers.note,
             })
             .from(mirroredSuppliers)
-            .where(eq(mirroredSuppliers.tenantId, tenantId))
+            .where(
+              and(
+                eq(mirroredSuppliers.tenantId, tenantId),
+                isNull(mirroredSuppliers.deletedAt),
+              ),
+            )
             .limit(limit ?? 40);
           if (!rows.length) {
             return {

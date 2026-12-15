@@ -87,6 +87,9 @@ const HIDDEN_KEYS = new Set([
   "option2Name",
   "option3Name",
   "storeExternalIds",
+  // Soft-delete shown via row badge/styling, not as a raw column.
+  "deletedAt",
+  "permanentDeletionAt",
 ]);
 
 const PRODUCTOS_COL_ORDER = [
@@ -327,6 +330,8 @@ export default function DatosSettingsPage() {
   const [filterDraft, setFilterDraft] =
     useState<DatosFilters>(EMPTY_DATOS_FILTERS);
   const [filterOpen, setFilterOpen] = useState(false);
+  /** Soft-deleted rows hidden by default; toolbar toggle can reveal them. */
+  const [showDeleted, setShowDeleted] = useState(false);
   const [rows, setRows] = useState<ProductRow[]>([]);
   const [editable, setEditable] = useState(false);
   const [writableResource, setWritableResource] = useState<string | null>(
@@ -370,6 +375,7 @@ export default function DatosSettingsPage() {
       resource: requested,
       limit: "1000",
     });
+    if (showDeleted) params.set("includeDeleted", "1");
     const res = await fetch(`/api/settings/datos?${params}`);
     const data = (await res.json()) as {
       rows?: ProductRow[];
@@ -390,7 +396,7 @@ export default function DatosSettingsPage() {
     setWritableResource(data.writableResource ?? null);
     setError(null);
     setLoading(false);
-  }, [resource]);
+  }, [resource, showDeleted]);
 
   useEffect(() => {
     void load();
@@ -435,6 +441,7 @@ export default function DatosSettingsPage() {
     setFilters(EMPTY_DATOS_FILTERS);
     setFilterDraft(EMPTY_DATOS_FILTERS);
     setFilterOpen(false);
+    setShowDeleted(false);
     colsOwnerRef.current = null;
     setVisibleCols([]);
     setRows([]);
@@ -762,6 +769,33 @@ export default function DatosSettingsPage() {
           />
         </label>
         <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className={cn(
+              "h-10 px-2.5 sm:px-3",
+              showDeleted &&
+                "border-amber-500/60 bg-amber-50 text-amber-950 dark:bg-amber-950/30 dark:text-amber-100",
+            )}
+            aria-pressed={showDeleted}
+            aria-label={
+              showDeleted
+                ? "Ocultar registros eliminados"
+                : "Mostrar registros eliminados"
+            }
+            onClick={() => {
+              setShowDeleted((v) => !v);
+              setPage(1);
+            }}
+          >
+            <span className="hidden min-[400px]:inline">
+              {showDeleted ? "Ocultar eliminados" : "Mostrar eliminados"}
+            </span>
+            <span className="min-[400px]:hidden" aria-hidden>
+              {showDeleted ? "Ocultar" : "Elim."}
+            </span>
+          </Button>
           <Button
             type="button"
             variant="outline"
@@ -1132,10 +1166,18 @@ function FragmentRow(props: {
   const variants = Array.isArray(row.variants) ? row.variants : [];
   const hasRealVariants = Boolean(row.hasRealVariants) && variants.length > 0;
   const showActions = canEdit || Boolean(writableResource);
+  const isDeleted = Boolean(row.deletedAt);
 
   return (
     <>
-      <tr className="align-top hover:bg-[var(--muted)]/20">
+      <tr
+        className={cn(
+          "align-top hover:bg-[var(--muted)]/20",
+          isDeleted &&
+            "bg-amber-50/80 text-[var(--muted-foreground)] line-through decoration-amber-700/40 dark:bg-amber-950/25",
+        )}
+        data-deleted={isDeleted ? "1" : undefined}
+      >
         {resource === "productos" ? (
           <td className="px-2 py-2">
             {hasRealVariants ? (
@@ -1157,15 +1199,25 @@ function FragmentRow(props: {
             )}
           </td>
         ) : null}
-        {columns.map((c) => {
+        {columns.map((c, colIndex) => {
           const text = formatCell(c, row[c]);
+          const showDeletedBadge =
+            isDeleted && (c === "name" || colIndex === 0);
           return (
             <td
               key={c}
-              className="max-w-[14rem] truncate px-3 py-2"
+              className={cn(
+                "max-w-[14rem] truncate px-3 py-2",
+                isDeleted && "no-underline",
+              )}
               title={text}
             >
-              {text}
+              {showDeletedBadge ? (
+                <span className="mr-1.5 inline-flex shrink-0 items-center rounded border border-amber-600/40 bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-amber-950 no-underline dark:border-amber-500/40 dark:bg-amber-900/50 dark:text-amber-50">
+                  Eliminado
+                </span>
+              ) : null}
+              <span className={cn(isDeleted && "line-through")}>{text}</span>
             </td>
           );
         })}

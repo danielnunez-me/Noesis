@@ -168,6 +168,9 @@ export async function GET(req: NextRequest) {
                 and(
                   eq(mirroredVariants.tenantId, tenantId),
                   inArray(mirroredVariants.itemExternalId, itemIds),
+                  includeDeleted
+                    ? undefined
+                    : sql`${mirroredVariants.deletedAt} is null`,
                 ),
               ),
         categoryIds.length === 0
@@ -603,7 +606,14 @@ export async function GET(req: NextRequest) {
     const rows = await db
       .select()
       .from(mirroredPaymentTypes)
-      .where(eq(mirroredPaymentTypes.tenantId, tenantId))
+      .where(
+        and(
+          eq(mirroredPaymentTypes.tenantId, tenantId),
+          includeDeleted
+            ? undefined
+            : sql`${mirroredPaymentTypes.deletedAt} is null`,
+        ),
+      )
       .limit(limit);
     return NextResponse.json({
       tenantId,
@@ -617,7 +627,14 @@ export async function GET(req: NextRequest) {
     const rows = await db
       .select()
       .from(mirroredTaxes)
-      .where(eq(mirroredTaxes.tenantId, tenantId))
+      .where(
+        and(
+          eq(mirroredTaxes.tenantId, tenantId),
+          includeDeleted
+            ? undefined
+            : sql`${mirroredTaxes.deletedAt} is null`,
+        ),
+      )
       .limit(limit);
     return NextResponse.json({
       tenantId,
@@ -631,7 +648,14 @@ export async function GET(req: NextRequest) {
     const rows = await db
       .select()
       .from(mirroredPosDevices)
-      .where(eq(mirroredPosDevices.tenantId, tenantId))
+      .where(
+        and(
+          eq(mirroredPosDevices.tenantId, tenantId),
+          includeDeleted
+            ? undefined
+            : sql`${mirroredPosDevices.deletedAt} is null`,
+        ),
+      )
       .limit(limit);
     return NextResponse.json({
       tenantId,
