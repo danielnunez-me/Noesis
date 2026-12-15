@@ -1,6 +1,12 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type FormEvent,
+} from "react";
 import {
   ArrowDown,
   ArrowUp,
@@ -26,8 +32,10 @@ import {
   EMPTY_DATOS_FILTERS,
   type DatosFilters,
 } from "@/components/settings/datos-filter-drawer";
+import { DatosEditDrawer } from "@/components/settings/datos-edit-drawer";
 import { SettingsTabStrip } from "@/components/settings/settings-tab-strip";
 import { cn } from "@/lib/utils";
+import { writableForResource } from "@/modules/datos/edit-specs";
 
 const RESOURCES = [
   { id: "productos", label: "Productos" },
@@ -68,6 +76,7 @@ const HIDDEN_KEYS = new Set([
   "connectionId",
   "hasRealVariants",
   "inventoryByStore",
+  "editVariants",
   "categoryExternalId",
   "taxExternalIds",
   "modifierExternalIds",
@@ -191,144 +200,6 @@ function persistVisibleCols(resource: ResourceId, cols: string[]) {
   }
 }
 
-/** Map UI resource → Loyverse API collection + editable fields (official only). */
-function loyverseEditSpec(writable: string | null): {
-  resource: string;
-  fields: { key: string; label: string; type?: "text" | "textarea" | "number" | "checkbox" }[];
-  toPayload: (draft: Record<string, string | boolean>) => Record<string, unknown>;
-} | null {
-  if (!writable) return null;
-  if (writable === "items") {
-    return {
-      resource: "items",
-      fields: [
-        { key: "name", label: "Nombre" },
-        { key: "description", label: "Descripción", type: "textarea" },
-        { key: "categoryExternalId", label: "ID categoría" },
-        { key: "trackStock", label: "Controlar stock", type: "checkbox" },
-      ],
-      toPayload: (d) => ({
-        id: d.externalId,
-        item_name: d.name,
-        description: d.description || null,
-        category_id: d.categoryExternalId || null,
-        track_stock: Boolean(d.trackStock),
-      }),
-    };
-  }
-  if (writable === "categories") {
-    return {
-      resource: "categories",
-      fields: [
-        { key: "name", label: "Nombre" },
-        { key: "color", label: "Color" },
-      ],
-      toPayload: (d) => ({
-        id: d.externalId,
-        name: d.name,
-        color: d.color || null,
-      }),
-    };
-  }
-  if (writable === "customers") {
-    return {
-      resource: "customers",
-      fields: [
-        { key: "name", label: "Nombre" },
-        { key: "email", label: "Email" },
-        { key: "phoneNumber", label: "Teléfono" },
-      ],
-      toPayload: (d) => ({
-        id: d.externalId,
-        name: d.name,
-        email: d.email || null,
-        phone_number: d.phoneNumber || null,
-      }),
-    };
-  }
-  if (writable === "suppliers") {
-    return {
-      resource: "suppliers",
-      fields: [
-        { key: "name", label: "Nombre" },
-        { key: "contact", label: "Contacto" },
-        { key: "email", label: "Email" },
-        { key: "phoneNumber", label: "Teléfono" },
-      ],
-      toPayload: (d) => ({
-        id: d.externalId,
-        name: d.name,
-        contact: d.contact || null,
-        email: d.email || null,
-        phone_number: d.phoneNumber || null,
-      }),
-    };
-  }
-  if (writable === "discounts") {
-    return {
-      resource: "discounts",
-      fields: [
-        { key: "name", label: "Nombre" },
-        { key: "type", label: "Tipo" },
-        { key: "discountPercent", label: "Porcentaje", type: "number" },
-        { key: "discountAmount", label: "Monto", type: "number" },
-      ],
-      toPayload: (d) => {
-        const payload: Record<string, unknown> = {
-          id: d.externalId,
-          name: d.name,
-          type: d.type || "FIXED_PERCENT",
-        };
-        if (String(d.discountPercent).trim()) {
-          payload.discount_percent = Number(d.discountPercent);
-        }
-        if (String(d.discountAmount).trim()) {
-          payload.discount_amount = Number(d.discountAmount);
-        }
-        return payload;
-      },
-    };
-  }
-  if (writable === "modifiers") {
-    return {
-      resource: "modifiers",
-      fields: [{ key: "name", label: "Nombre" }],
-      toPayload: (d) => ({ id: d.externalId, name: d.name }),
-    };
-  }
-  if (writable === "taxes") {
-    return {
-      resource: "taxes",
-      fields: [
-        { key: "name", label: "Nombre" },
-        { key: "type", label: "Tipo" },
-        { key: "rate", label: "Tasa", type: "number" },
-      ],
-      toPayload: (d) => ({
-        id: d.externalId,
-        name: d.name,
-        type: d.type || null,
-        rate: String(d.rate).trim() ? Number(d.rate) : null,
-      }),
-    };
-  }
-  if (writable === "pos_devices") {
-    return {
-      resource: "pos_devices",
-      fields: [
-        { key: "name", label: "Nombre" },
-        { key: "storeExternalId", label: "ID tienda" },
-      ],
-      toPayload: (d) => ({
-        id: d.externalId,
-        name: d.name,
-        store_id: d.storeExternalId || null,
-      }),
-    };
-  }
-  return null;
-}
-
 export default function DatosSettingsPage() {
   const [resource, setResource] = useState<ResourceId>("productos");
   const [query, setQuery] = useState("");
@@ -354,16 +225,13 @@ export default function DatosSettingsPage() {
   const [colsOpen, setColsOpen] = useState(false);
 
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [drawerMode, setDrawerMode] = useState<"manual" | "loyverse">("manual");
+  const [drawerMode, setDrawerMode] = useState<"manual" | "mirror">("manual");
   const [editingRow, setEditingRow] = useState<Record<string, unknown> | null>(
     null,
   );
   const [manualTitle, setManualTitle] = useState("");
   const [manualBody, setManualBody] = useState("");
   const [manualCategory, setManualCategory] = useState("general");
-  const [loyDraft, setLoyDraft] = useState<Record<string, string | boolean>>(
-    {},
-  );
   const [saving, setSaving] = useState(false);
 
   const load = useCallback(async () => {
@@ -486,8 +354,9 @@ export default function DatosSettingsPage() {
   const rangeStart = total === 0 ? 0 : (safePage - 1) * pageSize + 1;
   const rangeEnd = Math.min(safePage * pageSize, total);
 
-  const loySpec = loyverseEditSpec(writableResource);
-  const canEditRow = Boolean(editable || loySpec);
+  const canEditRow = Boolean(
+    editable || writableResource || writableForResource(resource),
+  );
 
   function toggleSort(col: string) {
     if (sortKey !== col) {
@@ -564,23 +433,10 @@ export default function DatosSettingsPage() {
       setDrawerOpen(true);
       return;
     }
-    if (!loySpec) return;
-    const draft: Record<string, string | boolean> = {
-      externalId: String(row.externalId ?? ""),
-    };
-    for (const f of loySpec.fields) {
-      const val = row[f.key];
-      if (f.type === "checkbox") {
-        draft[f.key] = Boolean(val);
-      } else if (f.key === "description") {
-        draft[f.key] = stripHtml(String(val ?? ""));
-      } else {
-        draft[f.key] = val == null ? "" : String(val);
-      }
-    }
-    setDrawerMode("loyverse");
+    const writable = writableResource ?? writableForResource(resource);
+    if (!writable) return;
+    setDrawerMode("mirror");
     setEditingRow(row);
-    setLoyDraft(draft);
     setDrawerOpen(true);
   }
 
@@ -596,56 +452,30 @@ export default function DatosSettingsPage() {
     return () => window.removeEventListener("keydown", onKey);
   }, [drawerOpen, colsOpen, filterOpen]);
 
-  async function onSaveDrawer(e: React.FormEvent) {
+  async function onSaveDrawer(e: FormEvent) {
     e.preventDefault();
+    if (drawerMode !== "manual") return;
     setSaving(true);
     setError(null);
     setMessage(null);
 
-    if (drawerMode === "manual") {
-      const res = await fetch("/api/settings/datos", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          id: editingRow?.id ? String(editingRow.id) : undefined,
-          title: manualTitle,
-          body: manualBody,
-          category: manualCategory,
-        }),
-      });
-      setSaving(false);
-      if (!res.ok) {
-        const data = (await res.json()) as { error?: string };
-        setError(data.error ?? "No se pudo guardar");
-        return;
-      }
-      setMessage("Registro manual guardado.");
-      closeDrawer();
-      await load();
-      return;
-    }
-
-    if (!loySpec) {
-      setSaving(false);
-      return;
-    }
-    const payload = loySpec.toPayload(loyDraft);
-    const res = await fetch("/api/integrations/loyverse/write", {
+    const res = await fetch("/api/settings/datos", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
-        action: "upsert",
-        resource: loySpec.resource,
-        payload,
+        id: editingRow?.id ? String(editingRow.id) : undefined,
+        title: manualTitle,
+        body: manualBody,
+        category: manualCategory,
       }),
     });
     setSaving(false);
-    const data = (await res.json()) as { error?: string; ok?: boolean };
-    if (!res.ok || data.ok === false) {
-      setError(data.error ?? "No se pudo guardar en Loyverse");
+    if (!res.ok) {
+      const data = (await res.json()) as { error?: string };
+      setError(data.error ?? "No se pudo guardar");
       return;
     }
-    setMessage("Cambios enviados a Loyverse (API oficial).");
+    setMessage("Registro manual guardado.");
     closeDrawer();
     await load();
   }
@@ -946,7 +776,7 @@ export default function DatosSettingsPage() {
         }
       />
 
-      {drawerOpen ? (
+      {drawerOpen && drawerMode === "manual" ? (
         <div className="fixed inset-0 z-50 flex justify-end">
           <button
             type="button"
@@ -957,11 +787,7 @@ export default function DatosSettingsPage() {
           <aside className="relative z-10 flex h-full w-full max-w-md flex-col border-l border-[var(--border)] bg-[var(--background)] shadow-xl">
             <div className="flex items-center justify-between border-b border-[var(--border)] px-4 py-3">
               <h2 className="font-[family-name:var(--font-display)] text-lg">
-                {drawerMode === "manual"
-                  ? editingRow?.id
-                    ? "Editar registro"
-                    : "Nuevo registro"
-                  : "Editar en Loyverse"}
+                {editingRow?.id ? "Editar registro" : "Nuevo registro"}
               </h2>
               <button
                 type="button"
@@ -977,98 +803,37 @@ export default function DatosSettingsPage() {
               className="flex min-h-0 flex-1 flex-col"
             >
               <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4">
-                {drawerMode === "manual" ? (
-                  <>
-                    <label className="block text-sm">
-                      Título
-                      <input
-                        required
-                        value={manualTitle}
-                        onChange={(e) => setManualTitle(e.target.value)}
-                        className="mt-1 w-full rounded-md border border-[var(--border)] bg-transparent px-3 py-2"
-                      />
-                    </label>
-                    <label className="block text-sm">
-                      Categoría
-                      <select
-                        value={manualCategory}
-                        onChange={(e) => setManualCategory(e.target.value)}
-                        className="mt-1 w-full rounded-md border border-[var(--border)] bg-transparent px-3 py-2"
-                      >
-                        <option value="general">General</option>
-                        <option value="gastos">Gastos</option>
-                        <option value="inventario">Inventario</option>
-                        <option value="notas">Notas</option>
-                      </select>
-                    </label>
-                    <label className="block text-sm">
-                      Detalle
-                      <textarea
-                        value={manualBody}
-                        onChange={(e) => setManualBody(e.target.value)}
-                        rows={4}
-                        className="mt-1 w-full rounded-md border border-[var(--border)] bg-transparent px-3 py-2"
-                      />
-                    </label>
-                  </>
-                ) : (
-                  <>
-                    <p className="text-xs text-[var(--muted-foreground)]">
-                      Se guarda con el endpoint oficial de Loyverse (
-                      <code>{loySpec?.resource}</code>). No inventamos APIs.
-                    </p>
-                    {loySpec?.fields.map((f) =>
-                      f.type === "checkbox" ? (
-                        <label
-                          key={f.key}
-                          className="flex items-center justify-between gap-3 rounded-md border border-[var(--border)] px-3 py-3 text-sm"
-                        >
-                          <span>{f.label}</span>
-                          <input
-                            type="checkbox"
-                            checked={Boolean(loyDraft[f.key])}
-                            onChange={(e) =>
-                              setLoyDraft((d) => ({
-                                ...d,
-                                [f.key]: e.target.checked,
-                              }))
-                            }
-                          />
-                        </label>
-                      ) : f.type === "textarea" ? (
-                        <label key={f.key} className="block text-sm">
-                          {f.label}
-                          <textarea
-                            value={String(loyDraft[f.key] ?? "")}
-                            onChange={(e) =>
-                              setLoyDraft((d) => ({
-                                ...d,
-                                [f.key]: e.target.value,
-                              }))
-                            }
-                            rows={4}
-                            className="mt-1 w-full rounded-md border border-[var(--border)] bg-transparent px-3 py-2"
-                          />
-                        </label>
-                      ) : (
-                        <label key={f.key} className="block text-sm">
-                          {f.label}
-                          <input
-                            type={f.type === "number" ? "number" : "text"}
-                            value={String(loyDraft[f.key] ?? "")}
-                            onChange={(e) =>
-                              setLoyDraft((d) => ({
-                                ...d,
-                                [f.key]: e.target.value,
-                              }))
-                            }
-                            className="mt-1 w-full rounded-md border border-[var(--border)] bg-transparent px-3 py-2"
-                          />
-                        </label>
-                      ),
-                    )}
-                  </>
-                )}
+                <label className="block text-sm">
+                  Título
+                  <input
+                    required
+                    value={manualTitle}
+                    onChange={(e) => setManualTitle(e.target.value)}
+                    className="mt-1 w-full rounded-md border border-[var(--border)] bg-transparent px-3 py-2"
+                  />
+                </label>
+                <label className="block text-sm">
+                  Categoría
+                  <select
+                    value={manualCategory}
+                    onChange={(e) => setManualCategory(e.target.value)}
+                    className="mt-1 w-full rounded-md border border-[var(--border)] bg-transparent px-3 py-2"
+                  >
+                    <option value="general">General</option>
+                    <option value="gastos">Gastos</option>
+                    <option value="inventario">Inventario</option>
+                    <option value="notas">Notas</option>
+                  </select>
+                </label>
+                <label className="block text-sm">
+                  Detalle
+                  <textarea
+                    value={manualBody}
+                    onChange={(e) => setManualBody(e.target.value)}
+                    rows={4}
+                    className="mt-1 w-full rounded-md border border-[var(--border)] bg-transparent px-3 py-2"
+                  />
+                </label>
               </div>
               <div className="flex flex-wrap gap-2 border-t border-[var(--border)] px-4 py-3">
                 <Button type="submit" disabled={saving}>
@@ -1081,6 +846,29 @@ export default function DatosSettingsPage() {
             </form>
           </aside>
         </div>
+      ) : null}
+
+      {drawerOpen &&
+      drawerMode === "mirror" &&
+      editingRow &&
+      (writableResource ?? writableForResource(resource)) ? (
+        <DatosEditDrawer
+          open
+          writable={
+            (writableResource ?? writableForResource(resource)) as string
+          }
+          resourceLabel={
+            RESOURCES.find((r) => r.id === resource)?.label ?? resource
+          }
+          row={editingRow}
+          onClose={closeDrawer}
+          onSaved={(msg) => {
+            setMessage(msg);
+            setError(null);
+            void load();
+          }}
+          onError={(msg) => setError(msg)}
+        />
       ) : null}
     </div>
   );

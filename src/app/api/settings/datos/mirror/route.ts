@@ -1,0 +1,427 @@
+import { NextRequest, NextResponse } from "next/server";
+import { createHash, randomUUID } from "node:crypto";
+import { and, eq } from "drizzle-orm";
+import {
+  getAppSession,
+  sessionHasPermission,
+} from "@/lib/auth/session";
+import { PERMISSIONS } from "@/modules/rbac/permissions";
+import { getDb } from "@/lib/db/client";
+import {
+  mirroredCategories,
+  mirroredCustomers,
+  mirroredDiscounts,
+  mirroredInventoryLevels,
+  mirroredItems,
+  mirroredModifiers,
+  mirroredPosDevices,
+  mirroredSuppliers,
+  mirroredTaxes,
+  mirroredVariants,
+} from "@/lib/db/schema";
+import { resolveDataTenantId } from "@/lib/tenancy/data-tenant";
+import { composeVariantName } from "@/modules/sync/loyverse-item-shape";
+
+function stableId(...parts: string[]): string {
+  return createHash("sha256").update(parts.join("|")).digest("hex").slice(0, 32);
+}
+
+function asNullableString(v: unknown): string | null {
+  if (v == null) return null;
+  const s = String(v).trim();
+  return s ? s : null;
+}
+
+function asNullableNumeric(v: unknown): string | null {
+  if (v == null || v === "") return null;
+  const n = Number(v);
+  if (!Number.isFinite(n)) return null;
+  return String(n);
+}
+
+/**
+ * Local-only mirror updates (Postgres). Does not call Loyverse.
+ * POST { resource, externalId, patch, variants?, inventory? }
+ */
+export async function POST(req: NextRequest) {
+  const session = await getAppSession();
+  if (!session) {
+    return NextResponse.json({ error: "No autenticado" }, { status: 401 });
+  }
+  if (
+    !sessionHasPermission(session, PERMISSIONS.DATA_MANAGE) &&
+    !sessionHasPermission(session, PERMISSIONS.SETTINGS_MANAGE)
+  ) {
+    return NextResponse.json({ error: "Sin permiso" }, { status: 403 });
+  }
+
+  const tenantId = resolveDataTenantId(session.tenantId);
+  const body = (await req.json().catch(() => null)) as {
+    resource?: string;
+    externalId?: string;
+    patch?: Record<string, unknown>;
+    variants?: Array<Record<string, unknown>>;
+    inventory?: Array<{
+      variantExternalId: string;
+      storeExternalId: string;
+      inStock: number | null;
+    }>;
+  } | null;
+
+  const resource = body?.resource?.trim();
+  const externalId = body?.externalId?.trim();
+  if (!resource || !externalId) {
+    return NextResponse.json(
+      { error: "resource y externalId son requeridos" },
+      { status: 400 },
+    );
+  }
+
+  const db = getDb();
+  const now = new Date();
+  const patch = body?.patch ?? {};
+
+  try {
+    if (resource === "items") {
+      const existing = await db.query.mirroredItems.findFirst({
+        where: and(
+          eq(mirroredItems.tenantId, tenantId),
+          eq(mirroredItems.externalId, externalId),
+        ),
+      });
+      if (!existing) {
+        return NextResponse.json(
+          { error: "Producto no encontrado" },
+          { status: 404 },
+        );
+      }
+
+      await db
+        .update(mirroredItems)
+        .set({
+          name:
+            patch.name != null ? String(patch.name) : existing.name,
+          description:
+            patch.description !== undefined
+              ? asNullableString(patch.description)
+              : existing.description,
+          categoryExternalId:
+            patch.categoryExternalId !== undefined
+              ? asNullableString(patch.categoryExternalId)
+              : existing.categoryExternalId,
+          trackStock:
+            typeof patch.trackStock === "boolean"
+              ? patch.trackStock
+              : existing.trackStock,
+          sku:
+            patch.sku !== undefined
+              ? asNullableString(patch.sku)
+              : existing.sku,
+          barcode:
+            patch.barcode !== undefined
+              ? asNullableString(patch.barcode)
+              : existing.barcode,
+          price:
+            patch.price !== undefined
+              ? asNullableNumeric(patch.price)
+              : existing.price,
+          cost:
+            patch.cost !== undefined
+              ? asNullableNumeric(patch.cost)
+              : existing.cost,
+          option1Name:
+            patch.option1Name !== undefined
+              ? asNullableString(patch.option1Name)
+              : existing.option1Name,
+          option2Name:
+            patch.option2Name !== undefined
+              ? asNullableString(patch.option2Name)
+              : existing.option2Name,
+          option3Name:
+            patch.option3Name !== undefined
+              ? asNullableString(patch.option3Name)
+              : existing.option3Name,
+          updatedAt: now,
+        })
+        .where(eq(mirroredItems.id, existing.id));
+
+      for (const v of body?.variants ?? []) {
+        const vExt = String(v.externalId ?? "").trim();
+        if (!vExt) continue;
+        const option1Value = asNullableString(v.option1Value);
+        const option2Value = asNullableString(v.option2Value);
+        const option3Value = asNullableString(v.option3Value);
+        const sku = asNullableString(v.sku);
+        const name =
+          asNullableString(v.name) ||
+          composeVariantName(String(patch.name ?? existing.name ?? ""), {
+            option1Value,
+            option2Value,
+            option3Value,
+            sku,
+          });
+        const vPayload = {
+          name,
+          sku,
+          barcode: asNullableString(v.barcode),
+          price: asNullableNumeric(v.price),
+          cost: asNullableNumeric(v.cost),
+          option1Value,
+          option2Value,
+          option3Value,
+          itemExternalId: externalId,
+          updatedAt: now,
+        };
+        const vExisting = await db.query.mirroredVariants.findFirst({
+          where: and(
+            eq(mirroredVariants.tenantId, tenantId),
+            eq(mirroredVariants.externalId, vExt),
+          ),
+        });
+        if (!vExisting) {
+          await db.insert(mirroredVariants).values({
+            id: stableId("variant", tenantId, vExt),
+            tenantId,
+            connectionId: existing.connectionId,
+            externalId: vExt,
+            ...vPayload,
+            createdAt: now,
+          });
+        } else {
+          await db
+            .update(mirroredVariants)
+            .set(vPayload)
+            .where(eq(mirroredVariants.id, vExisting.id));
+        }
+      }
+
+      for (const inv of body?.inventory ?? []) {
+        const variantExternalId = String(inv.variantExternalId ?? "").trim();
+        const storeExternalId = String(inv.storeExternalId ?? "").trim();
+        if (!variantExternalId || !storeExternalId) continue;
+        const inStock =
+          inv.inStock == null || Number.isNaN(Number(inv.inStock))
+            ? null
+            : Math.trunc(Number(inv.inStock));
+        const existingInv = await db.query.mirroredInventoryLevels.findFirst({
+          where: and(
+            eq(mirroredInventoryLevels.tenantId, tenantId),
+            eq(mirroredInventoryLevels.variantExternalId, variantExternalId),
+            eq(mirroredInventoryLevels.storeExternalId, storeExternalId),
+          ),
+        });
+        if (!existingInv) {
+          await db.insert(mirroredInventoryLevels).values({
+            id: randomUUID(),
+            tenantId,
+            connectionId: existing.connectionId,
+            variantExternalId,
+            storeExternalId,
+            inStock,
+            updatedAt: now,
+          });
+        } else {
+          await db
+            .update(mirroredInventoryLevels)
+            .set({ inStock, updatedAt: now })
+            .where(eq(mirroredInventoryLevels.id, existingInv.id));
+        }
+      }
+
+      return NextResponse.json({ ok: true, mode: "local", resource: "items" });
+    }
+
+    if (resource === "categories") {
+      const existing = await db.query.mirroredCategories.findFirst({
+        where: and(
+          eq(mirroredCategories.tenantId, tenantId),
+          eq(mirroredCategories.externalId, externalId),
+        ),
+      });
+      if (!existing) {
+        return NextResponse.json({ error: "No encontrado" }, { status: 404 });
+      }
+      await db
+        .update(mirroredCategories)
+        .set({
+          name: patch.name != null ? String(patch.name) : existing.name,
+          color:
+            patch.color !== undefined
+              ? asNullableString(patch.color)
+              : existing.color,
+          updatedAt: now,
+        })
+        .where(eq(mirroredCategories.id, existing.id));
+      return NextResponse.json({ ok: true, mode: "local", resource });
+    }
+
+    if (resource === "customers") {
+      const existing = await db.query.mirroredCustomers.findFirst({
+        where: and(
+          eq(mirroredCustomers.tenantId, tenantId),
+          eq(mirroredCustomers.externalId, externalId),
+        ),
+      });
+      if (!existing) {
+        return NextResponse.json({ error: "No encontrado" }, { status: 404 });
+      }
+      await db
+        .update(mirroredCustomers)
+        .set({
+          name: patch.name != null ? String(patch.name) : existing.name,
+          email:
+            patch.email !== undefined
+              ? asNullableString(patch.email)
+              : existing.email,
+          phoneNumber:
+            patch.phoneNumber !== undefined
+              ? asNullableString(patch.phoneNumber)
+              : existing.phoneNumber,
+          updatedAt: now,
+        })
+        .where(eq(mirroredCustomers.id, existing.id));
+      return NextResponse.json({ ok: true, mode: "local", resource });
+    }
+
+    if (resource === "suppliers") {
+      const existing = await db.query.mirroredSuppliers.findFirst({
+        where: and(
+          eq(mirroredSuppliers.tenantId, tenantId),
+          eq(mirroredSuppliers.externalId, externalId),
+        ),
+      });
+      if (!existing) {
+        return NextResponse.json({ error: "No encontrado" }, { status: 404 });
+      }
+      await db
+        .update(mirroredSuppliers)
+        .set({
+          name: patch.name != null ? String(patch.name) : existing.name,
+          contact:
+            patch.contact !== undefined
+              ? asNullableString(patch.contact)
+              : existing.contact,
+          email:
+            patch.email !== undefined
+              ? asNullableString(patch.email)
+              : existing.email,
+          phoneNumber:
+            patch.phoneNumber !== undefined
+              ? asNullableString(patch.phoneNumber)
+              : existing.phoneNumber,
+          updatedAt: now,
+        })
+        .where(eq(mirroredSuppliers.id, existing.id));
+      return NextResponse.json({ ok: true, mode: "local", resource });
+    }
+
+    if (resource === "discounts") {
+      const existing = await db.query.mirroredDiscounts.findFirst({
+        where: and(
+          eq(mirroredDiscounts.tenantId, tenantId),
+          eq(mirroredDiscounts.externalId, externalId),
+        ),
+      });
+      if (!existing) {
+        return NextResponse.json({ error: "No encontrado" }, { status: 404 });
+      }
+      await db
+        .update(mirroredDiscounts)
+        .set({
+          name: patch.name != null ? String(patch.name) : existing.name,
+          type: patch.type != null ? String(patch.type) : existing.type,
+          discountPercent:
+            patch.discountPercent !== undefined
+              ? asNullableNumeric(patch.discountPercent)
+              : existing.discountPercent,
+          discountAmount:
+            patch.discountAmount !== undefined
+              ? asNullableNumeric(patch.discountAmount)
+              : existing.discountAmount,
+          updatedAt: now,
+        })
+        .where(eq(mirroredDiscounts.id, existing.id));
+      return NextResponse.json({ ok: true, mode: "local", resource });
+    }
+
+    if (resource === "modifiers") {
+      const existing = await db.query.mirroredModifiers.findFirst({
+        where: and(
+          eq(mirroredModifiers.tenantId, tenantId),
+          eq(mirroredModifiers.externalId, externalId),
+        ),
+      });
+      if (!existing) {
+        return NextResponse.json({ error: "No encontrado" }, { status: 404 });
+      }
+      await db
+        .update(mirroredModifiers)
+        .set({
+          name: patch.name != null ? String(patch.name) : existing.name,
+          updatedAt: now,
+        })
+        .where(eq(mirroredModifiers.id, existing.id));
+      return NextResponse.json({ ok: true, mode: "local", resource });
+    }
+
+    if (resource === "taxes") {
+      const existing = await db.query.mirroredTaxes.findFirst({
+        where: and(
+          eq(mirroredTaxes.tenantId, tenantId),
+          eq(mirroredTaxes.externalId, externalId),
+        ),
+      });
+      if (!existing) {
+        return NextResponse.json({ error: "No encontrado" }, { status: 404 });
+      }
+      await db
+        .update(mirroredTaxes)
+        .set({
+          name: patch.name != null ? String(patch.name) : existing.name,
+          type:
+            patch.type !== undefined
+              ? asNullableString(patch.type)
+              : existing.type,
+          rate:
+            patch.rate !== undefined
+              ? asNullableNumeric(patch.rate)
+              : existing.rate,
+          updatedAt: now,
+        })
+        .where(eq(mirroredTaxes.id, existing.id));
+      return NextResponse.json({ ok: true, mode: "local", resource });
+    }
+
+    if (resource === "pos_devices") {
+      const existing = await db.query.mirroredPosDevices.findFirst({
+        where: and(
+          eq(mirroredPosDevices.tenantId, tenantId),
+          eq(mirroredPosDevices.externalId, externalId),
+        ),
+      });
+      if (!existing) {
+        return NextResponse.json({ error: "No encontrado" }, { status: 404 });
+      }
+      await db
+        .update(mirroredPosDevices)
+        .set({
+          name: patch.name != null ? String(patch.name) : existing.name,
+          storeExternalId:
+            patch.storeExternalId !== undefined
+              ? asNullableString(patch.storeExternalId)
+              : existing.storeExternalId,
+          updatedAt: now,
+        })
+        .where(eq(mirroredPosDevices.id, existing.id));
+      return NextResponse.json({ ok: true, mode: "local", resource });
+    }
+
+    return NextResponse.json(
+      { error: `Recurso no editable localmente: ${resource}` },
+      { status: 400 },
+    );
+  } catch (err) {
+    const message = err instanceof Error ? err.message : "Error local";
+    return NextResponse.json({ ok: false, error: message }, { status: 500 });
+  }
+}

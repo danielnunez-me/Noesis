@@ -1,10 +1,11 @@
 import { and, eq } from "drizzle-orm";
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { getDb } from "@/lib/db/client";
 import {
   mirroredCategories,
   mirroredCustomers,
   mirroredDiscounts,
+  mirroredInventoryLevels,
   mirroredItems,
   mirroredModifiers,
   mirroredPosDevices,
@@ -110,6 +111,16 @@ export async function writeLoyverseResource(params: {
     params.payload,
   )) as Record<string, unknown>;
 
+  // Inventory POST returns { inventory_levels: [...] } without a top-level id.
+  if (params.resource === "inventory") {
+    await upsertInventoryLevelsFromRemote({
+      tenantId,
+      connectionId,
+      remote,
+    });
+    return { ok: true, resource: params.resource, remote };
+  }
+
   const mirrorId = await upsertMirrorFromRemote({
     tenantId,
     connectionId,
@@ -152,6 +163,55 @@ export async function deleteLoyverseResource(params: {
   });
 
   return { ok: true, resource: params.resource, remote };
+}
+
+async function upsertInventoryLevelsFromRemote(params: {
+  tenantId: string;
+  connectionId: string;
+  remote: Record<string, unknown>;
+}) {
+  const db = getDb();
+  const now = new Date();
+  const levels = Array.isArray(params.remote.inventory_levels)
+    ? (params.remote.inventory_levels as Record<string, unknown>[])
+    : [];
+  for (const level of levels) {
+    const variantExternalId =
+      asString(level.variant_id) ?? asString(level.variantId);
+    const storeExternalId =
+      asString(level.store_id) ?? asString(level.storeId);
+    if (!variantExternalId || !storeExternalId) continue;
+    const inStock =
+      typeof level.in_stock === "number"
+        ? Math.trunc(level.in_stock)
+        : typeof level.stock_after === "number"
+          ? Math.trunc(level.stock_after)
+          : null;
+    const existing = await db.query.mirroredInventoryLevels.findFirst({
+      where: and(
+        eq(mirroredInventoryLevels.tenantId, params.tenantId),
+        eq(mirroredInventoryLevels.variantExternalId, variantExternalId),
+        eq(mirroredInventoryLevels.storeExternalId, storeExternalId),
+      ),
+    });
+    if (!existing) {
+      await db.insert(mirroredInventoryLevels).values({
+        id: randomUUID(),
+        tenantId: params.tenantId,
+        connectionId: params.connectionId,
+        variantExternalId,
+        storeExternalId,
+        inStock,
+        raw: level,
+        updatedAt: now,
+      });
+    } else {
+      await db
+        .update(mirroredInventoryLevels)
+        .set({ inStock, raw: level, updatedAt: now })
+        .where(eq(mirroredInventoryLevels.id, existing.id));
+    }
+  }
 }
 
 async function upsertMirrorFromRemote(params: {
@@ -334,6 +394,60 @@ async function upsertMirrorFromRemote(params: {
         .set(payload)
         .where(eq(mirroredItems.id, existing.id));
     }
+
+    // Mirror nested variants from the official POST /items response.
+    for (const v of variants) {
+      const vExt = asString(v.variant_id) ?? asString(v.id);
+      if (!vExt) continue;
+      const option1Value = asString(v.option1_value);
+      const option2Value = asString(v.option2_value);
+      const option3Value = asString(v.option3_value);
+      const sku = asString(v.sku);
+      const vPayload = {
+        tenantId: params.tenantId,
+        connectionId: params.connectionId,
+        externalId: vExt,
+        itemExternalId: ext,
+        name: composeVariantName(name, {
+          option1Value,
+          option2Value,
+          option3Value,
+          sku,
+        }),
+        sku,
+        barcode: asString(v.barcode),
+        price:
+          typeof v.default_price === "number"
+            ? String(v.default_price)
+            : asString(v.default_price),
+        cost: typeof v.cost === "number" ? String(v.cost) : asString(v.cost),
+        option1Value,
+        option2Value,
+        option3Value,
+        deletedAt: asDate(v.deleted_at),
+        raw: v,
+        updatedAt: now,
+      };
+      const vExisting = await db.query.mirroredVariants.findFirst({
+        where: and(
+          eq(mirroredVariants.tenantId, params.tenantId),
+          eq(mirroredVariants.externalId, vExt),
+        ),
+      });
+      if (!vExisting) {
+        await db.insert(mirroredVariants).values({
+          id: stableId("variant", params.tenantId, vExt),
+          ...vPayload,
+          createdAt: now,
+        });
+      } else {
+        await db
+          .update(mirroredVariants)
+          .set(vPayload)
+          .where(eq(mirroredVariants.id, vExisting.id));
+      }
+    }
+
     return id;
   }
 

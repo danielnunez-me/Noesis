@@ -313,18 +313,18 @@ export async function GET(req: NextRequest) {
         .map((id) => modifierNameById.get(id) ?? id)
         .filter(Boolean);
 
-      const nestedVariants = real
-        ? itemVariants.map((v) => ({
-            ...v,
-            inventory: mapInventory(v.externalId),
-          }))
-        : [];
+      const allVariantsWithInv = itemVariants.map((v) => ({
+        ...v,
+        inventory: mapInventory(v.externalId),
+      }));
+      const nestedVariants = real ? allVariantsWithInv : [];
 
       return {
         id: item.id,
         externalId: item.externalId,
         name: item.name,
         description: item.description,
+        categoryExternalId: item.categoryExternalId,
         category:
           (item.categoryExternalId &&
             categoryNameById.get(item.categoryExternalId)) ||
@@ -335,6 +335,9 @@ export async function GET(req: NextRequest) {
           item.barcode ?? (soleDefault ? itemVariants[0]?.barcode : null) ?? null,
         price: item.price ?? (soleDefault ? itemVariants[0]?.price : null) ?? null,
         cost: item.cost ?? (soleDefault ? itemVariants[0]?.cost : null) ?? null,
+        option1Name: item.option1Name,
+        option2Name: item.option2Name,
+        option3Name: item.option3Name,
         trackStock: item.trackStock,
         inventory: inventoryLabel,
         taxes: taxNames.length ? taxNames.join(", ") : "—",
@@ -343,6 +346,8 @@ export async function GET(req: NextRequest) {
         updatedAt: item.updatedAt,
         hasRealVariants: real,
         variants: nestedVariants,
+        /** Full variant list for the edit drawer (includes sole default). */
+        editVariants: allVariantsWithInv,
         variantCount: nestedVariants.length,
         inventoryByStore: inventory,
       };
