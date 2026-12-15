@@ -31,6 +31,9 @@ export type DatosFilters = {
   minVisits: string;
   minSpent: string;
   maxSpent: string;
+  minPoints: string;
+  maxPoints: string;
+  hasCustomerCode: TriState;
   discountType: string;
   minDiscountPct: string;
   maxDiscountPct: string;
@@ -63,6 +66,9 @@ export const EMPTY_DATOS_FILTERS: DatosFilters = {
   minVisits: "",
   minSpent: "",
   maxSpent: "",
+  minPoints: "",
+  maxPoints: "",
+  hasCustomerCode: "any",
   discountType: "",
   minDiscountPct: "",
   maxDiscountPct: "",
@@ -287,9 +293,12 @@ function relevantKeys(resource: ResourceId): (keyof DatosFilters)[] {
         "hasName",
         "hasEmail",
         "hasPhone",
+        "hasCustomerCode",
         "minVisits",
         "minSpent",
         "maxSpent",
+        "minPoints",
+        "maxPoints",
       ];
     case "empleados":
       return ["hasName", "hasEmail", "isOwner"];
@@ -447,6 +456,24 @@ export function applyDatosFilters(
     const maxSpent = numOf(filters.maxSpent);
     if (minSpent != null && (spent == null || spent < minSpent)) return false;
     if (maxSpent != null && (spent == null || spent > maxSpent)) return false;
+
+    if (
+      !matchesTri(
+        Boolean(textOf(row, ["customerCode"]).trim()),
+        filters.hasCustomerCode,
+      )
+    ) {
+      return false;
+    }
+    const points = numOf(row.totalPoints);
+    const minPoints = numOf(filters.minPoints);
+    const maxPoints = numOf(filters.maxPoints);
+    if (minPoints != null && (points == null || points < minPoints)) {
+      return false;
+    }
+    if (maxPoints != null && (points == null || points > maxPoints)) {
+      return false;
+    }
 
     if (filters.discountType) {
       if (String(row.type ?? "") !== filters.discountType) return false;
@@ -870,7 +897,14 @@ export function DatosFilterDrawer(props: {
           )}
 
           {resource === "clientes" && (
-            <Section title="Actividad">
+            <Section title="Actividad y puntos">
+              <TriField
+                label="Código de cliente"
+                value={draft.hasCustomerCode}
+                onChange={(v) => set("hasCustomerCode", v)}
+                yesLabel="Con código"
+                noLabel="Sin código"
+              />
               <NumberField
                 label="Visitas mínimas"
                 value={draft.minVisits}
@@ -887,6 +921,18 @@ export function DatosFilterDrawer(props: {
                   label="Gasto máximo"
                   value={draft.maxSpent}
                   onChange={(v) => set("maxSpent", v)}
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <NumberField
+                  label="Puntos mínimos"
+                  value={draft.minPoints}
+                  onChange={(v) => set("minPoints", v)}
+                />
+                <NumberField
+                  label="Puntos máximos"
+                  value={draft.maxPoints}
+                  onChange={(v) => set("maxPoints", v)}
                 />
               </div>
             </Section>

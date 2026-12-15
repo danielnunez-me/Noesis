@@ -123,7 +123,9 @@ function FieldInputs({
               }
               rows={3}
               maxLength={f.maxLength}
-              className="mt-1 w-full rounded-md border border-[var(--border)] bg-transparent px-3 py-2"
+              readOnly={f.readOnly}
+              disabled={f.readOnly}
+              className="mt-1 w-full rounded-md border border-[var(--border)] bg-transparent px-3 py-2 disabled:opacity-70"
             />
             {f.hint ? (
               <span className="mt-1 block text-[11px] text-[var(--muted-foreground)]">
@@ -165,7 +167,9 @@ function FieldInputs({
                 setDraft({ ...draft, [f.key]: e.target.value })
               }
               maxLength={f.maxLength}
-              className="mt-1 w-full rounded-md border border-[var(--border)] bg-transparent px-3 py-2"
+              readOnly={f.readOnly}
+              disabled={f.readOnly}
+              className="mt-1 w-full rounded-md border border-[var(--border)] bg-transparent px-3 py-2 disabled:opacity-70"
             />
             {f.hint ? (
               <span className="mt-1 block text-[11px] text-[var(--muted-foreground)]">

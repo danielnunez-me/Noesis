@@ -311,7 +311,29 @@ async function upsertMirrorFromRemote(params: {
       name: asString(params.remote.name) ?? undefined,
       email: asString(params.remote.email) ?? undefined,
       phoneNumber: asString(params.remote.phone_number) ?? undefined,
+      address: asString(params.remote.address) ?? undefined,
+      city: asString(params.remote.city) ?? undefined,
+      region: asString(params.remote.region) ?? undefined,
+      postalCode: asString(params.remote.postal_code) ?? undefined,
+      countryCode: asString(params.remote.country_code) ?? undefined,
+      customerCode: asString(params.remote.customer_code) ?? undefined,
+      note: asString(params.remote.note) ?? undefined,
+      firstVisit: asDate(params.remote.first_visit),
+      lastVisit: asDate(params.remote.last_visit),
+      totalVisits:
+        typeof params.remote.total_visits === "number"
+          ? Math.trunc(params.remote.total_visits)
+          : undefined,
+      totalSpent:
+        typeof params.remote.total_spent === "number"
+          ? String(params.remote.total_spent)
+          : asString(params.remote.total_spent) ?? undefined,
+      totalPoints:
+        typeof params.remote.total_points === "number"
+          ? String(params.remote.total_points)
+          : asString(params.remote.total_points) ?? undefined,
       deletedAt: asDate(params.remote.deleted_at),
+      permanentDeletionAt: asDate(params.remote.permanent_deletion_at),
       raw: params.remote,
       updatedAt: now,
     };

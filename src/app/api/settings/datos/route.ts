@@ -401,9 +401,21 @@ export async function GET(req: NextRequest) {
         name: mirroredCustomers.name,
         email: mirroredCustomers.email,
         phoneNumber: mirroredCustomers.phoneNumber,
+        address: mirroredCustomers.address,
+        city: mirroredCustomers.city,
+        region: mirroredCustomers.region,
+        postalCode: mirroredCustomers.postalCode,
+        countryCode: mirroredCustomers.countryCode,
+        customerCode: mirroredCustomers.customerCode,
+        note: mirroredCustomers.note,
+        firstVisit: mirroredCustomers.firstVisit,
+        lastVisit: mirroredCustomers.lastVisit,
         totalVisits: mirroredCustomers.totalVisits,
         totalSpent: mirroredCustomers.totalSpent,
+        totalPoints: mirroredCustomers.totalPoints,
         deletedAt: mirroredCustomers.deletedAt,
+        permanentDeletionAt: mirroredCustomers.permanentDeletionAt,
+        updatedAt: mirroredCustomers.updatedAt,
       })
       .from(mirroredCustomers)
       .where(
@@ -413,7 +425,7 @@ export async function GET(req: NextRequest) {
             ? undefined
             : sql`${mirroredCustomers.deletedAt} is null`,
           needle
-            ? sql`(lower(coalesce(${mirroredCustomers.name}, '')) like ${needle} or lower(coalesce(${mirroredCustomers.email}, '')) like ${needle})`
+            ? sql`(lower(coalesce(${mirroredCustomers.name}, '')) like ${needle} or lower(coalesce(${mirroredCustomers.email}, '')) like ${needle} or lower(coalesce(${mirroredCustomers.phoneNumber}, '')) like ${needle} or lower(coalesce(${mirroredCustomers.customerCode}, '')) like ${needle})`
             : undefined,
         ),
       )

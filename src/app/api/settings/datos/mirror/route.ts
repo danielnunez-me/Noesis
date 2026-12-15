@@ -277,6 +277,38 @@ export async function POST(req: NextRequest) {
             patch.phoneNumber !== undefined
               ? asNullableString(patch.phoneNumber)
               : existing.phoneNumber,
+          address:
+            patch.address !== undefined
+              ? asNullableString(patch.address)
+              : existing.address,
+          city:
+            patch.city !== undefined
+              ? asNullableString(patch.city)
+              : existing.city,
+          region:
+            patch.region !== undefined
+              ? asNullableString(patch.region)
+              : existing.region,
+          postalCode:
+            patch.postalCode !== undefined
+              ? asNullableString(patch.postalCode)
+              : existing.postalCode,
+          countryCode:
+            patch.countryCode !== undefined
+              ? asNullableString(patch.countryCode)
+              : existing.countryCode,
+          customerCode:
+            patch.customerCode !== undefined
+              ? asNullableString(patch.customerCode)
+              : existing.customerCode,
+          note:
+            patch.note !== undefined
+              ? asNullableString(patch.note)
+              : existing.note,
+          totalPoints:
+            patch.totalPoints !== undefined
+              ? asNullableNumeric(patch.totalPoints)
+              : existing.totalPoints,
           updatedAt: now,
         })
         .where(eq(mirroredCustomers.id, existing.id));

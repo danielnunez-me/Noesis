@@ -672,8 +672,12 @@ export function createTenantTools(tenantId: string | null) {
               name: mirroredCustomers.name,
               email: mirroredCustomers.email,
               phoneNumber: mirroredCustomers.phoneNumber,
+              customerCode: mirroredCustomers.customerCode,
+              city: mirroredCustomers.city,
+              note: mirroredCustomers.note,
               totalVisits: mirroredCustomers.totalVisits,
               totalSpent: mirroredCustomers.totalSpent,
+              totalPoints: mirroredCustomers.totalPoints,
             })
             .from(mirroredCustomers)
             .where(and(...conditions))

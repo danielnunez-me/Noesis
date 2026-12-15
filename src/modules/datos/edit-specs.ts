@@ -22,6 +22,8 @@ export type EditField = {
   /** Hint shown under the field (Spanish). */
   hint?: string;
   maxLength?: number;
+  /** Display-only (API read-only fields). */
+  readOnly?: boolean;
 };
 
 export type VariantDraft = {
@@ -106,9 +108,49 @@ export function fieldsForWritable(writable: string): EditField[] {
       ];
     case "customers":
       return [
-        { key: "name", label: "Nombre", required: true },
-        { key: "email", label: "Email" },
-        { key: "phoneNumber", label: "Teléfono" },
+        { key: "name", label: "Nombre", required: true, maxLength: 64 },
+        { key: "email", label: "Email", maxLength: 100 },
+        { key: "phoneNumber", label: "Teléfono", maxLength: 15 },
+        { key: "address", label: "Dirección", maxLength: 192 },
+        { key: "city", label: "Ciudad", maxLength: 64 },
+        { key: "region", label: "Región / estado", maxLength: 64 },
+        { key: "postalCode", label: "Código postal", maxLength: 20 },
+        {
+          key: "countryCode",
+          label: "País (ISO)",
+          hint: "Código ISO 3166-1-alpha-2 (ej. VE, US)",
+          maxLength: 2,
+        },
+        { key: "customerCode", label: "Código de cliente", maxLength: 40 },
+        { key: "note", label: "Nota", type: "textarea", maxLength: 255 },
+        {
+          key: "totalPoints",
+          label: "Puntos",
+          type: "number",
+          hint: "Saldo de puntos (API oficial total_points)",
+        },
+        {
+          key: "totalVisits",
+          label: "Visitas (solo lectura)",
+          type: "number",
+          readOnly: true,
+        },
+        {
+          key: "totalSpent",
+          label: "Gasto total (solo lectura)",
+          type: "number",
+          readOnly: true,
+        },
+        {
+          key: "firstVisit",
+          label: "Primera visita (solo lectura)",
+          readOnly: true,
+        },
+        {
+          key: "lastVisit",
+          label: "Última visita (solo lectura)",
+          readOnly: true,
+        },
       ];
     case "suppliers":
       return [
@@ -171,11 +213,21 @@ export function validateSimpleDraft(
   const errors: string[] = [];
   const fields = fieldsForWritable(writable);
   for (const f of fields) {
-    if (!f.required) continue;
+    if (f.readOnly || !f.required) continue;
     const val = draft[f.key];
     if (f.type === "checkbox") continue;
     if (val == null || String(val).trim() === "") {
       errors.push(`${f.label} es obligatorio.`);
+    }
+  }
+  if (writable === "customers") {
+    const points = String(draft.totalPoints ?? "").trim();
+    if (points && Number.isNaN(numOrNull(points))) {
+      errors.push("Puntos debe ser un número.");
+    }
+    const cc = String(draft.countryCode ?? "").trim();
+    if (cc && !/^[A-Za-z]{2}$/.test(cc)) {
+      errors.push("País (ISO) debe ser un código de 2 letras.");
     }
   }
   if (writable === "discounts") {
@@ -257,13 +309,25 @@ export function toLoyversePayload(
         name: String(draft.name ?? "").trim(),
         color: String(draft.color ?? "").trim() || null,
       };
-    case "customers":
+    case "customers": {
+      const points = numOrNull(String(draft.totalPoints ?? ""));
       return {
         id,
         name: String(draft.name ?? "").trim(),
         email: String(draft.email ?? "").trim() || null,
         phone_number: String(draft.phoneNumber ?? "").trim() || null,
+        address: String(draft.address ?? "").trim() || null,
+        city: String(draft.city ?? "").trim() || null,
+        region: String(draft.region ?? "").trim() || null,
+        postal_code: String(draft.postalCode ?? "").trim() || null,
+        country_code: String(draft.countryCode ?? "").trim().toUpperCase() || null,
+        customer_code: String(draft.customerCode ?? "").trim() || null,
+        note: String(draft.note ?? "").trim() || null,
+        ...(points != null && !Number.isNaN(points)
+          ? { total_points: points }
+          : {}),
       };
+    }
     case "suppliers":
       return {
         id,
@@ -478,6 +542,14 @@ export function simpleDraftFromRow(
         .replace(/<[^>]+>/g, " ")
         .replace(/\s+/g, " ")
         .trim();
+    } else if (val instanceof Date) {
+      draft[f.key] = val.toISOString();
+    } else if (
+      typeof val === "string" &&
+      (f.key === "firstVisit" || f.key === "lastVisit") &&
+      val
+    ) {
+      draft[f.key] = val;
     } else {
       draft[f.key] = val == null ? "" : String(val);
     }

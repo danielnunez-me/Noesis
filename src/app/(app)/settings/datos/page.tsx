@@ -104,6 +104,30 @@ const PRODUCTOS_COL_ORDER = [
   "id",
 ];
 
+/** Official Loyverse Customer fields (display order). */
+const CLIENTES_COL_ORDER = [
+  "name",
+  "customerCode",
+  "email",
+  "phoneNumber",
+  "totalPoints",
+  "totalVisits",
+  "totalSpent",
+  "address",
+  "city",
+  "region",
+  "postalCode",
+  "countryCode",
+  "note",
+  "firstVisit",
+  "lastVisit",
+  "updatedAt",
+  "deletedAt",
+  "permanentDeletionAt",
+  "externalId",
+  "id",
+];
+
 const COLS_STORAGE_PREFIX = "noesis-datos-cols:v1:";
 
 function stripHtml(input: string): string {
@@ -276,8 +300,14 @@ export default function DatosSettingsPage() {
       }
     }
     const list = Array.from(keys);
-    if (resource !== "productos") return list;
-    const rank = new Map(PRODUCTOS_COL_ORDER.map((k, i) => [k, i]));
+    const order =
+      resource === "productos"
+        ? PRODUCTOS_COL_ORDER
+        : resource === "clientes"
+          ? CLIENTES_COL_ORDER
+          : null;
+    if (!order) return list;
+    const rank = new Map(order.map((k, i) => [k, i]));
     return list.sort((a, b) => {
       const ai = rank.get(a) ?? 1000;
       const bi = rank.get(b) ?? 1000;
