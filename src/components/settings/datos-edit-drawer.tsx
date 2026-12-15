@@ -19,6 +19,8 @@ import {
   type VariantDraft,
 } from "@/modules/datos/edit-specs";
 
+type LookupOption = { value: string; label: string };
+
 type Props = {
   open: boolean;
   writable: string;
@@ -80,10 +82,12 @@ function FieldInputs({
   writable,
   draft,
   setDraft,
+  optionOverrides,
 }: {
   writable: string;
   draft: SimpleDraft;
   setDraft: (next: SimpleDraft) => void;
+  optionOverrides?: Record<string, LookupOption[]>;
 }) {
   const fields = fieldsForWritable(writable).filter((f) => {
     // Product item-level SKU/price shown separately when variants exist.
@@ -138,12 +142,17 @@ function FieldInputs({
               }
               className="mt-1 w-full rounded-md border border-[var(--border)] bg-transparent px-3 py-2"
             >
-              {(f.options ?? []).map((o) => (
-                <option key={o.value} value={o.value}>
+              {(optionOverrides?.[f.key] ?? f.options ?? []).map((o) => (
+                <option key={o.value || "__empty"} value={o.value}>
                   {o.label}
                 </option>
               ))}
             </select>
+            {f.hint ? (
+              <span className="mt-1 block text-[11px] text-[var(--muted-foreground)]">
+                {f.hint}
+              </span>
+            ) : null}
           </label>
         ) : (
           <label key={f.key} className="block text-sm">
@@ -168,6 +177,23 @@ function FieldInputs({
       )}
     </>
   );
+}
+
+function withCurrentOption(
+  options: LookupOption[],
+  currentValue: string,
+  fallbackLabel?: string,
+): LookupOption[] {
+  const value = currentValue.trim();
+  if (!value) return options;
+  if (options.some((o) => o.value === value)) return options;
+  return [
+    {
+      value,
+      label: fallbackLabel?.trim() || `ID desconocido (${value.slice(0, 8)}…)`,
+    },
+    ...options,
+  ];
 }
 
 function VariantEditor({
@@ -406,6 +432,8 @@ export function DatosEditDrawer(props: Props) {
   const [saving, setSaving] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [validationErrors, setValidationErrors] = useState<string[]>([]);
+  const [categoryOptions, setCategoryOptions] = useState<LookupOption[]>([]);
+  const [storeOptions, setStoreOptions] = useState<LookupOption[]>([]);
 
   useEffect(() => {
     if (!open) return;
@@ -420,6 +448,81 @@ export function DatosEditDrawer(props: Props) {
     setValidationErrors([]);
     setConfirmOpen(false);
   }, [open, row, isProduct, writable]);
+
+  useEffect(() => {
+    if (!open) return;
+    let cancelled = false;
+
+    async function loadLookups() {
+      const needsCategories = writable === "items";
+      const needsStores = writable === "pos_devices";
+      if (!needsCategories && !needsStores) return;
+
+      try {
+        if (needsCategories) {
+          const res = await fetch(
+            "/api/settings/datos?resource=categorias&limit=1000",
+          );
+          const data = (await res.json()) as {
+            rows?: Array<{ externalId?: string; name?: string | null }>;
+          };
+          if (cancelled) return;
+          const opts: LookupOption[] = [
+            { value: "", label: "Sin categoría" },
+            ...(data.rows ?? [])
+              .filter((r) => r.externalId)
+              .map((r) => ({
+                value: String(r.externalId),
+                label: String(r.name ?? r.externalId),
+              }))
+              .sort((a, b) =>
+                a.label.localeCompare(b.label, "es", { sensitivity: "base" }),
+              ),
+          ];
+          setCategoryOptions(opts);
+        }
+        if (needsStores) {
+          const res = await fetch(
+            "/api/settings/datos?resource=tiendas&limit=1000",
+          );
+          const data = (await res.json()) as {
+            rows?: Array<{
+              externalRef?: string | null;
+              name?: string | null;
+            }>;
+          };
+          if (cancelled) return;
+          const opts: LookupOption[] = [
+            { value: "", label: "Sin tienda" },
+            ...(data.rows ?? [])
+              .filter((r) => r.externalRef)
+              .map((r) => ({
+                value: String(r.externalRef),
+                label: String(r.name ?? r.externalRef),
+              }))
+              .sort((a, b) =>
+                a.label.localeCompare(b.label, "es", { sensitivity: "base" }),
+              ),
+          ];
+          setStoreOptions(opts);
+        }
+      } catch {
+        if (!cancelled) {
+          if (needsCategories) {
+            setCategoryOptions([{ value: "", label: "Sin categoría" }]);
+          }
+          if (needsStores) {
+            setStoreOptions([{ value: "", label: "Sin tienda" }]);
+          }
+        }
+      }
+    }
+
+    void loadLookups();
+    return () => {
+      cancelled = true;
+    };
+  }, [open, writable]);
 
   if (!open) return null;
 
@@ -700,6 +803,13 @@ export function DatosEditDrawer(props: Props) {
                       option3Name: String(d.option3Name ?? ""),
                     })
                   }
+                  optionOverrides={{
+                    categoryExternalId: withCurrentOption(
+                      categoryOptions,
+                      productDraft.categoryExternalId,
+                      String(row.category ?? ""),
+                    ),
+                  }}
                 />
                 <VariantEditor
                   variants={productDraft.variants}
@@ -721,6 +831,16 @@ export function DatosEditDrawer(props: Props) {
                 writable={writable}
                 draft={simpleDraft}
                 setDraft={setSimpleDraft}
+                optionOverrides={
+                  writable === "pos_devices"
+                    ? {
+                        storeExternalId: withCurrentOption(
+                          storeOptions,
+                          String(simpleDraft.storeExternalId ?? ""),
+                        ),
+                      }
+                    : undefined
+                }
               />
             ) : null}
           </div>

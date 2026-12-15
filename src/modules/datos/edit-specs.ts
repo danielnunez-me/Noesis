@@ -85,8 +85,10 @@ export function fieldsForWritable(writable: string): EditField[] {
         { key: "description", label: "Descripción", type: "textarea" },
         {
           key: "categoryExternalId",
-          label: "ID categoría (Loyverse)",
-          hint: "UUID oficial de categoría; vacío = sin categoría",
+          label: "Categoría",
+          type: "select",
+          hint: "Nombres desde el mirror; se guarda el ID Loyverse",
+          options: [], // filled at runtime from mirrored categories
         },
         { key: "trackStock", label: "Controlar stock", type: "checkbox" },
         { key: "sku", label: "SKU (producto simple)" },
@@ -142,7 +144,13 @@ export function fieldsForWritable(writable: string): EditField[] {
     case "pos_devices":
       return [
         { key: "name", label: "Nombre", required: true },
-        { key: "storeExternalId", label: "ID tienda (Loyverse)" },
+        {
+          key: "storeExternalId",
+          label: "Tienda",
+          type: "select",
+          hint: "Nombres desde el mirror; se guarda el ID Loyverse",
+          options: [], // filled at runtime from mirrored stores
+        },
       ];
     default:
       return [];
