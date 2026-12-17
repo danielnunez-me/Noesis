@@ -1538,6 +1538,7 @@ function FragmentRow(props: {
           </td>
         ) : null}
         {columns.map((c, colIndex) => {
+          // Recuentos «descuadre»: plain quantity (mismatched lines); badges only in drawer.
           const text =
             resource === "recuentos" && c === "descuadre"
               ? (() => {
@@ -1545,25 +1546,12 @@ function FragmentRow(props: {
                     typeof row.descuadre === "number"
                       ? row.descuadre
                       : Number(row.descuadre);
-                  if (!Number.isFinite(n) || n <= 0) return "—";
+                  if (!Number.isFinite(n)) return "—";
                   return String(n);
                 })()
               : formatCell(c, row[c]);
           const showDeletedBadge =
             isDeleted && (c === "name" || colIndex === 0);
-          const descuadreN =
-            typeof row.descuadre === "number"
-              ? row.descuadre
-              : Number(row.descuadre);
-          const showDescuadreBadge =
-            resource === "recuentos" &&
-            Number.isFinite(descuadreN) &&
-            descuadreN > 0 &&
-            (c === "descuadre" ||
-              c === "numero" ||
-              (colIndex === 0 &&
-                !columns.includes("numero") &&
-                c !== "descuadre"));
           return (
             <td
               key={c}
@@ -1578,21 +1566,7 @@ function FragmentRow(props: {
                   Eliminado
                 </span>
               ) : null}
-              {showDescuadreBadge && c !== "descuadre" ? (
-                <span className="mr-1.5 inline-flex shrink-0 items-center rounded border border-rose-600/40 bg-rose-100 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-rose-950 no-underline dark:border-rose-500/40 dark:bg-rose-900/50 dark:text-rose-50">
-                  Descuadre
-                </span>
-              ) : null}
-              {showDescuadreBadge && c === "descuadre" ? (
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="inline-flex shrink-0 items-center rounded border border-rose-600/40 bg-rose-100 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-rose-950 dark:border-rose-500/40 dark:bg-rose-900/50 dark:text-rose-50">
-                    Descuadre
-                  </span>
-                  <span>{text}</span>
-                </span>
-              ) : (
-                <span className={cn(isDeleted && "line-through")}>{text}</span>
-              )}
+              <span className={cn(isDeleted && "line-through")}>{text}</span>
             </td>
           );
         })}
