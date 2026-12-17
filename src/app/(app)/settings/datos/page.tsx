@@ -403,6 +403,20 @@ function formatCell(key: string, v: unknown): string {
     });
     return n > 0 ? `+${abs}` : `−${abs}`;
   }
+  if (
+    key === "total" ||
+    key === "costoAterrizaje" ||
+    key === "totalMoney" ||
+    key === "totalAmount"
+  ) {
+    const n = typeof v === "number" ? v : Number(String(v));
+    if (Number.isFinite(n)) {
+      return n.toLocaleString("es-VE", {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+      });
+    }
+  }
   const raw = String(v);
   if (isDescriptionKey(key)) return stripHtml(raw) || "—";
   if (isDateKey(key) && /^\d{4}-\d{2}-\d{2}T/.test(raw)) {
@@ -919,7 +933,11 @@ export default function DatosSettingsPage() {
       });
       const data = (await res.json()) as { error?: string };
       if (!res.ok) throw new Error(data.error ?? "No se pudo eliminar local");
-      setMessage("Eliminado solo en Postgres (soft-delete local).");
+      setMessage(
+        writable === "purchase_orders"
+          ? "Orden eliminada solo en Postgres (local). Loyverse no cambia."
+          : "Eliminado solo en Postgres (soft-delete local).",
+      );
       setDeleteRow(null);
       await load();
     } catch (err) {
@@ -932,6 +950,13 @@ export default function DatosSettingsPage() {
   async function confirmDeleteLoyverse() {
     const writable = writableResource ?? writableForResource(resource);
     if (!writable || !deleteRow) return;
+    // Purchase orders: never delete in Loyverse from Datos.
+    if (writable === "purchase_orders") {
+      setError(
+        "Órdenes de compra: no hay delete en Loyverse desde Datos (solo local).",
+      );
+      return;
+    }
     const externalId = String(deleteRow.externalId ?? "");
     if (!externalId) return;
     setSaving(true);
@@ -1357,7 +1382,11 @@ export default function DatosSettingsPage() {
           }
           onClose={closeDrawer}
           onSaved={() => {
-            setMessage("Actualizado desde Back Office");
+            setMessage(
+              resource === "ordenes_compra"
+                ? "Orden actualizada solo en Postgres (local)."
+                : "Actualizado desde Back Office",
+            );
             setError(null);
             void load();
           }}

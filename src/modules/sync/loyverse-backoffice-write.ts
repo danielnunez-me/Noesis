@@ -1,6 +1,8 @@
 /**
  * Write-back to Loyverse Back Office (edit/create) + refresh local mirror.
+ * Purchase orders are local-only: no Loyverse edit/delete (POS rules).
  */
+import { createHash, randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import { getDb } from "@/lib/db/client";
 import {
@@ -12,33 +14,288 @@ import {
 import {
   writeBoResource,
   type BoResourceKind,
+  asArray,
+  asNumber,
   asRecord,
   asString,
+  normalizeLandedCost,
+  normalizePoLine,
+  boMoneyStr,
+  boQtyStr,
 } from "@/modules/integrations/loyverse/backoffice";
 import { pullLoyverseBackoffice } from "./loyverse-backoffice";
+
+function stableId(...parts: string[]): string {
+  return createHash("sha256").update(parts.join("|")).digest("hex").slice(0, 32);
+}
+
+const CANCEL_STATUSES = new Set([
+  "CANCELED",
+  "CANCELLED",
+  "CANCEL",
+  "ANULADA",
+  "ANULADO",
+]);
+
+function isCancelStatus(status: string | null | undefined): boolean {
+  if (!status) return false;
+  return CANCEL_STATUSES.has(status.trim().toUpperCase());
+}
+
+function poHasReceived(row: {
+  status?: string | null;
+  receivedCurrent?: string | null;
+  receivedTotal?: string | null;
+}): boolean {
+  const st = (row.status ?? "").toUpperCase();
+  if (st === "RECEIVED" || st === "CLOSED" || st === "PARTIAL") return true;
+  const cur = Number(row.receivedCurrent ?? 0);
+  const tot = Number(row.receivedTotal ?? 0);
+  return (Number.isFinite(cur) && cur > 0) || (Number.isFinite(tot) && tot > 0);
+}
+
+/**
+ * Local-only purchase order upsert (create/edit). Never calls Loyverse.
+ * Status rules: cancel only when nothing has been received yet.
+ */
+export async function upsertLocalPurchaseOrder(params: {
+  tenantId: string;
+  connectionId: string;
+  payload: Record<string, unknown>;
+}): Promise<{ ok: boolean; message: string; externalId: string }> {
+  const db = getDb();
+  const now = new Date();
+  const payload = params.payload;
+  const externalId =
+    asString(payload.id) ??
+    asString(payload.externalId) ??
+    (asNumber(payload.id) != null ? String(payload.id) : null) ??
+    `local_${randomUUID().replace(/-/g, "").slice(0, 16)}`;
+
+  const existing = await db.query.mirroredBoPurchaseOrders.findFirst({
+    where: and(
+      eq(mirroredBoPurchaseOrders.tenantId, params.tenantId),
+      eq(mirroredBoPurchaseOrders.externalId, externalId),
+    ),
+  });
+
+  const nextStatus =
+    asString(payload.status) ??
+    asString(payload.state) ??
+    asString(payload.estado) ??
+    existing?.status ??
+    "OPEN";
+
+  if (existing && isCancelStatus(nextStatus) && poHasReceived(existing)) {
+    return {
+      ok: false,
+      message:
+        "No se puede cancelar una orden ya recibida (regla POS). Solo crear, recibir o cancelar si aún no hay recepción.",
+      externalId,
+    };
+  }
+
+  const rawLines = asArray(payload.lines ?? payload.items)
+    .map((x) => asRecord(x))
+    .filter((x): x is Record<string, unknown> => Boolean(x))
+    .map((ln) => normalizePoLine(ln));
+  const rawLanded = asArray(payload.landedCosts)
+    .map((x) => asRecord(x))
+    .filter((x): x is Record<string, unknown> => Boolean(x))
+    .map((lc) => normalizeLandedCost(lc));
+
+  const lines = rawLines.length
+    ? rawLines
+    : ((existing?.lines as Record<string, unknown>[]) ?? []);
+  const landedCosts = rawLanded.length
+    ? rawLanded
+    : ((existing?.landedCosts as Record<string, unknown>[]) ?? []);
+
+  // Local form values are already in monetary units; only convert when
+  // payload is stamped as raw ownercab milli (`__boMilli`).
+  const milli = payload.__boMilli === true;
+  const totalAmount = milli
+    ? (boMoneyStr(payload.total) ??
+      boMoneyStr(payload.totalAmount) ??
+      boMoneyStr(payload.amount) ??
+      existing?.totalAmount ??
+      null)
+    : (asString(payload.totalAmount) ??
+      asString(payload.total) ??
+      asString(payload.amount) ??
+      existing?.totalAmount ??
+      null);
+
+  const values = {
+    documentNumber:
+      asString(payload.order) ??
+      asString(payload.number) ??
+      asString(payload.numero) ??
+      existing?.documentNumber ??
+      null,
+    status: nextStatus,
+    storeExternalId:
+      asString(payload.storeId) ??
+      asString(payload.outletId) ??
+      existing?.storeExternalId ??
+      null,
+    storeName:
+      asString(payload.store) ??
+      asString(payload.storeName) ??
+      asString(payload.tienda) ??
+      existing?.storeName ??
+      null,
+    storeAddress:
+      asString(payload.storeAddress) ?? existing?.storeAddress ?? null,
+    storePhone: asString(payload.storePhone) ?? existing?.storePhone ?? null,
+    note:
+      asString(payload.comment) ??
+      asString(payload.notes) ??
+      asString(payload.note) ??
+      asString(payload.nota) ??
+      existing?.note ??
+      null,
+    documentDate: existing?.documentDate ?? now,
+    supplierExternalId:
+      asString(payload.supplierId) ?? existing?.supplierExternalId ?? null,
+    supplierName:
+      asString(payload.supplierName) ??
+      asString(payload.supplier) ??
+      asString(payload.proveedor) ??
+      existing?.supplierName ??
+      null,
+    expectedAt: existing?.expectedAt ?? null,
+    completedAt: existing?.completedAt ?? null,
+    totalAmount,
+    receivedTotal: milli
+      ? (boQtyStr(payload.receivedTotal) ?? existing?.receivedTotal ?? null)
+      : (asString(payload.receivedTotal) ?? existing?.receivedTotal ?? null),
+    receivedCurrent: milli
+      ? (boQtyStr(payload.receivedCurrent) ?? existing?.receivedCurrent ?? null)
+      : (asString(payload.receivedCurrent) ??
+        existing?.receivedCurrent ??
+        null),
+    amountItems: milli
+      ? (boMoneyStr(payload.amountItems) ?? existing?.amountItems ?? null)
+      : (asString(payload.amountItems) ?? existing?.amountItems ?? null),
+    amountLandedCost: milli
+      ? (boMoneyStr(payload.amountLandedCost) ??
+        existing?.amountLandedCost ??
+        null)
+      : (asString(payload.amountLandedCost) ??
+        existing?.amountLandedCost ??
+        null),
+    expired:
+      typeof payload.expired === "boolean"
+        ? payload.expired
+        : (existing?.expired ?? null),
+    merchantName:
+      asString(payload.merchantName) ?? existing?.merchantName ?? null,
+    merchantEmail:
+      asString(payload.merchantEmail) ?? existing?.merchantEmail ?? null,
+    landedCosts,
+    lines,
+    raw: {
+      ...(asRecord(existing?.raw) ?? {}),
+      ...payload,
+      id: externalId,
+      __localOnly: true,
+    },
+    connectionId: params.connectionId,
+    updatedAt: now,
+  };
+
+  if (!existing) {
+    await db.insert(mirroredBoPurchaseOrders).values({
+      id: stableId("bo_po", params.tenantId, externalId),
+      tenantId: params.tenantId,
+      externalId,
+      createdAt: now,
+      ...values,
+    });
+    return {
+      ok: true,
+      message: "Orden de compra creada solo en Postgres (local).",
+      externalId,
+    };
+  }
+
+  await db
+    .update(mirroredBoPurchaseOrders)
+    .set(values)
+    .where(eq(mirroredBoPurchaseOrders.id, existing.id));
+
+  return {
+    ok: true,
+    message: "Orden de compra actualizada solo en Postgres (local).",
+    externalId,
+  };
+}
+
+/** Hard-delete local PO mirror. Never calls Loyverse. */
+export async function deleteLocalPurchaseOrder(params: {
+  tenantId: string;
+  externalId: string;
+}): Promise<{ ok: boolean; message: string }> {
+  const db = getDb();
+  const existing = await db.query.mirroredBoPurchaseOrders.findFirst({
+    where: and(
+      eq(mirroredBoPurchaseOrders.tenantId, params.tenantId),
+      eq(mirroredBoPurchaseOrders.externalId, params.externalId),
+    ),
+  });
+  if (!existing) {
+    return { ok: false, message: "Orden no encontrada" };
+  }
+  if (poHasReceived(existing) && !isCancelStatus(existing.status)) {
+    // Still allow local delete of mirror (Datos cleanup); warn via message.
+  }
+  await db
+    .delete(mirroredBoPurchaseOrders)
+    .where(eq(mirroredBoPurchaseOrders.id, existing.id));
+  return {
+    ok: true,
+    message: "Orden eliminada solo en Postgres (local). Loyverse no cambia.",
+  };
+}
 
 export async function writeLoyverseBackoffice(params: {
   tenantId: string;
   connectionId: string;
   kind: BoResourceKind;
   payload: Record<string, unknown>;
+  /** Force local-only path (POs always local). */
+  localOnly?: boolean;
 }): Promise<{ ok: boolean; message: string; remote?: unknown }> {
+  // Purchase orders: never write generic edit/delete to Loyverse Back Office.
+  if (params.kind === "purchase_orders" || params.localOnly) {
+    if (params.kind !== "purchase_orders") {
+      return {
+        ok: false,
+        message: "localOnly solo aplica a órdenes de compra.",
+      };
+    }
+    const result = await upsertLocalPurchaseOrder({
+      tenantId: params.tenantId,
+      connectionId: params.connectionId,
+      payload: params.payload,
+    });
+    return { ok: result.ok, message: result.message };
+  }
+
   const result = await writeBoResource(params.kind, params.payload);
   if (!result.ok) {
     return { ok: false, message: result.message, remote: result.json };
   }
 
-  // Best-effort refresh of the affected resource family.
   const resources =
     params.kind === "timeclock"
       ? (["timeclock"] as const)
       : params.kind === "timecards"
         ? (["timecards"] as const)
-        : params.kind === "purchase_orders"
-          ? (["purchase_orders"] as const)
-          : params.kind === "stock_adjustments"
-            ? (["stock_adjustments"] as const)
-            : (["inventory_counts"] as const);
+        : params.kind === "stock_adjustments"
+          ? (["stock_adjustments"] as const)
+          : (["inventory_counts"] as const);
 
   await pullLoyverseBackoffice({
     tenantId: params.tenantId,
@@ -60,20 +317,21 @@ export async function patchLocalBoMirror(params: {
   const db = getDb();
   const now = new Date();
   if (params.kind === "purchase_orders") {
-    await db
-      .update(mirroredBoPurchaseOrders)
-      .set({
-        note: asString(params.patch.note) ?? undefined,
-        status: asString(params.patch.status) ?? undefined,
-        updatedAt: now,
-        raw: asRecord(params.patch.raw) ?? undefined,
-      })
-      .where(
-        and(
-          eq(mirroredBoPurchaseOrders.tenantId, params.tenantId),
-          eq(mirroredBoPurchaseOrders.externalId, params.externalId),
-        ),
-      );
+    await upsertLocalPurchaseOrder({
+      tenantId: params.tenantId,
+      connectionId:
+        asString(params.patch.connectionId) ??
+        (
+          await db.query.mirroredBoPurchaseOrders.findFirst({
+            where: and(
+              eq(mirroredBoPurchaseOrders.tenantId, params.tenantId),
+              eq(mirroredBoPurchaseOrders.externalId, params.externalId),
+            ),
+          })
+        )?.connectionId ??
+        "",
+      payload: { ...params.patch, id: params.externalId },
+    });
     return;
   }
   if (params.kind === "stock_adjustments") {

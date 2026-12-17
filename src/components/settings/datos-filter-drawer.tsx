@@ -74,6 +74,8 @@ export type DatosFilters = {
   boReason: string;
   /** Back Office ponche: open clock (isOpened). */
   boOpened: TriState;
+  /** Back Office órdenes: supplier display name. */
+  boSupplier: string;
   /** When true, Datos API includes soft-deleted rows (visual cue in table). */
   showDeleted: boolean;
 };
@@ -133,6 +135,7 @@ export const EMPTY_DATOS_FILTERS: DatosFilters = {
   boEmployeeName: "",
   boReason: "",
   boOpened: "any",
+  boSupplier: "",
   showDeleted: false,
 };
 
@@ -216,6 +219,8 @@ export type DatosFilterOptions = {
   employees?: string[];
   /** Back Office adjustment reasons. */
   reasons?: string[];
+  /** Back Office purchase-order suppliers. */
+  suppliers?: string[];
 };
 
 type ResourceId =
@@ -470,6 +475,7 @@ export function collectBoFilterOptions(
   const statuses = new Set<string>();
   const employees = new Set<string>();
   const reasons = new Set<string>();
+  const suppliers = new Set<string>();
   for (const row of rows) {
     const store = textOf(row, ["tienda", "store"]).trim();
     if (store && store !== "—") stores.add(store);
@@ -479,6 +485,8 @@ export function collectBoFilterOptions(
     if (emp && emp !== "—") employees.add(emp);
     const reason = textOf(row, ["motivo", "reason"]).trim();
     if (reason && reason !== "—") reasons.add(reason);
+    const supplier = textOf(row, ["proveedor", "supplier", "supplierName"]).trim();
+    if (supplier && supplier !== "—") suppliers.add(supplier);
   }
   const sortEs = (a: string, b: string) =>
     a.localeCompare(b, "es", { sensitivity: "base" });
@@ -488,6 +496,7 @@ export function collectBoFilterOptions(
     statuses: Array.from(statuses).sort(sortEs),
     employees: Array.from(employees).sort(sortEs),
     reasons: Array.from(reasons).sort(sortEs),
+    suppliers: Array.from(suppliers).sort(sortEs),
   };
 }
 
@@ -580,7 +589,16 @@ function relevantKeys(resource: ResourceId): (keyof DatosFilters)[] {
         "maxTotal",
       ];
     case "ordenes_compra":
-      return ["dateFrom", "dateTo", "shiftStoreName", "boStatus", "boEmployeeName"];
+      return [
+        "dateFrom",
+        "dateTo",
+        "shiftStoreName",
+        "boStatus",
+        "boEmployeeName",
+        "boSupplier",
+        "minTotal",
+        "maxTotal",
+      ];
     case "ajustes_stock":
       return ["dateFrom", "dateTo", "shiftStoreName", "boReason", "boStatus"];
     case "recuentos":
@@ -823,11 +841,14 @@ export function applyDatosFilters(
       if (!matchLabel && !matchAll) return false;
     }
 
-    const total = numOf(row.totalMoney);
-    const minTotal = numOf(filters.minTotal);
-    const maxTotal = numOf(filters.maxTotal);
-    if (minTotal != null && (total == null || total < minTotal)) return false;
-    if (maxTotal != null && (total == null || total > maxTotal)) return false;
+    // Recibos use totalMoney; Órdenes use total (handled in BO block below).
+    if (resource === "recibos" || resource === "manuales") {
+      const total = numOf(row.totalMoney ?? row.total);
+      const minTotal = numOf(filters.minTotal);
+      const maxTotal = numOf(filters.maxTotal);
+      if (minTotal != null && (total == null || total < minTotal)) return false;
+      if (maxTotal != null && (total == null || total > maxTotal)) return false;
+    }
 
     if (filters.manualCategory) {
       if (String(row.category ?? "") !== filters.manualCategory) return false;
@@ -893,6 +914,25 @@ export function applyDatosFilters(
       if (filters.boEmployeeName) {
         const emp = textOf(row, ["empleado", "merchant", "employeeName"]).trim();
         if (emp !== filters.boEmployeeName) return false;
+      }
+      if (resource === "ordenes_compra") {
+        if (filters.boSupplier) {
+          const supplier = textOf(row, [
+            "proveedor",
+            "supplier",
+            "supplierName",
+          ]).trim();
+          if (supplier !== filters.boSupplier) return false;
+        }
+        const total = numOf(row.total ?? row.totalAmount);
+        const minTotal = numOf(filters.minTotal);
+        const maxTotal = numOf(filters.maxTotal);
+        if (minTotal != null && (total == null || total < minTotal)) {
+          return false;
+        }
+        if (maxTotal != null && (total == null || total > maxTotal)) {
+          return false;
+        }
       }
       if (resource === "ponche_horas") {
         const opened =
@@ -1622,6 +1662,34 @@ export function DatosFilterDrawer(props: {
                     })),
                   ]}
                 />
+              )}
+              {resource === "ordenes_compra" && (
+                <>
+                  <SelectField
+                    label="Proveedor"
+                    value={draft.boSupplier}
+                    onChange={(v) => set("boSupplier", v)}
+                    options={[
+                      { value: "", label: "Cualquiera" },
+                      ...(filterOptions?.suppliers ?? []).map((s) => ({
+                        value: s,
+                        label: s,
+                      })),
+                    ]}
+                  />
+                  <div className="grid grid-cols-2 gap-3">
+                    <NumberField
+                      label="Total mínimo"
+                      value={draft.minTotal}
+                      onChange={(v) => set("minTotal", v)}
+                    />
+                    <NumberField
+                      label="Total máximo"
+                      value={draft.maxTotal}
+                      onChange={(v) => set("maxTotal", v)}
+                    />
+                  </div>
+                </>
               )}
               {resource === "ponche_horas" && (
                 <TriField

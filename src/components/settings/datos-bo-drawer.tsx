@@ -24,6 +24,26 @@ function labelFor(kind: BoKind | null): string {
   }
 }
 
+function fmtNum(v: unknown): string {
+  if (v == null || v === "") return "—";
+  const n = typeof v === "number" ? v : Number(v);
+  if (!Number.isFinite(n)) return String(v);
+  return n.toLocaleString("es-VE", {
+    minimumFractionDigits: 0,
+    maximumFractionDigits: 4,
+  });
+}
+
+function fmtMoney(v: unknown): string {
+  if (v == null || v === "") return "—";
+  const n = typeof v === "number" ? v : Number(v);
+  if (!Number.isFinite(n)) return String(v);
+  return n.toLocaleString("es-VE", {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  });
+}
+
 export function DatosBoDrawer(props: {
   open: boolean;
   row: Record<string, unknown> | null;
@@ -33,6 +53,7 @@ export function DatosBoDrawer(props: {
 }) {
   const { open, row, kind, onClose, onSaved } = props;
   const [note, setNote] = useState(String(row?.nota ?? row?.note ?? ""));
+  const [status, setStatus] = useState(String(row?.estado ?? row?.status ?? ""));
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
 
@@ -43,12 +64,57 @@ export function DatosBoDrawer(props: {
     row.raw && typeof row.raw === "object"
       ? (row.raw as Record<string, unknown>)
       : {};
+  const isPo = kind === "purchase_orders";
+  const received =
+    Number(row.recibido ?? row.receivedCurrent ?? 0) > 0 ||
+    ["RECEIVED", "CLOSED", "PARTIAL"].includes(
+      String(row.estado ?? row.status ?? "").toUpperCase(),
+    );
 
   async function save() {
     if (!row || !kind) return;
     setBusy(true);
     setMsg(null);
     try {
+      if (isPo) {
+        const nextStatus = status.trim() || String(row.estado ?? "OPEN");
+        if (
+          ["CANCELED", "CANCELLED", "CANCEL"].includes(nextStatus.toUpperCase()) &&
+          received
+        ) {
+          setMsg(
+            "No se puede cancelar una orden ya recibida (regla POS).",
+          );
+          return;
+        }
+        const res = await fetch("/api/integrations/loyverse/backoffice/write", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            kind,
+            localOnly: true,
+            payload: {
+              id: row.externalId ?? raw.id,
+              comment: note,
+              notes: note,
+              note,
+              status: nextStatus,
+              supplierName: row.proveedor,
+              storeName: row.tienda,
+              totalAmount: row.total,
+            },
+          }),
+        });
+        const data = (await res.json()) as { ok?: boolean; message?: string };
+        if (!res.ok || !data.ok) {
+          setMsg(data.message ?? "No se pudo guardar localmente");
+          return;
+        }
+        setMsg(data.message ?? "Guardado local");
+        onSaved();
+        return;
+      }
+
       const payload = {
         ...raw,
         id: row.externalId ?? raw.id,
@@ -89,7 +155,9 @@ export function DatosBoDrawer(props: {
             {labelFor(kind)}
           </h2>
           <p className="mt-1 text-xs text-[var(--muted-foreground)]">
-            Edición vía Loyverse Back Office (r.loyverse.com) · id{" "}
+            {isPo
+              ? "Edición solo local en Noesis (sin escritura a Loyverse) · id "
+              : "Edición vía Loyverse Back Office (r.loyverse.com) · id "}
             {String(row.externalId ?? "—")}
           </p>
         </div>
@@ -98,7 +166,9 @@ export function DatosBoDrawer(props: {
             {"numero" in row ? (
               <Field label="Número" value={String(row.numero ?? "—")} />
             ) : null}
-            <Field label="Estado" value={String(row.estado ?? "—")} />
+            {!isPo ? (
+              <Field label="Estado" value={String(row.estado ?? "—")} />
+            ) : null}
             <Field label="Tienda" value={String(row.tienda ?? "—")} />
             {"proveedor" in row ? (
               <Field label="Proveedor" value={String(row.proveedor ?? "—")} />
@@ -107,7 +177,7 @@ export function DatosBoDrawer(props: {
               <Field label="Motivo" value={String(row.motivo ?? "—")} />
             ) : null}
             {"cantidad" in row ? (
-              <Field label="Cantidad" value={String(row.cantidad ?? "—")} />
+              <Field label="Cantidad" value={fmtNum(row.cantidad)} />
             ) : null}
             {"empleado" in row ? (
               <Field label="Empleado" value={String(row.empleado ?? "—")} />
@@ -116,12 +186,12 @@ export function DatosBoDrawer(props: {
               <Field label="Merchant" value={String(row.merchant ?? "—")} />
             ) : null}
             {"total" in row ? (
-              <Field label="Total" value={String(row.total ?? "—")} />
+              <Field label="Total" value={fmtMoney(row.total)} />
             ) : null}
             {"costoAterrizaje" in row ? (
               <Field
                 label="Costo aterrizaje"
-                value={String(row.costoAterrizaje ?? "—")}
+                value={fmtMoney(row.costoAterrizaje)}
               />
             ) : null}
             {"horas" in row ? (
@@ -134,6 +204,35 @@ export function DatosBoDrawer(props: {
               <Field label="Reloj" value={String(row.abierto ?? "—")} />
             ) : null}
           </div>
+          {isPo ? (
+            <label className="block text-xs text-[var(--muted-foreground)]">
+              Estado (local)
+              <select
+                value={status}
+                onChange={(e) => setStatus(e.target.value)}
+                className="mt-1 w-full rounded-md border border-[var(--border)] bg-[var(--background)] px-2 py-1.5 text-sm text-[var(--foreground)]"
+              >
+                {[
+                  status,
+                  "OPEN",
+                  "CLOSED",
+                  "RECEIVED",
+                  "PARTIAL",
+                  "CANCELED",
+                ]
+                  .filter((v, i, a) => v && a.indexOf(v) === i)
+                  .map((s) => (
+                    <option key={s} value={s}>
+                      {s}
+                    </option>
+                  ))}
+              </select>
+              <span className="mt-1 block text-[11px]">
+                Cancelar solo si aún no hay recepción. Crear / recibir / cancelar
+                sin recepción — sin escritura a Loyverse.
+              </span>
+            </label>
+          ) : null}
           {Array.isArray(row.landedCosts) && row.landedCosts.length > 0 ? (
             <div>
               <p className="mb-1 text-xs font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
@@ -150,7 +249,8 @@ export function DatosBoDrawer(props: {
                       key={i}
                       className="rounded border border-[var(--border)] px-2 py-1"
                     >
-                      {String(l.name ?? `Costo ${i + 1}`)} · {String(l.amount ?? "—")}
+                      {String(l.name ?? `Costo ${i + 1}`)} ·{" "}
+                      {fmtMoney(l.amount)}
                     </li>
                   );
                 })}
@@ -171,20 +271,31 @@ export function DatosBoDrawer(props: {
               <p className="mb-1 text-xs font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
                 Líneas ({lines.length})
               </p>
-              <ul className="max-h-48 space-y-1 overflow-y-auto text-xs">
+              <ul className="max-h-56 space-y-1 overflow-y-auto text-xs">
                 {lines.slice(0, 40).map((line, i) => {
                   const l =
                     line && typeof line === "object"
                       ? (line as Record<string, unknown>)
                       : {};
+                  const name = String(
+                    l.name ?? l.itemName ?? l.sku ?? l.wareId ?? `Línea ${i + 1}`,
+                  );
+                  const variant = l.variantName
+                    ? ` · ${String(l.variantName)}`
+                    : "";
                   return (
                     <li
                       key={i}
-                      className="rounded border border-[var(--border)] px-2 py-1"
+                      className="rounded border border-[var(--border)] px-2 py-1.5"
                     >
-                      {String(
-                        l.name ?? l.itemName ?? l.sku ?? l.wareId ?? `Línea ${i + 1}`,
-                      )}
+                      <p className="font-medium">
+                        {name}
+                        {variant}
+                      </p>
+                      <p className="mt-0.5 text-[var(--muted-foreground)]">
+                        Cant. {fmtNum(l.quantity)} · Costo{" "}
+                        {fmtMoney(l.supplyCost)} · Total {fmtMoney(l.amount)}
+                      </p>
                     </li>
                   );
                 })}
@@ -197,7 +308,11 @@ export function DatosBoDrawer(props: {
         </div>
         <div className="flex flex-wrap gap-2 border-t border-[var(--border)] px-4 py-3">
           <Button type="button" disabled={busy} onClick={() => void save()}>
-            {busy ? "Guardando…" : "Guardar en Loyverse"}
+            {busy
+              ? "Guardando…"
+              : isPo
+                ? "Guardar local"
+                : "Guardar en Loyverse"}
           </Button>
           <Button type="button" variant="ghost" onClick={onClose}>
             Cerrar

@@ -33,6 +33,12 @@ import {
   asRecord,
   asString,
   pickExternalId,
+  boMoneyStr,
+  boQtyStr,
+  preferBoRaw,
+  sumBoRaw,
+  normalizePoLine,
+  normalizeLandedCost,
 } from "@/modules/integrations/loyverse/backoffice";
 
 /** First-time / forceFull window start (aligns with history default). */
@@ -126,6 +132,8 @@ function linesFromDetailJson(json: unknown): Record<string, unknown>[] {
 
 /**
  * getPurchaseOrderDetail → { result, supplier, orderData, items, landedCosts }
+ * orderData often zeros amount / amountLandedCost while list + landedCosts hold
+ * the real milli-values — prefer non-zero list/sum over zeroed orderData.
  */
 function mergePurchaseOrderDetail(listRow: BoJson, json: unknown): BoJson {
   const body = asRecord(json);
@@ -138,9 +146,40 @@ function mergePurchaseOrderDetail(listRow: BoJson, json: unknown): BoJson {
   const landedCosts = asArray(body.landedCosts)
     .map((x) => asRecord(x))
     .filter((x): x is BoJson => Boolean(x));
+  const itemsSum = sumBoRaw(items, "amount");
+  const landedSum = sumBoRaw(landedCosts, "amount");
+  const amount = preferBoRaw(
+    orderData.amount,
+    listRow.amount,
+    itemsSum || null,
+    landedSum || null,
+  );
+  const amountLandedCost = preferBoRaw(
+    orderData.amountLandedCost,
+    listRow.amountLandedCost,
+    landedSum || null,
+  );
+  const amountItems = preferBoRaw(
+    orderData.amountItems,
+    listRow.amountItems,
+    itemsSum || null,
+  );
+  const receivedTotal = preferBoRaw(
+    orderData.receivedTotal,
+    listRow.receivedTotal,
+  );
+  const receivedCurrent = preferBoRaw(
+    orderData.receivedCurrent,
+    listRow.receivedCurrent,
+  );
   return {
     ...listRow,
     ...orderData,
+    amount,
+    amountLandedCost,
+    amountItems,
+    receivedTotal,
+    receivedCurrent,
     supplier: supplier ?? listRow.supplier,
     items: items.length ? items : listRow.items,
     landedCosts,
@@ -396,13 +435,20 @@ async function loadExistingByExternalId(params: {
         );
       for (const r of rows) {
         const body = asRecord(r.raw);
+        const lines = Array.isArray(r.lines) ? r.lines : [];
+        const normalized = lines.some(
+          (ln) =>
+            ln &&
+            typeof ln === "object" &&
+            (ln as Record<string, unknown>).quantityRaw != null,
+        );
         map.set(r.externalId, {
           raw: r.raw,
-          // Detail merge always sets landedCosts / items even when empty.
+          // Require normalized monetary lines (quantityRaw) so older rows re-enrich.
           hasLines:
-            Array.isArray(body?.landedCosts) ||
-            Array.isArray(body?.items) ||
-            (Array.isArray(r.lines) && r.lines.length > 0),
+            normalized ||
+            ((Array.isArray(body?.landedCosts) || Array.isArray(body?.items)) &&
+              lines.length === 0),
         });
       }
     } else if (params.resource === "stock_adjustments") {
@@ -704,20 +750,21 @@ export async function pullLoyverseBackoffice(params: {
             asDate(detail.expectedDateTS) ??
             asDate(detail.expectedOn),
           completedAt: asDate(detail.completedDate),
+          // ownercab money/qty are milli-units — store monetary units.
           totalAmount:
-            numStr(detail.total) ??
-            numStr(detail.totalAmount) ??
-            numStr(detail.amount) ??
-            numStr(detail.sum),
-          receivedTotal: numStr(detail.receivedTotal),
-          receivedCurrent: numStr(detail.receivedCurrent),
-          amountItems: numStr(detail.amountItems),
-          amountLandedCost: numStr(detail.amountLandedCost),
+            boMoneyStr(detail.total) ??
+            boMoneyStr(detail.totalAmount) ??
+            boMoneyStr(detail.amount) ??
+            boMoneyStr(detail.sum),
+          receivedTotal: boQtyStr(detail.receivedTotal),
+          receivedCurrent: boQtyStr(detail.receivedCurrent),
+          amountItems: boMoneyStr(detail.amountItems),
+          amountLandedCost: boMoneyStr(detail.amountLandedCost),
           expired: asBool(detail.expired),
           merchantName: asString(detail.merchantName),
           merchantEmail: asString(detail.merchantEmail),
-          landedCosts,
-          lines: lineArray(detail),
+          landedCosts: landedCosts.map((lc) => normalizeLandedCost(lc)),
+          lines: lineArray(detail).map((ln) => normalizePoLine(ln)),
           raw: withListSig("purchase_orders", row, detail),
           createdAt: new Date(),
           updatedAt: new Date(),

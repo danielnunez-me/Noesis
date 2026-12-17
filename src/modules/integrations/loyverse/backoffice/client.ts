@@ -268,12 +268,18 @@ export async function writeBoResource(
   kind: BoResourceKind,
   payload: Record<string, unknown>,
 ): Promise<{ ok: boolean; json: unknown; message: string }> {
+  // Purchase orders: no Loyverse edit/delete from Datos (local-only mirrors).
+  // POS allows create / receive / cancel-if-unreceived via dedicated flows only.
+  if (kind === "purchase_orders") {
+    return {
+      ok: false,
+      json: null,
+      message:
+        "Órdenes de compra: edición/borrado solo local en Noesis (sin escritura a Loyverse).",
+    };
+  }
   const path =
-    kind === "purchase_orders"
-      ? asString(payload.id) || asNumber(payload.id)
-        ? LOYVERSE_BO_PATHS.purchaseEdit
-        : LOYVERSE_BO_PATHS.purchaseCreate
-      : kind === "stock_adjustments"
+    kind === "stock_adjustments"
         ? LOYVERSE_BO_PATHS.adjustmentCreate
         : kind === "inventory_counts"
           ? asString(payload.id) || asNumber(payload.id)
