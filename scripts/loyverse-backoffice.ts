@@ -13,7 +13,7 @@ import "dotenv/config";
 import { isLoyverseBackofficeConfigured } from "../src/lib/env";
 import {
   ensureLocalBackofficeConnection,
-  LOCAL_CONNECTION_ID,
+  LOCAL_BO_CONNECTION_ID,
   LOCAL_TENANT_ID,
 } from "../src/modules/sync/ensure-local-connection";
 import {
@@ -77,7 +77,7 @@ async function main() {
     resources: resources ?? ALL,
     enrichDetails,
     localDefaults:
-      tenantId === LOCAL_TENANT_ID && connectionId === LOCAL_CONNECTION_ID,
+      tenantId === LOCAL_TENANT_ID && connectionId === LOCAL_BO_CONNECTION_ID,
   });
 
   const result = await pullLoyverseBackoffice({
