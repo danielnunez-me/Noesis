@@ -68,7 +68,7 @@ export async function loadBoDatosRows(params: {
         updatedAt: r.updatedAt,
         raw: r.raw,
       })),
-      editable: true,
+      editable: false,
       writableResource: "purchase_orders",
       viewOnly: false,
     };
@@ -106,7 +106,7 @@ export async function loadBoDatosRows(params: {
         updatedAt: r.updatedAt,
         raw: r.raw,
       })),
-      editable: true,
+      editable: false,
       writableResource: "stock_adjustments",
       viewOnly: false,
     };
@@ -144,7 +144,7 @@ export async function loadBoDatosRows(params: {
         updatedAt: r.updatedAt,
         raw: r.raw,
       })),
-      editable: true,
+      editable: false,
       writableResource: "inventory_counts",
       viewOnly: false,
     };
@@ -180,7 +180,7 @@ export async function loadBoDatosRows(params: {
       raw: r.raw,
       kind: r.kind,
     })),
-    editable: true,
+    editable: false,
     writableResource: "timecards",
     viewOnly: false,
   };
