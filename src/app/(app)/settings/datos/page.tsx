@@ -30,11 +30,13 @@ import {
 } from "@/components/settings/settings-chrome";
 import {
   applyDatosFilters,
+  collectBoFilterOptions,
   collectDescuentosFilterOptions,
   collectProductosFilterOptions,
   collectRecibosFilterOptions,
   collectTurnosFilterOptions,
   countActiveDatosFilters,
+  currentMonthDateRange,
   DatosFilterDrawer,
   defaultDatosFiltersForResource,
   EMPTY_DATOS_FILTERS,
@@ -542,10 +544,7 @@ export default function DatosSettingsPage() {
       limit: "20000",
     });
     if (filters.showDeleted) params.set("includeDeleted", "1");
-    // Server-side date window:
-    // - turnos/recibos default to last month (large historical mirrors).
-    // - BO tabs only filter when the user sets dates (live BO history often
-    //   spans many months; a forced last-month window looks empty).
+    // Server-side date window (defaults match filter drawer first load).
     if (requested === "turnos" || requested === "recibos") {
       const range =
         filters.dateFrom || filters.dateTo
@@ -559,8 +558,12 @@ export default function DatosSettingsPage() {
       requested === "recuentos" ||
       requested === "ponche_horas"
     ) {
-      if (filters.dateFrom) params.set("dateFrom", filters.dateFrom);
-      if (filters.dateTo) params.set("dateTo", filters.dateTo);
+      const range =
+        filters.dateFrom || filters.dateTo
+          ? { dateFrom: filters.dateFrom, dateTo: filters.dateTo }
+          : currentMonthDateRange();
+      if (range.dateFrom) params.set("dateFrom", range.dateFrom);
+      if (range.dateTo) params.set("dateTo", range.dateTo);
     }
     const res = await fetch(`/api/settings/datos?${params}`);
     const data = (await res.json()) as {
@@ -689,7 +692,12 @@ export default function DatosSettingsPage() {
             ? collectTurnosFilterOptions(rows as Record<string, unknown>[])
             : resource === "recibos"
               ? collectRecibosFilterOptions(rows as Record<string, unknown>[])
-              : { categories: [], stores: [] },
+              : resource === "ordenes_compra" ||
+                  resource === "ajustes_stock" ||
+                  resource === "recuentos" ||
+                  resource === "ponche_horas"
+                ? collectBoFilterOptions(rows as Record<string, unknown>[])
+                : { categories: [], stores: [] },
     [resource, rows],
   );
 
@@ -1243,7 +1251,11 @@ export default function DatosSettingsPage() {
           resource === "productos" ||
           resource === "descuentos" ||
           resource === "turnos" ||
-          resource === "recibos"
+          resource === "recibos" ||
+          resource === "ordenes_compra" ||
+          resource === "ajustes_stock" ||
+          resource === "recuentos" ||
+          resource === "ponche_horas"
             ? productosFilterOptions
             : undefined
         }

@@ -95,6 +95,9 @@ export function DatosBoDrawer(props: {
         </div>
         <div className="flex-1 space-y-4 overflow-y-auto px-4 py-4 text-sm">
           <div className="grid grid-cols-2 gap-3">
+            {"numero" in row ? (
+              <Field label="Número" value={String(row.numero ?? "—")} />
+            ) : null}
             <Field label="Estado" value={String(row.estado ?? "—")} />
             <Field label="Tienda" value={String(row.tienda ?? "—")} />
             {"proveedor" in row ? (
@@ -103,10 +106,57 @@ export function DatosBoDrawer(props: {
             {"motivo" in row ? (
               <Field label="Motivo" value={String(row.motivo ?? "—")} />
             ) : null}
+            {"cantidad" in row ? (
+              <Field label="Cantidad" value={String(row.cantidad ?? "—")} />
+            ) : null}
             {"empleado" in row ? (
               <Field label="Empleado" value={String(row.empleado ?? "—")} />
             ) : null}
+            {"merchant" in row ? (
+              <Field label="Merchant" value={String(row.merchant ?? "—")} />
+            ) : null}
+            {"total" in row ? (
+              <Field label="Total" value={String(row.total ?? "—")} />
+            ) : null}
+            {"costoAterrizaje" in row ? (
+              <Field
+                label="Costo aterrizaje"
+                value={String(row.costoAterrizaje ?? "—")}
+              />
+            ) : null}
+            {"horas" in row ? (
+              <Field label="Horas" value={String(row.horas ?? "—")} />
+            ) : null}
+            {"evento" in row ? (
+              <Field label="Evento" value={String(row.evento ?? "—")} />
+            ) : null}
+            {"abierto" in row ? (
+              <Field label="Reloj" value={String(row.abierto ?? "—")} />
+            ) : null}
           </div>
+          {Array.isArray(row.landedCosts) && row.landedCosts.length > 0 ? (
+            <div>
+              <p className="mb-1 text-xs font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
+                Costos aterrizados ({row.landedCosts.length})
+              </p>
+              <ul className="max-h-32 space-y-1 overflow-y-auto text-xs">
+                {row.landedCosts.slice(0, 20).map((lc, i) => {
+                  const l =
+                    lc && typeof lc === "object"
+                      ? (lc as Record<string, unknown>)
+                      : {};
+                  return (
+                    <li
+                      key={i}
+                      className="rounded border border-[var(--border)] px-2 py-1"
+                    >
+                      {String(l.name ?? `Costo ${i + 1}`)} · {String(l.amount ?? "—")}
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          ) : null}
           <label className="block text-xs text-[var(--muted-foreground)]">
             Nota / comentario
             <textarea

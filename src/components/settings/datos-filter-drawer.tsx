@@ -66,6 +66,14 @@ export type DatosFilters = {
   hasReceiptDiscount: TriState;
   /** Recibos: resolved store name. */
   receiptStoreName: string;
+  /** Back Office: status / estado (CLOSED, IN_PROGRESS, LOSS, …). */
+  boStatus: string;
+  /** Back Office: employee / merchant display name. */
+  boEmployeeName: string;
+  /** Back Office ajustes: reason (LOSS, DAMAGED, …). */
+  boReason: string;
+  /** Back Office ponche: open clock (isOpened). */
+  boOpened: TriState;
   /** When true, Datos API includes soft-deleted rows (visual cue in table). */
   showDeleted: boolean;
 };
@@ -121,6 +129,10 @@ export const EMPTY_DATOS_FILTERS: DatosFilters = {
   hasReceiptCustomer: "any",
   hasReceiptDiscount: "any",
   receiptStoreName: "",
+  boStatus: "",
+  boEmployeeName: "",
+  boReason: "",
+  boOpened: "any",
   showDeleted: false,
 };
 
@@ -144,17 +156,36 @@ export function lastMonthDateRange(now: Date = new Date()): {
   return { dateFrom: ymdCaracas(from), dateTo };
 }
 
+/** Calendar current month in America/Caracas (1st → today). */
+export function currentMonthDateRange(now: Date = new Date()): {
+  dateFrom: string;
+  dateTo: string;
+} {
+  const dateTo = ymdCaracas(now);
+  const parts = dateTo.split("-");
+  const dateFrom = `${parts[0]}-${parts[1]}-01`;
+  return { dateFrom, dateTo };
+}
+
 /**
- * Defaults for first view / Limpiar. Turnos + Recibos keep a fixed last-month
- * date window so huge historical mirrors are not loaded by default.
- * Back Office tabs start without a date window — BO history often spans many
- * months and a forced last-month filter looks empty after a fresh sync.
+ * Defaults for first view / Limpiar.
+ * Turnos + Recibos: rolling ~30 days.
+ * Back Office tabs: fixed current calendar month (same first-load pattern).
  */
 export function defaultDatosFiltersForResource(
   resource: ResourceId,
 ): DatosFilters {
   if (resource === "turnos" || resource === "recibos") {
     const { dateFrom, dateTo } = lastMonthDateRange();
+    return { ...EMPTY_DATOS_FILTERS, dateFrom, dateTo };
+  }
+  if (
+    resource === "ordenes_compra" ||
+    resource === "ajustes_stock" ||
+    resource === "recuentos" ||
+    resource === "ponche_horas"
+  ) {
+    const { dateFrom, dateTo } = currentMonthDateRange();
     return { ...EMPTY_DATOS_FILTERS, dateFrom, dateTo };
   }
   return { ...EMPTY_DATOS_FILTERS };
@@ -179,6 +210,12 @@ export function resourceSupportsSoftDelete(resource: ResourceId): boolean {
 export type DatosFilterOptions = {
   categories: string[];
   stores: string[];
+  /** Back Office status / estado values. */
+  statuses?: string[];
+  /** Back Office employee / merchant names. */
+  employees?: string[];
+  /** Back Office adjustment reasons. */
+  reasons?: string[];
 };
 
 type ResourceId =
@@ -425,6 +462,35 @@ export function collectRecibosFilterOptions(
   return collectTurnosFilterOptions(rows);
 }
 
+/** Stores / status / employee / reason from Back Office Datos rows. */
+export function collectBoFilterOptions(
+  rows: Record<string, unknown>[],
+): DatosFilterOptions {
+  const stores = new Set<string>();
+  const statuses = new Set<string>();
+  const employees = new Set<string>();
+  const reasons = new Set<string>();
+  for (const row of rows) {
+    const store = textOf(row, ["tienda", "store"]).trim();
+    if (store && store !== "—") stores.add(store);
+    const status = textOf(row, ["estado", "status"]).trim();
+    if (status && status !== "—") statuses.add(status);
+    const emp = textOf(row, ["empleado", "merchant"]).trim();
+    if (emp && emp !== "—") employees.add(emp);
+    const reason = textOf(row, ["motivo", "reason"]).trim();
+    if (reason && reason !== "—") reasons.add(reason);
+  }
+  const sortEs = (a: string, b: string) =>
+    a.localeCompare(b, "es", { sensitivity: "base" });
+  return {
+    categories: [],
+    stores: Array.from(stores).sort(sortEs),
+    statuses: Array.from(statuses).sort(sortEs),
+    employees: Array.from(employees).sort(sortEs),
+    reasons: Array.from(reasons).sort(sortEs),
+  };
+}
+
 export function countActiveDatosFilters(
   filters: DatosFilters,
   resource: ResourceId,
@@ -514,10 +580,19 @@ function relevantKeys(resource: ResourceId): (keyof DatosFilters)[] {
         "maxTotal",
       ];
     case "ordenes_compra":
+      return ["dateFrom", "dateTo", "shiftStoreName", "boStatus", "boEmployeeName"];
     case "ajustes_stock":
+      return ["dateFrom", "dateTo", "shiftStoreName", "boReason", "boStatus"];
     case "recuentos":
+      return ["dateFrom", "dateTo", "shiftStoreName", "boStatus", "boEmployeeName"];
     case "ponche_horas":
-      return ["dateFrom", "dateTo", "shiftStoreName", "hasName"];
+      return [
+        "dateFrom",
+        "dateTo",
+        "shiftStoreName",
+        "boEmployeeName",
+        "boOpened",
+      ];
     case "manuales":
       return ["hasName", "hasDescription", "manualCategory"];
     case "modificadores":
@@ -806,6 +881,25 @@ export function applyDatosFilters(
         if (textOf(row, ["tienda", "store"]).trim() !== filters.shiftStoreName) {
           return false;
         }
+      }
+      if (filters.boStatus) {
+        const st = textOf(row, ["estado", "status"]).trim();
+        if (st !== filters.boStatus) return false;
+      }
+      if (filters.boReason) {
+        const reason = textOf(row, ["motivo", "reason"]).trim();
+        if (reason !== filters.boReason) return false;
+      }
+      if (filters.boEmployeeName) {
+        const emp = textOf(row, ["empleado", "merchant", "employeeName"]).trim();
+        if (emp !== filters.boEmployeeName) return false;
+      }
+      if (resource === "ponche_horas") {
+        const opened =
+          row.abierto === "Abierto" ||
+          row.isOpened === true ||
+          String(row.abierto).toLowerCase() === "abierto";
+        if (!matchesTri(opened, filters.boOpened)) return false;
       }
     }
 
@@ -1461,7 +1555,7 @@ export function DatosFilterDrawer(props: {
             resource === "ajustes_stock" ||
             resource === "recuentos" ||
             resource === "ponche_horas") && (
-            <Section title="Fecha (Back Office)">
+            <Section title="Back Office">
               <div className="grid grid-cols-2 gap-3">
                 <DateField
                   label="Desde"
@@ -1475,9 +1569,69 @@ export function DatosFilterDrawer(props: {
                 />
               </div>
               <p className="text-[11px] text-[var(--muted-foreground)]">
-                Por defecto: último mes. Los datos viven en Postgres tras sync
-                Back Office.
+                Por defecto: mes calendario actual (America/Caracas).
               </p>
+              <SelectField
+                label="Tienda"
+                value={draft.shiftStoreName}
+                onChange={(v) => set("shiftStoreName", v)}
+                options={storeOptions}
+              />
+              {(resource === "ordenes_compra" ||
+                resource === "ajustes_stock" ||
+                resource === "recuentos") && (
+                <SelectField
+                  label="Estado"
+                  value={draft.boStatus}
+                  onChange={(v) => set("boStatus", v)}
+                  options={[
+                    { value: "", label: "Cualquiera" },
+                    ...(filterOptions?.statuses ?? []).map((s) => ({
+                      value: s,
+                      label: s,
+                    })),
+                  ]}
+                />
+              )}
+              {resource === "ajustes_stock" && (
+                <SelectField
+                  label="Motivo"
+                  value={draft.boReason}
+                  onChange={(v) => set("boReason", v)}
+                  options={[
+                    { value: "", label: "Cualquiera" },
+                    ...(filterOptions?.reasons ?? []).map((s) => ({
+                      value: s,
+                      label: s,
+                    })),
+                  ]}
+                />
+              )}
+              {(resource === "ordenes_compra" ||
+                resource === "recuentos" ||
+                resource === "ponche_horas") && (
+                <SelectField
+                  label="Empleado"
+                  value={draft.boEmployeeName}
+                  onChange={(v) => set("boEmployeeName", v)}
+                  options={[
+                    { value: "", label: "Cualquiera" },
+                    ...(filterOptions?.employees ?? []).map((s) => ({
+                      value: s,
+                      label: s,
+                    })),
+                  ]}
+                />
+              )}
+              {resource === "ponche_horas" && (
+                <TriField
+                  label="Reloj"
+                  value={draft.boOpened}
+                  onChange={(v) => set("boOpened", v)}
+                  yesLabel="Abierto"
+                  noLabel="Cerrado"
+                />
+              )}
             </Section>
           )}
 

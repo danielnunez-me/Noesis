@@ -16,6 +16,7 @@ import {
   getPurchaseOrderDetail,
   getStockAdjustmentDetail,
   getInventoryCountDetail,
+  getTimecardById,
   listInventoryCounts,
   listPurchaseOrders,
   listStockAdjustments,
@@ -76,7 +77,7 @@ function storeFields(row: BoJson) {
     storeName:
       asString(row.outletName) ??
       asString(row.storeName) ??
-      // Some BO list payloads put the store name in a bare string field.
+      // List payloads often put the store name in a bare string field.
       asString(row.store) ??
       asString(row.outlet) ??
       (outlet ? asString(outlet.name) : null),
@@ -98,6 +99,55 @@ function lineArray(row: BoJson): Record<string, unknown>[] {
     if (arr.length) return arr;
   }
   return [];
+}
+
+/** Detail endpoints that return a bare line array. */
+function linesFromDetailJson(json: unknown): Record<string, unknown>[] {
+  if (Array.isArray(json)) {
+    return json
+      .map((x) => asRecord(x))
+      .filter((x): x is BoJson => Boolean(x));
+  }
+  const root = asRecord(json);
+  if (!root) return [];
+  return lineArray(root);
+}
+
+/**
+ * getPurchaseOrderDetail → { result, supplier, orderData, items, landedCosts }
+ */
+function mergePurchaseOrderDetail(listRow: BoJson, json: unknown): BoJson {
+  const body = asRecord(json);
+  if (!body) return listRow;
+  const orderData = asRecord(body.orderData) ?? {};
+  const supplier = asRecord(body.supplier);
+  const items = asArray(body.items)
+    .map((x) => asRecord(x))
+    .filter((x): x is BoJson => Boolean(x));
+  const landedCosts = asArray(body.landedCosts)
+    .map((x) => asRecord(x))
+    .filter((x): x is BoJson => Boolean(x));
+  return {
+    ...listRow,
+    ...orderData,
+    supplier: supplier ?? listRow.supplier,
+    items: items.length ? items : listRow.items,
+    landedCosts,
+  };
+}
+
+/** ownercab totalHours is milliseconds (not hours). */
+function hoursFromBoDuration(row: BoJson): string | null {
+  const raw = asNumber(row.totalHours) ?? asNumber(row.hours) ?? asNumber(row.duration);
+  if (raw == null) return null;
+  // Values >> 24 are almost certainly ms (e.g. 5583849 ≈ 1.55h).
+  if (Math.abs(raw) > 48) return String(raw / 3_600_000);
+  return String(raw);
+}
+
+function asBool(v: unknown): boolean | null {
+  if (typeof v === "boolean") return v;
+  return null;
 }
 
 function chunk<T>(arr: T[], size: number): T[][] {
@@ -182,13 +232,7 @@ export async function pullLoyverseBackoffice(params: {
         if (enrich) {
           try {
             const d = await getPurchaseOrderDetail(ext);
-            const body = asRecord(d.json);
-            const nested =
-              asRecord(body?.order) ??
-              asRecord(body?.purchaseOrder) ??
-              asRecord(body?.data) ??
-              body;
-            if (nested) detail = { ...row, ...nested };
+            detail = mergePurchaseOrderDetail(row, d.json);
           } catch {
             /* keep list row */
           }
@@ -196,14 +240,23 @@ export async function pullLoyverseBackoffice(params: {
         const store = storeFields(detail);
         const supplier =
           asRecord(detail.supplier) ?? asRecord(detail.provider);
+        const landedCosts = asArray(detail.landedCosts)
+          .map((x) => asRecord(x))
+          .filter((x): x is BoJson => Boolean(x));
         values.push({
           id: stableId("bo_po", params.tenantId, ext),
           tenantId: params.tenantId,
           connectionId: params.connectionId,
           externalId: ext,
+          documentNumber: asString(detail.order) ?? asString(detail.number),
           status: asString(detail.status) ?? asString(detail.state),
           ...store,
-          note: asString(detail.notes) ?? asString(detail.note),
+          storeAddress: asString(detail.storeAddress),
+          storePhone: asString(detail.storePhone),
+          note:
+            asString(detail.comment) ??
+            asString(detail.notes) ??
+            asString(detail.note),
           documentDate:
             asDate(detail.poDate) ??
             asDate(detail.poDateTS) ??
@@ -222,11 +275,20 @@ export async function pullLoyverseBackoffice(params: {
             asDate(detail.expectedDate) ??
             asDate(detail.expectedDateTS) ??
             asDate(detail.expectedOn),
+          completedAt: asDate(detail.completedDate),
           totalAmount:
             numStr(detail.total) ??
             numStr(detail.totalAmount) ??
             numStr(detail.amount) ??
             numStr(detail.sum),
+          receivedTotal: numStr(detail.receivedTotal),
+          receivedCurrent: numStr(detail.receivedCurrent),
+          amountItems: numStr(detail.amountItems),
+          amountLandedCost: numStr(detail.amountLandedCost),
+          expired: asBool(detail.expired),
+          merchantName: asString(detail.merchantName),
+          merchantEmail: asString(detail.merchantEmail),
+          landedCosts,
           lines: lineArray(detail),
           raw: detail,
           createdAt: new Date(),
@@ -244,15 +306,27 @@ export async function pullLoyverseBackoffice(params: {
               mirroredBoPurchaseOrders.externalId,
             ],
             set: {
+              documentNumber: sql`excluded.document_number`,
               status: sql`excluded.status`,
               storeExternalId: sql`excluded.store_external_id`,
               storeName: sql`excluded.store_name`,
+              storeAddress: sql`excluded.store_address`,
+              storePhone: sql`excluded.store_phone`,
               note: sql`excluded.note`,
               documentDate: sql`excluded.document_date`,
               supplierExternalId: sql`excluded.supplier_external_id`,
               supplierName: sql`excluded.supplier_name`,
               expectedAt: sql`excluded.expected_at`,
+              completedAt: sql`excluded.completed_at`,
               totalAmount: sql`excluded.total_amount`,
+              receivedTotal: sql`excluded.received_total`,
+              receivedCurrent: sql`excluded.received_current`,
+              amountItems: sql`excluded.amount_items`,
+              amountLandedCost: sql`excluded.amount_landed_cost`,
+              expired: sql`excluded.expired`,
+              merchantName: sql`excluded.merchant_name`,
+              merchantEmail: sql`excluded.merchant_email`,
+              landedCosts: sql`excluded.landed_costs`,
               lines: sql`excluded.lines`,
               raw: sql`excluded.raw`,
               connectionId: sql`excluded.connection_id`,
@@ -280,17 +354,12 @@ export async function pullLoyverseBackoffice(params: {
       for (const row of list.rows) {
         const ext = pickExternalId(row, "id", "orderId", "uuid");
         if (!ext) continue;
-        let detail = row;
+        let detail: BoJson = { ...row };
         if (enrich) {
           try {
             const d = await getStockAdjustmentDetail(ext);
-            const body = asRecord(d.json);
-            const nested =
-              asRecord(body?.order) ??
-              asRecord(body?.adjustment) ??
-              asRecord(body?.data) ??
-              body;
-            if (nested) detail = { ...row, ...nested };
+            const lines = linesFromDetailJson(d.json);
+            if (lines.length) detail = { ...detail, lines, items: lines };
           } catch {
             /* keep list */
           }
@@ -302,6 +371,7 @@ export async function pullLoyverseBackoffice(params: {
           tenantId: params.tenantId,
           connectionId: params.connectionId,
           externalId: ext,
+          documentNumber: asString(detail.number) ?? asString(detail.code),
           status: asString(detail.status) ?? asString(detail.state),
           ...store,
           note: asString(detail.comment) ?? asString(detail.notes),
@@ -310,6 +380,7 @@ export async function pullLoyverseBackoffice(params: {
             asDate(detail.createdAt) ??
             asDate(detail.created),
           reason: asString(detail.reason) ?? asString(detail.reasonName),
+          quantityAdjusted: numStr(detail.quantityAdjusted),
           employeeExternalId:
             pickExternalId(detail, "employeeId", "merchantId") ??
             (emp ? pickExternalId(emp, "id") : null),
@@ -333,12 +404,14 @@ export async function pullLoyverseBackoffice(params: {
               mirroredBoStockAdjustments.externalId,
             ],
             set: {
+              documentNumber: sql`excluded.document_number`,
               status: sql`excluded.status`,
               storeExternalId: sql`excluded.store_external_id`,
               storeName: sql`excluded.store_name`,
               note: sql`excluded.note`,
               documentDate: sql`excluded.document_date`,
               reason: sql`excluded.reason`,
+              quantityAdjusted: sql`excluded.quantity_adjusted`,
               employeeExternalId: sql`excluded.employee_external_id`,
               employeeName: sql`excluded.employee_name`,
               lines: sql`excluded.lines`,
@@ -368,17 +441,12 @@ export async function pullLoyverseBackoffice(params: {
       for (const row of list.rows) {
         const ext = pickExternalId(row, "id", "orderId", "uuid");
         if (!ext) continue;
-        let detail = row;
+        let detail: BoJson = { ...row };
         if (enrich) {
           try {
             const d = await getInventoryCountDetail(ext);
-            const body = asRecord(d.json);
-            const nested =
-              asRecord(body?.order) ??
-              asRecord(body?.count) ??
-              asRecord(body?.data) ??
-              body;
-            if (nested) detail = { ...row, ...nested };
+            const lines = linesFromDetailJson(d.json);
+            if (lines.length) detail = { ...detail, lines, items: lines };
           } catch {
             /* keep list */
           }
@@ -390,13 +458,18 @@ export async function pullLoyverseBackoffice(params: {
           tenantId: params.tenantId,
           connectionId: params.connectionId,
           externalId: ext,
+          documentNumber: asString(detail.code) ?? asString(detail.number),
           status: asString(detail.status) ?? asString(detail.state),
           ...store,
-          note: asString(detail.notes) ?? asString(detail.note),
+          note:
+            asString(detail.comment) ??
+            asString(detail.notes) ??
+            asString(detail.note),
           documentDate:
             asDate(detail.date) ??
             asDate(detail.createdAt) ??
             asDate(detail.created),
+          reconciledAt: asDate(detail.reconciled),
           countType: asString(detail.type) ?? asString(detail.countType),
           employeeExternalId:
             pickExternalId(detail, "employeeId", "merchantId") ??
@@ -421,11 +494,13 @@ export async function pullLoyverseBackoffice(params: {
               mirroredBoInventoryCounts.externalId,
             ],
             set: {
+              documentNumber: sql`excluded.document_number`,
               status: sql`excluded.status`,
               storeExternalId: sql`excluded.store_external_id`,
               storeName: sql`excluded.store_name`,
               note: sql`excluded.note`,
               documentDate: sql`excluded.document_date`,
+              reconciledAt: sql`excluded.reconciled_at`,
               countType: sql`excluded.count_type`,
               employeeExternalId: sql`excluded.employee_external_id`,
               employeeName: sql`excluded.employee_name`,
@@ -452,64 +527,93 @@ export async function pullLoyverseBackoffice(params: {
         message: "Descargando ponches (timecards)…",
       });
       const list = await listTimecards();
-      const values = list.rows
-        .map((row) => {
-          const ext = pickExternalId(row, "id", "timecardId", "uuid");
-          if (!ext) return null;
-          const emp = asRecord(row.employee) ?? asRecord(row.merchant);
-          const store = storeFields(row);
-          return {
-            id: stableId("bo_tc", params.tenantId, ext, "timecard"),
-            tenantId: params.tenantId,
-            connectionId: params.connectionId,
-            externalId: ext,
-            kind: "timecard" as const,
-            employeeExternalId:
-              pickExternalId(row, "employeeId", "merchantId") ??
-              (emp ? pickExternalId(emp, "id") : null),
-            employeeName:
-              asString(row.employeeName) ??
-              asString(row.merchantName) ??
-              (emp ? asString(emp.name) : null),
-            ...store,
-            clockInAt:
-              asDate(row.clockIn) ??
-              asDate(row.start) ??
-              asDate(row.startDate) ??
-              asDate(row.from),
-            clockOutAt:
-              asDate(row.clockOut) ??
-              asDate(row.end) ??
-              asDate(row.endDate) ??
-              asDate(row.to),
-            durationHours:
-              numStr(row.hours) ??
-              numStr(row.duration) ??
-              numStr(row.totalHours),
-            note: asString(row.comment) ?? asString(row.notes),
-            raw: row,
-            createdAt: new Date(),
-            updatedAt: new Date(),
-          };
-        })
-        .filter(Boolean) as Array<{
-        id: string;
-        tenantId: string;
-        connectionId: string;
-        externalId: string;
-        kind: "timecard";
-        employeeExternalId: string | null;
-        employeeName: string | null;
-        storeExternalId: string | null;
-        storeName: string | null;
-        clockInAt: Date | null;
-        clockOutAt: Date | null;
-        durationHours: string | null;
-        note: string | null;
-        raw: BoJson;
-        createdAt: Date;
-        updatedAt: Date;
-      }>;
+      const values = [];
+      for (const row of list.rows) {
+        const ext = pickExternalId(row, "id", "timecardId", "uuid");
+        if (!ext) continue;
+        let detail: BoJson = { ...row };
+        if (enrich) {
+          try {
+            const d = await getTimecardById(ext);
+            // Live shape: { result, id, merchantName, merchantId, outletName,
+            // outletId, clockIn, clockOut, historyEvents: [...] }
+            // Sample dumps sometimes strip to the historyEvents array only.
+            const body = asRecord(d.json);
+            if (body) {
+              const history = asArray(body.historyEvents)
+                .map((x) => asRecord(x))
+                .filter((x): x is BoJson => Boolean(x));
+              const first = history[0];
+              detail = {
+                ...detail,
+                ...body,
+                historyEvents: history,
+                eventType:
+                  asString(body.eventType) ??
+                  (first ? asString(first.eventType) : null),
+                editDate:
+                  body.editDate ??
+                  (first ? first.editDate : detail.editDate),
+              };
+            } else {
+              const events = linesFromDetailJson(d.json);
+              const first = events[0];
+              if (first) {
+                detail = {
+                  ...detail,
+                  historyEvents: events,
+                  eventType: asString(first.eventType),
+                  editDate: first.editDate ?? detail.editDate,
+                  clockIn: detail.clockIn ?? first.clockIn,
+                  clockOut: detail.clockOut ?? first.clockOut,
+                };
+              }
+            }
+          } catch {
+            /* keep list */
+          }
+        }
+        const emp = asRecord(detail.employee) ?? asRecord(detail.merchant);
+        const store = storeFields(detail);
+        values.push({
+          id: stableId("bo_tc", params.tenantId, ext, "timecard"),
+          tenantId: params.tenantId,
+          connectionId: params.connectionId,
+          externalId: ext,
+          kind: "timecard" as const,
+          employeeExternalId:
+            pickExternalId(detail, "employeeId", "merchantId") ??
+            (emp ? pickExternalId(emp, "id") : null) ??
+            (detail.merchantId != null ? String(detail.merchantId) : null),
+          employeeName:
+            asString(detail.employeeName) ??
+            asString(detail.merchantName) ??
+            (emp ? asString(emp.name) : null),
+          storeExternalId:
+            store.storeExternalId ??
+            (detail.outletId != null ? String(detail.outletId) : null),
+          storeName: store.storeName ?? asString(detail.outletName),
+          clockInAt:
+            asDate(detail.clockIn) ??
+            asDate(detail.start) ??
+            asDate(detail.startDate) ??
+            asDate(detail.from),
+          clockOutAt:
+            asDate(detail.clockOut) ??
+            asDate(detail.end) ??
+            asDate(detail.endDate) ??
+            asDate(detail.to),
+          durationHours: hoursFromBoDuration(detail),
+          eventType: asString(detail.eventType),
+          isOpened: asBool(detail.isOpened),
+          isOutsideOfRange: asBool(detail.isOutsideOfRange),
+          editedAt: asDate(detail.editDate) ?? asDate(detail.editedAt),
+          note: asString(detail.comment) ?? asString(detail.notes),
+          raw: detail,
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        });
+      }
       for (const batch of chunk(values, 50)) {
         if (!batch.length) continue;
         await db
@@ -529,6 +633,10 @@ export async function pullLoyverseBackoffice(params: {
               clockInAt: sql`excluded.clock_in_at`,
               clockOutAt: sql`excluded.clock_out_at`,
               durationHours: sql`excluded.duration_hours`,
+              eventType: sql`excluded.event_type`,
+              isOpened: sql`excluded.is_opened`,
+              isOutsideOfRange: sql`excluded.is_outside_of_range`,
+              editedAt: sql`excluded.edited_at`,
               note: sql`excluded.note`,
               raw: sql`excluded.raw`,
               connectionId: sql`excluded.connection_id`,
@@ -575,10 +683,11 @@ export async function pullLoyverseBackoffice(params: {
             ...store,
             clockInAt: asDate(row.startDate) ?? asDate(row.from),
             clockOutAt: asDate(row.endDate) ?? asDate(row.to),
-            durationHours:
-              numStr(row.hours) ??
-              numStr(row.totalHours) ??
-              numStr(row.duration),
+            durationHours: hoursFromBoDuration(row),
+            eventType: asString(row.eventType),
+            isOpened: asBool(row.isOpened),
+            isOutsideOfRange: asBool(row.isOutsideOfRange),
+            editedAt: asDate(row.editDate) ?? asDate(row.editedAt),
             note: asString(row.comment) ?? asString(row.notes),
             raw: row,
             createdAt: new Date(),
@@ -605,6 +714,10 @@ export async function pullLoyverseBackoffice(params: {
               clockInAt: sql`excluded.clock_in_at`,
               clockOutAt: sql`excluded.clock_out_at`,
               durationHours: sql`excluded.duration_hours`,
+              eventType: sql`excluded.event_type`,
+              isOpened: sql`excluded.is_opened`,
+              isOutsideOfRange: sql`excluded.is_outside_of_range`,
+              editedAt: sql`excluded.edited_at`,
               note: sql`excluded.note`,
               raw: sql`excluded.raw`,
               connectionId: sql`excluded.connection_id`,

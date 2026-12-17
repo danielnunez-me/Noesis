@@ -1,4 +1,5 @@
 import {
+  boolean,
   jsonb,
   numeric,
   pgTable,
@@ -11,7 +12,7 @@ import { posConnections } from "./pos";
 
 /**
  * Loyverse Back Office mirrors (r.loyverse.com /data/ownercab/*).
- * Undocumented — store raw payloads; columns are best-effort projections.
+ * Undocumented — store raw payloads; columns are projections from list+detail.
  */
 
 function boDocColumns() {
@@ -44,10 +45,24 @@ export const mirroredBoPurchaseOrders = pgTable(
   "mirrored_bo_purchase_orders",
   {
     ...boDocColumns(),
+    documentNumber: text("document_number"),
     supplierExternalId: text("supplier_external_id"),
     supplierName: text("supplier_name"),
     expectedAt: timestamp("expected_at", { withTimezone: true }),
+    completedAt: timestamp("completed_at", { withTimezone: true }),
     totalAmount: numeric("total_amount", { precision: 18, scale: 4 }),
+    receivedTotal: numeric("received_total", { precision: 18, scale: 4 }),
+    receivedCurrent: numeric("received_current", { precision: 18, scale: 4 }),
+    amountItems: numeric("amount_items", { precision: 18, scale: 4 }),
+    amountLandedCost: numeric("amount_landed_cost", { precision: 18, scale: 4 }),
+    expired: boolean("expired"),
+    storeAddress: text("store_address"),
+    storePhone: text("store_phone"),
+    merchantName: text("merchant_name"),
+    merchantEmail: text("merchant_email"),
+    landedCosts: jsonb("landed_costs")
+      .$type<Array<Record<string, unknown>>>()
+      .default([]),
   },
   (t) => [
     uniqueIndex("mirrored_bo_po_tenant_ext_uidx").on(t.tenantId, t.externalId),
@@ -58,7 +73,9 @@ export const mirroredBoStockAdjustments = pgTable(
   "mirrored_bo_stock_adjustments",
   {
     ...boDocColumns(),
+    documentNumber: text("document_number"),
     reason: text("reason"),
+    quantityAdjusted: numeric("quantity_adjusted", { precision: 18, scale: 4 }),
     employeeExternalId: text("employee_external_id"),
     employeeName: text("employee_name"),
   },
@@ -71,7 +88,9 @@ export const mirroredBoInventoryCounts = pgTable(
   "mirrored_bo_inventory_counts",
   {
     ...boDocColumns(),
+    documentNumber: text("document_number"),
     countType: text("count_type"),
+    reconciledAt: timestamp("reconciled_at", { withTimezone: true }),
     employeeExternalId: text("employee_external_id"),
     employeeName: text("employee_name"),
   },
@@ -103,6 +122,10 @@ export const mirroredBoTimecards = pgTable(
     clockInAt: timestamp("clock_in_at", { withTimezone: true }),
     clockOutAt: timestamp("clock_out_at", { withTimezone: true }),
     durationHours: numeric("duration_hours", { precision: 18, scale: 4 }),
+    eventType: text("event_type"),
+    isOpened: boolean("is_opened"),
+    isOutsideOfRange: boolean("is_outside_of_range"),
+    editedAt: timestamp("edited_at", { withTimezone: true }),
     note: text("note"),
     raw: jsonb("raw").$type<Record<string, unknown>>(),
     createdAt: timestamp("created_at", { withTimezone: true })
