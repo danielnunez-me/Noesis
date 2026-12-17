@@ -133,7 +133,7 @@ function linesFromDetailJson(json: unknown): Record<string, unknown>[] {
 /**
  * getPurchaseOrderDetail → { result, supplier, orderData, items, landedCosts }
  * orderData often zeros amount / amountLandedCost while list + landedCosts hold
- * the real milli-values — prefer non-zero list/sum over zeroed orderData.
+ * the real cent integers — prefer non-zero list/sum over zeroed orderData.
  */
 function mergePurchaseOrderDetail(listRow: BoJson, json: unknown): BoJson {
   const body = asRecord(json);
@@ -444,11 +444,32 @@ async function loadExistingByExternalId(params: {
         );
         map.set(r.externalId, {
           raw: r.raw,
-          // Require normalized monetary lines (quantityRaw) so older rows re-enrich.
-          hasLines:
-            normalized ||
-            ((Array.isArray(body?.landedCosts) || Array.isArray(body?.items)) &&
-              lines.length === 0),
+          // Require normalized lines; also re-enrich if money still looks like ÷1000 mistake
+          // (amountRaw/100 !== amount within tolerance → stale scale).
+          hasLines: (() => {
+            if (!normalized) {
+              return (
+                (Array.isArray(body?.landedCosts) ||
+                  Array.isArray(body?.items)) &&
+                lines.length === 0
+              );
+            }
+            const sample = lines.find(
+              (ln) =>
+                ln &&
+                typeof ln === "object" &&
+                (ln as Record<string, unknown>).amountRaw != null,
+            ) as Record<string, unknown> | undefined;
+            if (!sample) return true;
+            const raw = Number(sample.amountRaw);
+            const amt = Number(sample.amount);
+            if (!Number.isFinite(raw) || !Number.isFinite(amt) || raw === 0) {
+              return true;
+            }
+            // Correct scale: amount ≈ raw/100. Stale ÷1000 → amount ≈ raw/1000.
+            const asCents = Math.abs(amt - raw / 100) <= 0.01;
+            return asCents;
+          })(),
         });
       }
     } else if (params.resource === "stock_adjustments") {
@@ -750,7 +771,7 @@ export async function pullLoyverseBackoffice(params: {
             asDate(detail.expectedDateTS) ??
             asDate(detail.expectedOn),
           completedAt: asDate(detail.completedDate),
-          // ownercab money/qty are milli-units — store monetary units.
+          // Money = integer cents ÷100; qty received = milli ÷1000.
           totalAmount:
             boMoneyStr(detail.total) ??
             boMoneyStr(detail.totalAmount) ??

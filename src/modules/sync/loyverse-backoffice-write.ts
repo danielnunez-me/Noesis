@@ -112,9 +112,10 @@ export async function upsertLocalPurchaseOrder(params: {
     : ((existing?.landedCosts as Record<string, unknown>[]) ?? []);
 
   // Local form values are already in monetary units; only convert when
-  // payload is stamped as raw ownercab milli (`__boMilli`).
-  const milli = payload.__boMilli === true;
-  const totalAmount = milli
+  // payload is stamped as raw ownercab cents (`__boCents`).
+  const fromCents =
+    payload.__boCents === true || payload.__boMilli === true;
+  const totalAmount = fromCents
     ? (boMoneyStr(payload.total) ??
       boMoneyStr(payload.totalAmount) ??
       boMoneyStr(payload.amount) ??
@@ -167,18 +168,18 @@ export async function upsertLocalPurchaseOrder(params: {
     expectedAt: existing?.expectedAt ?? null,
     completedAt: existing?.completedAt ?? null,
     totalAmount,
-    receivedTotal: milli
+    receivedTotal: fromCents
       ? (boQtyStr(payload.receivedTotal) ?? existing?.receivedTotal ?? null)
       : (asString(payload.receivedTotal) ?? existing?.receivedTotal ?? null),
-    receivedCurrent: milli
+    receivedCurrent: fromCents
       ? (boQtyStr(payload.receivedCurrent) ?? existing?.receivedCurrent ?? null)
       : (asString(payload.receivedCurrent) ??
         existing?.receivedCurrent ??
         null),
-    amountItems: milli
+    amountItems: fromCents
       ? (boMoneyStr(payload.amountItems) ?? existing?.amountItems ?? null)
       : (asString(payload.amountItems) ?? existing?.amountItems ?? null),
-    amountLandedCost: milli
+    amountLandedCost: fromCents
       ? (boMoneyStr(payload.amountLandedCost) ??
         existing?.amountLandedCost ??
         null)
