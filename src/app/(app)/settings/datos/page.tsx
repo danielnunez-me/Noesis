@@ -417,6 +417,15 @@ function formatCell(key: string, v: unknown): string {
       });
     }
   }
+  if (key === "cantidad") {
+    const n = typeof v === "number" ? v : Number(String(v));
+    if (Number.isFinite(n)) {
+      return n.toLocaleString("es-VE", {
+        minimumFractionDigits: 0,
+        maximumFractionDigits: 4,
+      });
+    }
+  }
   const raw = String(v);
   if (isDescriptionKey(key)) return stripHtml(raw) || "—";
   if (isDateKey(key) && /^\d{4}-\d{2}-\d{2}T/.test(raw)) {
@@ -934,8 +943,10 @@ export default function DatosSettingsPage() {
       const data = (await res.json()) as { error?: string };
       if (!res.ok) throw new Error(data.error ?? "No se pudo eliminar local");
       setMessage(
-        writable === "purchase_orders"
-          ? "Orden eliminada solo en Postgres (local). Loyverse no cambia."
+        writable === "purchase_orders" ||
+          writable === "stock_adjustments" ||
+          writable === "inventory_counts"
+          ? "Documento eliminado solo en Postgres (local). Loyverse no cambia."
           : "Eliminado solo en Postgres (soft-delete local).",
       );
       setDeleteRow(null);
@@ -950,10 +961,14 @@ export default function DatosSettingsPage() {
   async function confirmDeleteLoyverse() {
     const writable = writableResource ?? writableForResource(resource);
     if (!writable || !deleteRow) return;
-    // Purchase orders: never delete in Loyverse from Datos.
-    if (writable === "purchase_orders") {
+    // BO docs: never delete in Loyverse from Datos.
+    if (
+      writable === "purchase_orders" ||
+      writable === "stock_adjustments" ||
+      writable === "inventory_counts"
+    ) {
       setError(
-        "Órdenes de compra: no hay delete en Loyverse desde Datos (solo local).",
+        "Este documento Back Office no se elimina en Loyverse desde Datos (solo local).",
       );
       return;
     }
@@ -1383,8 +1398,10 @@ export default function DatosSettingsPage() {
           onClose={closeDrawer}
           onSaved={() => {
             setMessage(
-              resource === "ordenes_compra"
-                ? "Orden actualizada solo en Postgres (local)."
+              resource === "ordenes_compra" ||
+                resource === "ajustes_stock" ||
+                resource === "recuentos"
+                ? "Documento actualizado solo en Postgres (local)."
                 : "Actualizado desde Back Office",
             );
             setError(null);

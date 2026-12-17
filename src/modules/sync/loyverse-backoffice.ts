@@ -39,6 +39,10 @@ import {
   sumBoRaw,
   normalizePoLine,
   normalizeLandedCost,
+  normalizeAdjLine,
+  normalizeCountLine,
+  sumNormalizedLineAmounts,
+  moneyLooksLikeCentsScale,
 } from "@/modules/integrations/loyverse/backoffice";
 
 /** First-time / forceFull window start (aligns with history default). */
@@ -444,8 +448,6 @@ async function loadExistingByExternalId(params: {
         );
         map.set(r.externalId, {
           raw: r.raw,
-          // Require normalized lines; also re-enrich if money still looks like ÷1000 mistake
-          // (amountRaw/100 !== amount within tolerance → stale scale).
           hasLines: (() => {
             if (!normalized) {
               return (
@@ -461,14 +463,7 @@ async function loadExistingByExternalId(params: {
                 (ln as Record<string, unknown>).amountRaw != null,
             ) as Record<string, unknown> | undefined;
             if (!sample) return true;
-            const raw = Number(sample.amountRaw);
-            const amt = Number(sample.amount);
-            if (!Number.isFinite(raw) || !Number.isFinite(amt) || raw === 0) {
-              return true;
-            }
-            // Correct scale: amount ≈ raw/100. Stale ÷1000 → amount ≈ raw/1000.
-            const asCents = Math.abs(amt - raw / 100) <= 0.01;
-            return asCents;
+            return moneyLooksLikeCentsScale(sample.amount, sample.amountRaw);
           })(),
         });
       }
@@ -487,13 +482,23 @@ async function loadExistingByExternalId(params: {
           ),
         );
       for (const r of rows) {
-        const body = asRecord(r.raw);
+        const lines = Array.isArray(r.lines) ? r.lines : [];
+        const sample = lines.find(
+          (ln) =>
+            ln &&
+            typeof ln === "object" &&
+            ((ln as Record<string, unknown>).costRaw != null ||
+              (ln as Record<string, unknown>).amountRaw != null),
+        ) as Record<string, unknown> | undefined;
+        const scaled = sample
+          ? moneyLooksLikeCentsScale(
+              sample.cost ?? sample.amount,
+              sample.costRaw ?? sample.amountRaw,
+            )
+          : false;
         map.set(r.externalId, {
           raw: r.raw,
-          hasLines:
-            Array.isArray(body?.lines) ||
-            Array.isArray(body?.items) ||
-            (Array.isArray(r.lines) && r.lines.length > 0),
+          hasLines: Boolean(sample) && scaled,
         });
       }
     } else if (params.resource === "inventory_counts") {
@@ -511,13 +516,17 @@ async function loadExistingByExternalId(params: {
           ),
         );
       for (const r of rows) {
-        const body = asRecord(r.raw);
+        const lines = Array.isArray(r.lines) ? r.lines : [];
+        const hasExpectedRaw = lines.some(
+          (ln) =>
+            ln &&
+            typeof ln === "object" &&
+            (ln as Record<string, unknown>).expectedRaw != null,
+        );
         map.set(r.externalId, {
           raw: r.raw,
-          hasLines:
-            Array.isArray(body?.lines) ||
-            Array.isArray(body?.items) ||
-            (Array.isArray(r.lines) && r.lines.length > 0),
+          // Re-enrich until lines carry expectedRaw (normalized shape).
+          hasLines: hasExpectedRaw && lines.length > 0,
         });
       }
     } else {
@@ -918,14 +927,23 @@ export async function pullLoyverseBackoffice(params: {
             asDate(detail.createdAt) ??
             asDate(detail.created),
           reason: asString(detail.reason) ?? asString(detail.reasonName),
-          quantityAdjusted: numStr(detail.quantityAdjusted),
+          quantityAdjusted: boQtyStr(detail.quantityAdjusted),
           employeeExternalId:
             pickExternalId(detail, "employeeId", "merchantId") ??
             (emp ? pickExternalId(emp, "id") : null),
           employeeName:
             asString(detail.employeeName) ??
             (emp ? asString(emp.name) : null),
-          lines: lineArray(detail),
+          ...(() => {
+            const normalized = lineArray(detail).map((ln) =>
+              normalizeAdjLine(ln),
+            );
+            const sum = sumNormalizedLineAmounts(normalized);
+            return {
+              lines: normalized,
+              totalAmount: sum == null ? null : String(sum),
+            };
+          })(),
           raw: withListSig("stock_adjustments", row, detail),
           createdAt: new Date(),
           updatedAt: new Date(),
@@ -950,6 +968,7 @@ export async function pullLoyverseBackoffice(params: {
               documentDate: sql`excluded.document_date`,
               reason: sql`excluded.reason`,
               quantityAdjusted: sql`excluded.quantity_adjusted`,
+              totalAmount: sql`excluded.total_amount`,
               employeeExternalId: sql`excluded.employee_external_id`,
               employeeName: sql`excluded.employee_name`,
               lines: sql`excluded.lines`,
@@ -1057,7 +1076,16 @@ export async function pullLoyverseBackoffice(params: {
           employeeName:
             asString(detail.employeeName) ??
             (emp ? asString(emp.name) : null),
-          lines: lineArray(detail),
+          ...(() => {
+            const normalized = lineArray(detail).map((ln) =>
+              normalizeCountLine(ln),
+            );
+            const sum = sumNormalizedLineAmounts(normalized);
+            return {
+              lines: normalized,
+              totalAmount: sum == null ? null : String(sum),
+            };
+          })(),
           raw: withListSig("inventory_counts", row, detail),
           createdAt: new Date(),
           updatedAt: new Date(),
@@ -1082,6 +1110,7 @@ export async function pullLoyverseBackoffice(params: {
               documentDate: sql`excluded.document_date`,
               reconciledAt: sql`excluded.reconciled_at`,
               countType: sql`excluded.count_type`,
+              totalAmount: sql`excluded.total_amount`,
               employeeExternalId: sql`excluded.employee_external_id`,
               employeeName: sql`excluded.employee_name`,
               lines: sql`excluded.lines`,

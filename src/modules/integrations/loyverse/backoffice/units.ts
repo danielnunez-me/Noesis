@@ -109,3 +109,98 @@ export function normalizeLandedCost(
     amountRaw,
   };
 }
+
+/** Stock adjustment line: quantity milli, cost cents → units + money + line total. */
+export function normalizeAdjLine(
+  line: Record<string, unknown>,
+): Record<string, unknown> {
+  const quantityRaw = asNumber(line.quantityRaw) ?? asNumber(line.quantity);
+  const costRaw = asNumber(line.costRaw) ?? asNumber(line.cost);
+  const quantity =
+    quantityRaw == null ? null : quantityRaw / BO_QTY_SCALE;
+  const cost = costRaw == null ? null : costRaw / BO_MONEY_SCALE;
+  const amount =
+    quantity != null && cost != null ? quantity * cost : null;
+  return {
+    ...line,
+    quantity,
+    cost,
+    supplyCost: cost,
+    amount,
+    quantityRaw,
+    costRaw,
+    amountRaw:
+      amount != null ? Math.round(amount * BO_MONEY_SCALE) : null,
+  };
+}
+
+/**
+ * Inventory count line: expected/count/difference milli-qty;
+ * costDifference (and cost if present) integer cents.
+ */
+export function normalizeCountLine(
+  line: Record<string, unknown>,
+): Record<string, unknown> {
+  const expectedRaw = asNumber(line.expectedRaw) ?? asNumber(line.expected);
+  const countRaw = asNumber(line.countRaw) ?? asNumber(line.count);
+  const differenceRaw =
+    asNumber(line.differenceRaw) ?? asNumber(line.difference);
+  const costDifferenceRaw =
+    asNumber(line.costDifferenceRaw) ?? asNumber(line.costDifference);
+  const costRaw = asNumber(line.costRaw) ?? asNumber(line.cost);
+
+  const expected =
+    expectedRaw == null ? null : expectedRaw / BO_QTY_SCALE;
+  const count = countRaw == null ? null : countRaw / BO_QTY_SCALE;
+  const difference =
+    differenceRaw == null ? null : differenceRaw / BO_QTY_SCALE;
+  const costDifference =
+    costDifferenceRaw == null
+      ? null
+      : costDifferenceRaw / BO_MONEY_SCALE;
+  const cost = costRaw == null ? null : costRaw / BO_MONEY_SCALE;
+  const amount = costDifference;
+
+  return {
+    ...line,
+    expected,
+    count,
+    difference,
+    costDifference,
+    cost,
+    supplyCost: cost,
+    quantity: count ?? expected,
+    amount,
+    expectedRaw,
+    countRaw,
+    differenceRaw,
+    costDifferenceRaw,
+    costRaw,
+    amountRaw: costDifferenceRaw,
+  };
+}
+
+/** Sum converted line `amount` values (monetary units). */
+export function sumNormalizedLineAmounts(
+  lines: Array<Record<string, unknown>>,
+): number | null {
+  let sum = 0;
+  let any = false;
+  for (const line of lines) {
+    const n = asNumber(line.amount);
+    if (n == null) continue;
+    sum += n;
+    any = true;
+  }
+  return any ? sum : null;
+}
+
+export function moneyLooksLikeCentsScale(
+  amount: unknown,
+  amountRaw: unknown,
+): boolean {
+  const raw = asNumber(amountRaw);
+  const amt = asNumber(amount);
+  if (raw == null || amt == null || raw === 0) return true;
+  return Math.abs(amt - raw / BO_MONEY_SCALE) <= 0.01;
+}

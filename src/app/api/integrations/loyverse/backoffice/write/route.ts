@@ -2,7 +2,9 @@ import { NextRequest, NextResponse } from "next/server";
 import { isLoyverseBackofficeConfigured } from "@/lib/env";
 import { ensureLocalBackofficeConnection } from "@/modules/sync/ensure-local-connection";
 import {
+  deleteLocalInventoryCount,
   deleteLocalPurchaseOrder,
+  deleteLocalStockAdjustment,
   writeLoyverseBackoffice,
 } from "@/modules/sync/loyverse-backoffice-write";
 import type { BoResourceKind } from "@/modules/integrations/loyverse/backoffice";
@@ -12,6 +14,12 @@ const KINDS = new Set<BoResourceKind>([
   "stock_adjustments",
   "inventory_counts",
   "timecards",
+]);
+
+const LOCAL_DOC_KINDS = new Set<BoResourceKind>([
+  "purchase_orders",
+  "stock_adjustments",
+  "inventory_counts",
 ]);
 
 export async function POST(req: NextRequest) {
@@ -32,8 +40,7 @@ export async function POST(req: NextRequest) {
 
     const { tenantId, connectionId } = await ensureLocalBackofficeConnection();
 
-    // Purchase orders: local-only create/edit/delete (never Loyverse write).
-    if (kind === "purchase_orders") {
+    if (LOCAL_DOC_KINDS.has(kind)) {
       if (body.action === "delete") {
         const externalId = String(
           body.payload?.id ?? body.payload?.externalId ?? "",
@@ -44,10 +51,12 @@ export async function POST(req: NextRequest) {
             { status: 400 },
           );
         }
-        const result = await deleteLocalPurchaseOrder({
-          tenantId,
-          externalId,
-        });
+        const result =
+          kind === "purchase_orders"
+            ? await deleteLocalPurchaseOrder({ tenantId, externalId })
+            : kind === "stock_adjustments"
+              ? await deleteLocalStockAdjustment({ tenantId, externalId })
+              : await deleteLocalInventoryCount({ tenantId, externalId });
         return NextResponse.json(result, { status: result.ok ? 200 : 404 });
       }
       if (!body.payload) {

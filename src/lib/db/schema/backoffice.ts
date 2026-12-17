@@ -76,6 +76,8 @@ export const mirroredBoStockAdjustments = pgTable(
     documentNumber: text("document_number"),
     reason: text("reason"),
     quantityAdjusted: numeric("quantity_adjusted", { precision: 18, scale: 4 }),
+    /** Sum of line qty×cost in monetary units (cents÷100). */
+    totalAmount: numeric("total_amount", { precision: 18, scale: 4 }),
     employeeExternalId: text("employee_external_id"),
     employeeName: text("employee_name"),
   },
@@ -91,6 +93,8 @@ export const mirroredBoInventoryCounts = pgTable(
     documentNumber: text("document_number"),
     countType: text("count_type"),
     reconciledAt: timestamp("reconciled_at", { withTimezone: true }),
+    /** Sum of line costDifference in monetary units (cents÷100). */
+    totalAmount: numeric("total_amount", { precision: 18, scale: 4 }),
     employeeExternalId: text("employee_external_id"),
     employeeName: text("employee_name"),
   },

@@ -20,10 +20,19 @@ import {
   asString,
   normalizeLandedCost,
   normalizePoLine,
+  normalizeAdjLine,
+  normalizeCountLine,
+  sumNormalizedLineAmounts,
   boMoneyStr,
   boQtyStr,
 } from "@/modules/integrations/loyverse/backoffice";
 import { pullLoyverseBackoffice } from "./loyverse-backoffice";
+
+const LOCAL_BO_KINDS = new Set<BoResourceKind>([
+  "purchase_orders",
+  "stock_adjustments",
+  "inventory_counts",
+]);
 
 function stableId(...parts: string[]): string {
   return createHash("sha256").update(parts.join("|")).digest("hex").slice(0, 32);
@@ -260,28 +269,351 @@ export async function deleteLocalPurchaseOrder(params: {
   };
 }
 
+/**
+ * Local-only stock adjustment upsert. Never calls Loyverse.
+ * POS: adjustments are final once created — local note/motivo edits only;
+ * no remote edit/delete.
+ */
+export async function upsertLocalStockAdjustment(params: {
+  tenantId: string;
+  connectionId: string;
+  payload: Record<string, unknown>;
+}): Promise<{ ok: boolean; message: string; externalId: string }> {
+  const db = getDb();
+  const now = new Date();
+  const payload = params.payload;
+  const externalId =
+    asString(payload.id) ??
+    asString(payload.externalId) ??
+    (asNumber(payload.id) != null ? String(payload.id) : null) ??
+    `local_${randomUUID().replace(/-/g, "").slice(0, 16)}`;
+
+  const existing = await db.query.mirroredBoStockAdjustments.findFirst({
+    where: and(
+      eq(mirroredBoStockAdjustments.tenantId, params.tenantId),
+      eq(mirroredBoStockAdjustments.externalId, externalId),
+    ),
+  });
+
+  const rawLines = asArray(payload.lines ?? payload.items)
+    .map((x) => asRecord(x))
+    .filter((x): x is Record<string, unknown> => Boolean(x))
+    .map((ln) => normalizeAdjLine(ln));
+  const lines = rawLines.length
+    ? rawLines
+    : ((existing?.lines as Record<string, unknown>[]) ?? []);
+  const sum = sumNormalizedLineAmounts(lines);
+
+  const values = {
+    documentNumber:
+      asString(payload.number) ??
+      asString(payload.numero) ??
+      existing?.documentNumber ??
+      null,
+    status:
+      asString(payload.status) ??
+      asString(payload.estado) ??
+      existing?.status ??
+      null,
+    storeName:
+      asString(payload.outlet) ??
+      asString(payload.storeName) ??
+      asString(payload.tienda) ??
+      existing?.storeName ??
+      null,
+    note:
+      asString(payload.comment) ??
+      asString(payload.notes) ??
+      asString(payload.note) ??
+      asString(payload.nota) ??
+      existing?.note ??
+      null,
+    documentDate: existing?.documentDate ?? now,
+    reason:
+      asString(payload.reason) ??
+      asString(payload.motivo) ??
+      existing?.reason ??
+      null,
+    quantityAdjusted:
+      asString(payload.quantityAdjusted) ??
+      asString(payload.cantidad) ??
+      existing?.quantityAdjusted ??
+      null,
+    totalAmount:
+      asString(payload.totalAmount) ??
+      asString(payload.total) ??
+      (sum == null ? null : String(sum)) ??
+      existing?.totalAmount ??
+      null,
+    employeeName:
+      asString(payload.employeeName) ??
+      asString(payload.empleado) ??
+      existing?.employeeName ??
+      null,
+    lines,
+    raw: {
+      ...(asRecord(existing?.raw) ?? {}),
+      ...payload,
+      id: externalId,
+      __localOnly: true,
+    },
+    connectionId: params.connectionId,
+    updatedAt: now,
+  };
+
+  if (!existing) {
+    await db.insert(mirroredBoStockAdjustments).values({
+      id: stableId("bo_adj", params.tenantId, externalId),
+      tenantId: params.tenantId,
+      externalId,
+      createdAt: now,
+      ...values,
+    });
+    return {
+      ok: true,
+      message: "Ajuste creado solo en Postgres (local).",
+      externalId,
+    };
+  }
+
+  await db
+    .update(mirroredBoStockAdjustments)
+    .set(values)
+    .where(eq(mirroredBoStockAdjustments.id, existing.id));
+  return {
+    ok: true,
+    message: "Ajuste actualizado solo en Postgres (local).",
+    externalId,
+  };
+}
+
+export async function deleteLocalStockAdjustment(params: {
+  tenantId: string;
+  externalId: string;
+}): Promise<{ ok: boolean; message: string }> {
+  const db = getDb();
+  const existing = await db.query.mirroredBoStockAdjustments.findFirst({
+    where: and(
+      eq(mirroredBoStockAdjustments.tenantId, params.tenantId),
+      eq(mirroredBoStockAdjustments.externalId, params.externalId),
+    ),
+  });
+  if (!existing) return { ok: false, message: "Ajuste no encontrado" };
+  await db
+    .delete(mirroredBoStockAdjustments)
+    .where(eq(mirroredBoStockAdjustments.id, existing.id));
+  return {
+    ok: true,
+    message: "Ajuste eliminado solo en Postgres (local). Loyverse no cambia.",
+  };
+}
+
+/**
+ * Local-only inventory count upsert. Never calls Loyverse.
+ * POS: completed/reconciled counts are not reopened remotely.
+ */
+export async function upsertLocalInventoryCount(params: {
+  tenantId: string;
+  connectionId: string;
+  payload: Record<string, unknown>;
+}): Promise<{ ok: boolean; message: string; externalId: string }> {
+  const db = getDb();
+  const now = new Date();
+  const payload = params.payload;
+  const externalId =
+    asString(payload.id) ??
+    asString(payload.externalId) ??
+    (asNumber(payload.id) != null ? String(payload.id) : null) ??
+    `local_${randomUUID().replace(/-/g, "").slice(0, 16)}`;
+
+  const existing = await db.query.mirroredBoInventoryCounts.findFirst({
+    where: and(
+      eq(mirroredBoInventoryCounts.tenantId, params.tenantId),
+      eq(mirroredBoInventoryCounts.externalId, externalId),
+    ),
+  });
+
+  const nextStatus =
+    asString(payload.status) ??
+    asString(payload.estado) ??
+    existing?.status ??
+    "IN_PROGRESS";
+
+  if (
+    existing &&
+    (existing.status ?? "").toUpperCase() === "COMPLETED" &&
+    nextStatus.toUpperCase() !== "COMPLETED"
+  ) {
+    return {
+      ok: false,
+      message:
+        "No se puede reabrir un recuento COMPLETED (regla POS). Solo edición local de nota en completados.",
+      externalId,
+    };
+  }
+
+  const rawLines = asArray(payload.lines ?? payload.items)
+    .map((x) => asRecord(x))
+    .filter((x): x is Record<string, unknown> => Boolean(x))
+    .map((ln) => normalizeCountLine(ln));
+  const lines = rawLines.length
+    ? rawLines
+    : ((existing?.lines as Record<string, unknown>[]) ?? []);
+  const sum = sumNormalizedLineAmounts(lines);
+
+  const values = {
+    documentNumber:
+      asString(payload.code) ??
+      asString(payload.number) ??
+      asString(payload.numero) ??
+      existing?.documentNumber ??
+      null,
+    status: nextStatus,
+    storeName:
+      asString(payload.outletName) ??
+      asString(payload.storeName) ??
+      asString(payload.tienda) ??
+      existing?.storeName ??
+      null,
+    note:
+      asString(payload.comment) ??
+      asString(payload.notes) ??
+      asString(payload.note) ??
+      asString(payload.nota) ??
+      existing?.note ??
+      null,
+    documentDate: existing?.documentDate ?? now,
+    reconciledAt: existing?.reconciledAt ?? null,
+    countType:
+      asString(payload.type) ??
+      asString(payload.countType) ??
+      asString(payload.tipo) ??
+      existing?.countType ??
+      null,
+    totalAmount:
+      asString(payload.totalAmount) ??
+      asString(payload.total) ??
+      (sum == null ? null : String(sum)) ??
+      existing?.totalAmount ??
+      null,
+    employeeName:
+      asString(payload.employeeName) ??
+      asString(payload.empleado) ??
+      existing?.employeeName ??
+      null,
+    lines,
+    raw: {
+      ...(asRecord(existing?.raw) ?? {}),
+      ...payload,
+      id: externalId,
+      __localOnly: true,
+    },
+    connectionId: params.connectionId,
+    updatedAt: now,
+  };
+
+  if (!existing) {
+    await db.insert(mirroredBoInventoryCounts).values({
+      id: stableId("bo_cnt", params.tenantId, externalId),
+      tenantId: params.tenantId,
+      externalId,
+      createdAt: now,
+      ...values,
+    });
+    return {
+      ok: true,
+      message: "Recuento creado solo en Postgres (local).",
+      externalId,
+    };
+  }
+
+  // COMPLETED: only allow note updates (POS restriction).
+  if ((existing.status ?? "").toUpperCase() === "COMPLETED") {
+    await db
+      .update(mirroredBoInventoryCounts)
+      .set({
+        note: values.note,
+        raw: values.raw,
+        updatedAt: now,
+      })
+      .where(eq(mirroredBoInventoryCounts.id, existing.id));
+    return {
+      ok: true,
+      message: "Recuento COMPLETED: nota actualizada solo en Postgres (local).",
+      externalId,
+    };
+  }
+
+  await db
+    .update(mirroredBoInventoryCounts)
+    .set(values)
+    .where(eq(mirroredBoInventoryCounts.id, existing.id));
+  return {
+    ok: true,
+    message: "Recuento actualizado solo en Postgres (local).",
+    externalId,
+  };
+}
+
+export async function deleteLocalInventoryCount(params: {
+  tenantId: string;
+  externalId: string;
+}): Promise<{ ok: boolean; message: string }> {
+  const db = getDb();
+  const existing = await db.query.mirroredBoInventoryCounts.findFirst({
+    where: and(
+      eq(mirroredBoInventoryCounts.tenantId, params.tenantId),
+      eq(mirroredBoInventoryCounts.externalId, params.externalId),
+    ),
+  });
+  if (!existing) return { ok: false, message: "Recuento no encontrado" };
+  await db
+    .delete(mirroredBoInventoryCounts)
+    .where(eq(mirroredBoInventoryCounts.id, existing.id));
+  return {
+    ok: true,
+    message: "Recuento eliminado solo en Postgres (local). Loyverse no cambia.",
+  };
+}
+
 export async function writeLoyverseBackoffice(params: {
   tenantId: string;
   connectionId: string;
   kind: BoResourceKind;
   payload: Record<string, unknown>;
-  /** Force local-only path (POs always local). */
+  /** Force local-only path (PO / ajustes / recuentos). */
   localOnly?: boolean;
 }): Promise<{ ok: boolean; message: string; remote?: unknown }> {
-  // Purchase orders: never write generic edit/delete to Loyverse Back Office.
-  if (params.kind === "purchase_orders" || params.localOnly) {
-    if (params.kind !== "purchase_orders") {
-      return {
-        ok: false,
-        message: "localOnly solo aplica a órdenes de compra.",
-      };
+  // PO, stock adjustments, inventory counts: never generic Loyverse write.
+  if (LOCAL_BO_KINDS.has(params.kind) || params.localOnly) {
+    if (params.kind === "purchase_orders") {
+      const result = await upsertLocalPurchaseOrder({
+        tenantId: params.tenantId,
+        connectionId: params.connectionId,
+        payload: params.payload,
+      });
+      return { ok: result.ok, message: result.message };
     }
-    const result = await upsertLocalPurchaseOrder({
-      tenantId: params.tenantId,
-      connectionId: params.connectionId,
-      payload: params.payload,
-    });
-    return { ok: result.ok, message: result.message };
+    if (params.kind === "stock_adjustments") {
+      const result = await upsertLocalStockAdjustment({
+        tenantId: params.tenantId,
+        connectionId: params.connectionId,
+        payload: params.payload,
+      });
+      return { ok: result.ok, message: result.message };
+    }
+    if (params.kind === "inventory_counts") {
+      const result = await upsertLocalInventoryCount({
+        tenantId: params.tenantId,
+        connectionId: params.connectionId,
+        payload: params.payload,
+      });
+      return { ok: result.ok, message: result.message };
+    }
+    return {
+      ok: false,
+      message: "localOnly no aplica a este recurso Back Office.",
+    };
   }
 
   const result = await writeBoResource(params.kind, params.payload);
@@ -292,11 +624,7 @@ export async function writeLoyverseBackoffice(params: {
   const resources =
     params.kind === "timeclock"
       ? (["timeclock"] as const)
-      : params.kind === "timecards"
-        ? (["timecards"] as const)
-        : params.kind === "stock_adjustments"
-          ? (["stock_adjustments"] as const)
-          : (["inventory_counts"] as const);
+      : (["timecards"] as const);
 
   await pullLoyverseBackoffice({
     tenantId: params.tenantId,
@@ -336,38 +664,41 @@ export async function patchLocalBoMirror(params: {
     return;
   }
   if (params.kind === "stock_adjustments") {
-    await db
-      .update(mirroredBoStockAdjustments)
-      .set({
-        note: asString(params.patch.note) ?? undefined,
-        reason: asString(params.patch.reason) ?? undefined,
-        status: asString(params.patch.status) ?? undefined,
-        updatedAt: now,
-        raw: asRecord(params.patch.raw) ?? undefined,
-      })
-      .where(
-        and(
-          eq(mirroredBoStockAdjustments.tenantId, params.tenantId),
-          eq(mirroredBoStockAdjustments.externalId, params.externalId),
-        ),
-      );
+    const conn =
+      asString(params.patch.connectionId) ??
+      (
+        await db.query.mirroredBoStockAdjustments.findFirst({
+          where: and(
+            eq(mirroredBoStockAdjustments.tenantId, params.tenantId),
+            eq(mirroredBoStockAdjustments.externalId, params.externalId),
+          ),
+        })
+      )?.connectionId ??
+      "";
+    await upsertLocalStockAdjustment({
+      tenantId: params.tenantId,
+      connectionId: conn,
+      payload: { ...params.patch, id: params.externalId },
+    });
     return;
   }
   if (params.kind === "inventory_counts") {
-    await db
-      .update(mirroredBoInventoryCounts)
-      .set({
-        note: asString(params.patch.note) ?? undefined,
-        status: asString(params.patch.status) ?? undefined,
-        updatedAt: now,
-        raw: asRecord(params.patch.raw) ?? undefined,
-      })
-      .where(
-        and(
-          eq(mirroredBoInventoryCounts.tenantId, params.tenantId),
-          eq(mirroredBoInventoryCounts.externalId, params.externalId),
-        ),
-      );
+    const conn =
+      asString(params.patch.connectionId) ??
+      (
+        await db.query.mirroredBoInventoryCounts.findFirst({
+          where: and(
+            eq(mirroredBoInventoryCounts.tenantId, params.tenantId),
+            eq(mirroredBoInventoryCounts.externalId, params.externalId),
+          ),
+        })
+      )?.connectionId ??
+      "";
+    await upsertLocalInventoryCount({
+      tenantId: params.tenantId,
+      connectionId: conn,
+      payload: { ...params.patch, id: params.externalId },
+    });
     return;
   }
   if (params.kind === "timecards" || params.kind === "timeclock") {

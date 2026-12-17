@@ -600,9 +600,25 @@ function relevantKeys(resource: ResourceId): (keyof DatosFilters)[] {
         "maxTotal",
       ];
     case "ajustes_stock":
-      return ["dateFrom", "dateTo", "shiftStoreName", "boReason", "boStatus"];
+      return [
+        "dateFrom",
+        "dateTo",
+        "shiftStoreName",
+        "boReason",
+        "boStatus",
+        "minTotal",
+        "maxTotal",
+      ];
     case "recuentos":
-      return ["dateFrom", "dateTo", "shiftStoreName", "boStatus", "boEmployeeName"];
+      return [
+        "dateFrom",
+        "dateTo",
+        "shiftStoreName",
+        "boStatus",
+        "boEmployeeName",
+        "minTotal",
+        "maxTotal",
+      ];
     case "ponche_horas":
       return [
         "dateFrom",
@@ -924,6 +940,13 @@ export function applyDatosFilters(
           ]).trim();
           if (supplier !== filters.boSupplier) return false;
         }
+      }
+      if (
+        resource === "ordenes_compra" ||
+        resource === "ajustes_stock" ||
+        resource === "recuentos"
+      ) {
+        // Totals already stored in monetary units (cents÷100 on ingest).
         const total = numOf(row.total ?? row.totalAmount);
         const minTotal = numOf(filters.minTotal);
         const maxTotal = numOf(filters.maxTotal);
@@ -1664,32 +1687,34 @@ export function DatosFilterDrawer(props: {
                 />
               )}
               {resource === "ordenes_compra" && (
-                <>
-                  <SelectField
-                    label="Proveedor"
-                    value={draft.boSupplier}
-                    onChange={(v) => set("boSupplier", v)}
-                    options={[
-                      { value: "", label: "Cualquiera" },
-                      ...(filterOptions?.suppliers ?? []).map((s) => ({
-                        value: s,
-                        label: s,
-                      })),
-                    ]}
+                <SelectField
+                  label="Proveedor"
+                  value={draft.boSupplier}
+                  onChange={(v) => set("boSupplier", v)}
+                  options={[
+                    { value: "", label: "Cualquiera" },
+                    ...(filterOptions?.suppliers ?? []).map((s) => ({
+                      value: s,
+                      label: s,
+                    })),
+                  ]}
+                />
+              )}
+              {(resource === "ordenes_compra" ||
+                resource === "ajustes_stock" ||
+                resource === "recuentos") && (
+                <div className="grid grid-cols-2 gap-3">
+                  <NumberField
+                    label="Total mínimo"
+                    value={draft.minTotal}
+                    onChange={(v) => set("minTotal", v)}
                   />
-                  <div className="grid grid-cols-2 gap-3">
-                    <NumberField
-                      label="Total mínimo"
-                      value={draft.minTotal}
-                      onChange={(v) => set("minTotal", v)}
-                    />
-                    <NumberField
-                      label="Total máximo"
-                      value={draft.maxTotal}
-                      onChange={(v) => set("maxTotal", v)}
-                    />
-                  </div>
-                </>
+                  <NumberField
+                    label="Total máximo"
+                    value={draft.maxTotal}
+                    onChange={(v) => set("maxTotal", v)}
+                  />
+                </div>
               )}
               {resource === "ponche_horas" && (
                 <TriField

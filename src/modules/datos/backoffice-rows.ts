@@ -6,6 +6,50 @@ import {
   mirroredBoStockAdjustments,
   mirroredBoTimecards,
 } from "@/lib/db/schema";
+import {
+  normalizeAdjLine,
+  normalizeCountLine,
+  sumNormalizedLineAmounts,
+} from "@/modules/integrations/loyverse/backoffice";
+
+function looksLikeMilliQty(v: unknown): boolean {
+  const n = typeof v === "number" ? v : Number(v);
+  return Number.isFinite(n) && Number.isInteger(n) && Math.abs(n) >= 100;
+}
+
+function ensureAdjLines(
+  lines: unknown,
+): Record<string, unknown>[] {
+  if (!Array.isArray(lines)) return [];
+  return lines.map((ln) => {
+    if (!ln || typeof ln !== "object") return {};
+    const row = ln as Record<string, unknown>;
+    if (row.costRaw != null || row.quantityRaw != null) return row;
+    if (looksLikeMilliQty(row.quantity) || looksLikeMilliQty(row.cost)) {
+      return normalizeAdjLine(row);
+    }
+    return row;
+  });
+}
+
+function ensureCountLines(
+  lines: unknown,
+): Record<string, unknown>[] {
+  if (!Array.isArray(lines)) return [];
+  return lines.map((ln) => {
+    if (!ln || typeof ln !== "object") return {};
+    const row = ln as Record<string, unknown>;
+    if (row.expectedRaw != null || row.countRaw != null) return row;
+    if (
+      looksLikeMilliQty(row.expected) ||
+      looksLikeMilliQty(row.count) ||
+      looksLikeMilliQty(row.difference)
+    ) {
+      return normalizeCountLine(row);
+    }
+    return row;
+  });
+}
 
 export const BO_DATOS_RESOURCES = [
   "ordenes_compra",
@@ -109,11 +153,12 @@ export async function loadBoDatosRows(params: {
         tienda: r.storeName ?? r.storeExternalId ?? "—",
         motivo: r.reason ?? "—",
         cantidad: r.quantityAdjusted,
+        total: r.totalAmount,
         empleado: r.employeeName ?? r.employeeExternalId ?? "—",
         fecha: r.documentDate,
         nota: r.note ?? "—",
         lineCount: Array.isArray(r.lines) ? r.lines.length : 0,
-        lines: r.lines ?? [],
+        lines: ensureAdjLines(r.lines),
         updatedAt: r.updatedAt,
         raw: r.raw,
       })),
@@ -151,9 +196,15 @@ export async function loadBoDatosRows(params: {
         empleado: r.employeeName ?? r.employeeExternalId ?? "—",
         fecha: r.documentDate,
         reconciliado: r.reconciledAt,
+        total: (() => {
+          if (r.totalAmount != null) return r.totalAmount;
+          const lines = ensureCountLines(r.lines);
+          const sum = sumNormalizedLineAmounts(lines);
+          return sum == null ? null : String(sum);
+        })(),
         nota: r.note ?? "—",
         lineCount: Array.isArray(r.lines) ? r.lines.length : 0,
-        lines: r.lines ?? [],
+        lines: ensureCountLines(r.lines),
         updatedAt: r.updatedAt,
         raw: r.raw,
       })),

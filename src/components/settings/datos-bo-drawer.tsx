@@ -44,6 +44,16 @@ function fmtMoney(v: unknown): string {
   });
 }
 
+function lineSummary(kind: BoKind, l: Record<string, unknown>): string {
+  if (kind === "inventory_counts") {
+    return `Esp. ${fmtNum(l.expected)} · Cont. ${fmtNum(l.count)} · Δ ${fmtNum(l.difference)} · Costo Δ ${fmtMoney(l.costDifference ?? l.amount)}`;
+  }
+  if (kind === "stock_adjustments") {
+    return `Cant. ${fmtNum(l.quantity)} · Costo ${fmtMoney(l.cost ?? l.supplyCost)} · Total ${fmtMoney(l.amount)}`;
+  }
+  return `Cant. ${fmtNum(l.quantity)} · Costo ${fmtMoney(l.supplyCost)} · Total ${fmtMoney(l.amount)}`;
+}
+
 export function DatosBoDrawer(props: {
   open: boolean;
   row: Record<string, unknown> | null;
@@ -64,26 +74,44 @@ export function DatosBoDrawer(props: {
     row.raw && typeof row.raw === "object"
       ? (row.raw as Record<string, unknown>)
       : {};
+  const isLocalDoc =
+    kind === "purchase_orders" ||
+    kind === "stock_adjustments" ||
+    kind === "inventory_counts";
   const isPo = kind === "purchase_orders";
+  const isCount = kind === "inventory_counts";
   const received =
     Number(row.recibido ?? row.receivedCurrent ?? 0) > 0 ||
     ["RECEIVED", "CLOSED", "PARTIAL"].includes(
       String(row.estado ?? row.status ?? "").toUpperCase(),
     );
+  const countCompleted =
+    String(row.estado ?? row.status ?? "").toUpperCase() === "COMPLETED";
 
   async function save() {
     if (!row || !kind) return;
     setBusy(true);
     setMsg(null);
     try {
-      if (isPo) {
-        const nextStatus = status.trim() || String(row.estado ?? "OPEN");
+      if (isLocalDoc) {
+        const nextStatus = status.trim() || String(row.estado ?? "");
         if (
-          ["CANCELED", "CANCELLED", "CANCEL"].includes(nextStatus.toUpperCase()) &&
+          isPo &&
+          ["CANCELED", "CANCELLED", "CANCEL"].includes(
+            nextStatus.toUpperCase(),
+          ) &&
           received
         ) {
+          setMsg("No se puede cancelar una orden ya recibida (regla POS).");
+          return;
+        }
+        if (
+          isCount &&
+          countCompleted &&
+          nextStatus.toUpperCase() !== "COMPLETED"
+        ) {
           setMsg(
-            "No se puede cancelar una orden ya recibida (regla POS).",
+            "No se puede reabrir un recuento COMPLETED (regla POS).",
           );
           return;
         }
@@ -98,10 +126,12 @@ export function DatosBoDrawer(props: {
               comment: note,
               notes: note,
               note,
-              status: nextStatus,
+              status: nextStatus || undefined,
+              reason: row.motivo,
               supplierName: row.proveedor,
               storeName: row.tienda,
               totalAmount: row.total,
+              quantityAdjusted: row.cantidad,
             },
           }),
         });
@@ -141,6 +171,12 @@ export function DatosBoDrawer(props: {
     }
   }
 
+  const statusOptions = isPo
+    ? ["OPEN", "CLOSED", "RECEIVED", "PARTIAL", "CANCELED"]
+    : isCount
+      ? ["IN_PROGRESS", "COMPLETED", "CANCELED"]
+      : [];
+
   return (
     <div className="fixed inset-0 z-50 flex justify-end bg-black/30">
       <button
@@ -155,7 +191,7 @@ export function DatosBoDrawer(props: {
             {labelFor(kind)}
           </h2>
           <p className="mt-1 text-xs text-[var(--muted-foreground)]">
-            {isPo
+            {isLocalDoc
               ? "Edición solo local en Noesis (sin escritura a Loyverse) · id "
               : "Edición vía Loyverse Back Office (r.loyverse.com) · id "}
             {String(row.externalId ?? "—")}
@@ -166,7 +202,7 @@ export function DatosBoDrawer(props: {
             {"numero" in row ? (
               <Field label="Número" value={String(row.numero ?? "—")} />
             ) : null}
-            {!isPo ? (
+            {!isLocalDoc || (!isPo && !isCount) ? (
               <Field label="Estado" value={String(row.estado ?? "—")} />
             ) : null}
             <Field label="Tienda" value={String(row.tienda ?? "—")} />
@@ -204,22 +240,16 @@ export function DatosBoDrawer(props: {
               <Field label="Reloj" value={String(row.abierto ?? "—")} />
             ) : null}
           </div>
-          {isPo ? (
+          {isPo || isCount ? (
             <label className="block text-xs text-[var(--muted-foreground)]">
               Estado (local)
               <select
                 value={status}
                 onChange={(e) => setStatus(e.target.value)}
-                className="mt-1 w-full rounded-md border border-[var(--border)] bg-[var(--background)] px-2 py-1.5 text-sm text-[var(--foreground)]"
+                disabled={isCount && countCompleted}
+                className="mt-1 w-full rounded-md border border-[var(--border)] bg-[var(--background)] px-2 py-1.5 text-sm text-[var(--foreground)] disabled:opacity-60"
               >
-                {[
-                  status,
-                  "OPEN",
-                  "CLOSED",
-                  "RECEIVED",
-                  "PARTIAL",
-                  "CANCELED",
-                ]
+                {[status, ...statusOptions]
                   .filter((v, i, a) => v && a.indexOf(v) === i)
                   .map((s) => (
                     <option key={s} value={s}>
@@ -228,8 +258,11 @@ export function DatosBoDrawer(props: {
                   ))}
               </select>
               <span className="mt-1 block text-[11px]">
-                Cancelar solo si aún no hay recepción. Crear / recibir / cancelar
-                sin recepción — sin escritura a Loyverse.
+                {isPo
+                  ? "Cancelar solo si aún no hay recepción. Sin escritura a Loyverse."
+                  : countCompleted
+                    ? "COMPLETED: solo se puede editar la nota (regla POS)."
+                    : "Sin escritura a Loyverse."}
               </span>
             </label>
           ) : null}
@@ -293,8 +326,7 @@ export function DatosBoDrawer(props: {
                         {variant}
                       </p>
                       <p className="mt-0.5 text-[var(--muted-foreground)]">
-                        Cant. {fmtNum(l.quantity)} · Costo{" "}
-                        {fmtMoney(l.supplyCost)} · Total {fmtMoney(l.amount)}
+                        {lineSummary(kind, l)}
                       </p>
                     </li>
                   );
@@ -310,7 +342,7 @@ export function DatosBoDrawer(props: {
           <Button type="button" disabled={busy} onClick={() => void save()}>
             {busy
               ? "Guardando…"
-              : isPo
+              : isLocalDoc
                 ? "Guardar local"
                 : "Guardar en Loyverse"}
           </Button>

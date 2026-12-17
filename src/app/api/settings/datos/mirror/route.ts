@@ -21,7 +21,11 @@ import {
 } from "@/lib/db/schema";
 import { resolveDataTenantId } from "@/lib/tenancy/data-tenant";
 import { composeVariantName } from "@/modules/sync/loyverse-item-shape";
-import { deleteLocalPurchaseOrder } from "@/modules/sync/loyverse-backoffice-write";
+import {
+  deleteLocalInventoryCount,
+  deleteLocalPurchaseOrder,
+  deleteLocalStockAdjustment,
+} from "@/modules/sync/loyverse-backoffice-write";
 
 function stableId(...parts: string[]): string {
   return createHash("sha256").update(parts.join("|")).digest("hex").slice(0, 32);
@@ -684,9 +688,18 @@ export async function DELETE(req: NextRequest) {
       );
     }
 
-    // Purchase orders: hard-delete local mirror only (no Loyverse write).
-    if (resource === "purchase_orders") {
-      const result = await deleteLocalPurchaseOrder({ tenantId, externalId });
+    // BO docs: hard-delete local mirror only (no Loyverse write).
+    if (
+      resource === "purchase_orders" ||
+      resource === "stock_adjustments" ||
+      resource === "inventory_counts"
+    ) {
+      const result =
+        resource === "purchase_orders"
+          ? await deleteLocalPurchaseOrder({ tenantId, externalId })
+          : resource === "stock_adjustments"
+            ? await deleteLocalStockAdjustment({ tenantId, externalId })
+            : await deleteLocalInventoryCount({ tenantId, externalId });
       if (!result.ok) {
         return NextResponse.json({ error: result.message }, { status: 404 });
       }
