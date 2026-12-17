@@ -605,7 +605,6 @@ function relevantKeys(resource: ResourceId): (keyof DatosFilters)[] {
         "dateTo",
         "shiftStoreName",
         "boReason",
-        "boStatus",
         "minTotal",
         "maxTotal",
       ];
@@ -919,7 +918,8 @@ export function applyDatosFilters(
           return false;
         }
       }
-      if (filters.boStatus) {
+      // Stock adjustments have no status in Loyverse BO.
+      if (filters.boStatus && resource !== "ajustes_stock") {
         const st = textOf(row, ["estado", "status"]).trim();
         if (st !== filters.boStatus) return false;
       }
@@ -1641,7 +1641,6 @@ export function DatosFilterDrawer(props: {
                 options={storeOptions}
               />
               {(resource === "ordenes_compra" ||
-                resource === "ajustes_stock" ||
                 resource === "recuentos") && (
                 <SelectField
                   label="Estado"

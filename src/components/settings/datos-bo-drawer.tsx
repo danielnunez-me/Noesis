@@ -79,6 +79,7 @@ export function DatosBoDrawer(props: {
     kind === "stock_adjustments" ||
     kind === "inventory_counts";
   const isPo = kind === "purchase_orders";
+  const isAdj = kind === "stock_adjustments";
   const isCount = kind === "inventory_counts";
   const received =
     Number(row.recibido ?? row.receivedCurrent ?? 0) > 0 ||
@@ -126,7 +127,8 @@ export function DatosBoDrawer(props: {
               comment: note,
               notes: note,
               note,
-              status: nextStatus || undefined,
+              // Stock adjustments have no status in Loyverse BO.
+              ...(isAdj ? {} : { status: nextStatus || undefined }),
               reason: row.motivo,
               supplierName: row.proveedor,
               storeName: row.tienda,
@@ -202,7 +204,8 @@ export function DatosBoDrawer(props: {
             {"numero" in row ? (
               <Field label="Número" value={String(row.numero ?? "—")} />
             ) : null}
-            {!isLocalDoc || (!isPo && !isCount) ? (
+            {/* Stock adjustments have no status in Loyverse BO. */}
+            {!isAdj && "estado" in row ? (
               <Field label="Estado" value={String(row.estado ?? "—")} />
             ) : null}
             <Field label="Tienda" value={String(row.tienda ?? "—")} />

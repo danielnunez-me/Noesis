@@ -149,7 +149,7 @@ export async function loadBoDatosRows(params: {
         id: r.id,
         externalId: r.externalId,
         numero: r.documentNumber ?? "—",
-        estado: r.status ?? "—",
+        // Stock adjustments have no status in Loyverse BO — omit estado.
         tienda: r.storeName ?? r.storeExternalId ?? "—",
         motivo: r.reason ?? "—",
         cantidad: r.quantityAdjusted,
