@@ -13,7 +13,10 @@ import {
   ArrowUp,
   ArrowUpDown,
   ChevronDown,
+  ChevronLeft,
   ChevronRight,
+  ChevronsLeft,
+  ChevronsRight,
   Columns3,
   ListFilter,
   Search,
@@ -1115,21 +1118,22 @@ export default function DatosSettingsPage() {
         </div>
       </div>
 
-      <div className="mt-3 flex flex-wrap items-center justify-between gap-3 text-sm">
-        <p className="text-[var(--muted-foreground)]">
+      <div className="mt-3 mb-4 flex flex-col gap-2 text-sm sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3">
+        <p className="shrink-0 text-[var(--muted-foreground)]">
           {total === 0
             ? "0 registros"
             : `Mostrando ${rangeStart}–${rangeEnd} de ${total}`}
         </p>
-        <div className="flex flex-wrap items-center gap-2">
-          <label className="flex items-center gap-2 text-xs text-[var(--muted-foreground)]">
-            Por página
+        <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
+          <label className="mr-auto flex items-center gap-1.5 text-xs text-[var(--muted-foreground)] sm:mr-0 sm:gap-2">
+            <span className="max-[380px]:sr-only">Por página</span>
             <select
               value={pageSize}
               onChange={(e) => {
                 setPageSize(Number(e.target.value) as (typeof PAGE_SIZES)[number]);
                 setPage(1);
               }}
+              aria-label="Por página"
               className="h-8 rounded-md border border-[var(--border)] bg-[var(--background)] px-2 text-sm text-[var(--foreground)]"
             >
               {PAGE_SIZES.map((n) => (
@@ -1143,40 +1147,53 @@ export default function DatosSettingsPage() {
             type="button"
             variant="outline"
             size="sm"
+            className="min-w-8 px-2 sm:min-w-0 sm:px-3"
             disabled={safePage <= 1}
+            aria-label="Primera"
             onClick={() => setPage(1)}
           >
-            Primera
+            <ChevronsLeft className="size-4 sm:hidden" aria-hidden />
+            <span className="hidden sm:inline">Primera</span>
           </Button>
           <Button
             type="button"
             variant="outline"
             size="sm"
+            className="min-w-8 px-2 sm:min-w-0 sm:px-3"
             disabled={safePage <= 1}
+            aria-label="Anterior"
             onClick={() => setPage((p) => Math.max(1, p - 1))}
           >
-            Anterior
+            <ChevronLeft className="size-4 sm:hidden" aria-hidden />
+            <span className="hidden sm:inline">Anterior</span>
           </Button>
-          <span className="text-xs text-[var(--muted-foreground)]">
-            Página {safePage} / {pageCount}
+          <span className="min-w-[3.25rem] text-center text-xs text-[var(--muted-foreground)] tabular-nums sm:min-w-0">
+            <span className="hidden sm:inline">Página </span>
+            {safePage} / {pageCount}
           </span>
           <Button
             type="button"
             variant="outline"
             size="sm"
+            className="min-w-8 px-2 sm:min-w-0 sm:px-3"
             disabled={safePage >= pageCount}
+            aria-label="Siguiente"
             onClick={() => setPage((p) => Math.min(pageCount, p + 1))}
           >
-            Siguiente
+            <ChevronRight className="size-4 sm:hidden" aria-hidden />
+            <span className="hidden sm:inline">Siguiente</span>
           </Button>
           <Button
             type="button"
             variant="outline"
             size="sm"
+            className="min-w-8 px-2 sm:min-w-0 sm:px-3"
             disabled={safePage >= pageCount}
+            aria-label="Última"
             onClick={() => setPage(pageCount)}
           >
-            Última
+            <ChevronsRight className="size-4 sm:hidden" aria-hidden />
+            <span className="hidden sm:inline">Última</span>
           </Button>
         </div>
       </div>
