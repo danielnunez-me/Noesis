@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import {
   fieldsForWritable,
+  newLocalExternalId,
   productDraftFromRow,
   simpleDraftFromRow,
   toLoyverseInventoryPayload,
@@ -490,10 +491,29 @@ export function DatosEditDrawer(props: Props) {
   const [categoryOptions, setCategoryOptions] = useState<LookupOption[]>([]);
   const [storeOptions, setStoreOptions] = useState<LookupOption[]>([]);
 
+  const isCreate = Boolean(row.__isNew) || !String(row.externalId ?? "").trim();
+
   useEffect(() => {
     if (!open) return;
     if (isProduct) {
-      setProductDraft(productDraftFromRow(row));
+      const draft = productDraftFromRow(row);
+      if (!draft.variants.length) {
+        draft.variants = [
+          {
+            externalId: "",
+            name: "",
+            sku: "",
+            barcode: "",
+            price: "",
+            cost: "",
+            option1Value: "",
+            option2Value: "",
+            option3Value: "",
+            inventory: [],
+          },
+        ];
+      }
+      setProductDraft(draft);
       setSimpleDraft(null);
     } else {
       setSimpleDraft(simpleDraftFromRow(writable, row));
@@ -619,18 +639,25 @@ export function DatosEditDrawer(props: Props) {
     try {
       if (mode === "local") {
         if (isProduct && productDraft) {
+          const itemExt =
+            productDraft.externalId.trim() || newLocalExternalId("item");
           // Sync sole-default sku/price onto the single variant for inventory FK.
           const variants = productDraft.variants.map((v, i) => {
-            if (soleSimple && i === 0) {
-              return {
-                ...v,
-                sku: productDraft.sku,
-                barcode: productDraft.barcode,
-                price: productDraft.price,
-                cost: productDraft.cost,
-              };
-            }
-            return v;
+            const withSole =
+              soleSimple && i === 0
+                ? {
+                    ...v,
+                    sku: productDraft.sku,
+                    barcode: productDraft.barcode,
+                    price: productDraft.price,
+                    cost: productDraft.cost,
+                  }
+                : v;
+            return {
+              ...withSole,
+              externalId:
+                withSole.externalId.trim() || newLocalExternalId("var"),
+            };
           });
           const inventory = variants.flatMap((v) =>
             v.inventory.map((inv) => ({
@@ -647,7 +674,7 @@ export function DatosEditDrawer(props: Props) {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               resource: "items",
-              externalId: productDraft.externalId,
+              externalId: itemExt,
               patch: {
                 name: productDraft.name,
                 description: productDraft.description,
@@ -667,24 +694,35 @@ export function DatosEditDrawer(props: Props) {
           });
           const data = (await res.json()) as { error?: string };
           if (!res.ok) throw new Error(data.error ?? "No se pudo guardar local");
-          onSaved("Cambios guardados en Postgres (local).");
+          onSaved(
+            isCreate
+              ? "Registro creado en Postgres (local)."
+              : "Cambios guardados en Postgres (local).",
+          );
           onClose();
           return;
         }
 
         if (simpleDraft) {
+          const ext =
+            String(simpleDraft.externalId ?? "").trim() ||
+            newLocalExternalId(writable.slice(0, 8) || "row");
           const res = await fetch("/api/settings/datos/mirror", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({
               resource: writable,
-              externalId: String(simpleDraft.externalId ?? ""),
-              patch: simpleDraft,
+              externalId: ext,
+              patch: { ...simpleDraft, externalId: ext },
             }),
           });
           const data = (await res.json()) as { error?: string };
           if (!res.ok) throw new Error(data.error ?? "No se pudo guardar local");
-          onSaved("Cambios guardados en Postgres (local).");
+          onSaved(
+            isCreate
+              ? "Registro creado en Postgres (local)."
+              : "Cambios guardados en Postgres (local).",
+          );
           onClose();
           return;
         }
@@ -790,7 +828,7 @@ export function DatosEditDrawer(props: Props) {
         <div className="flex items-center justify-between border-b border-[var(--border)] px-4 py-3">
           <div>
             <h2 className="font-[family-name:var(--font-display)] text-lg">
-              Editar {resourceLabel}
+              {isCreate ? `Nuevo · ${resourceLabel}` : `Editar ${resourceLabel}`}
             </h2>
             <p className="text-xs text-[var(--muted-foreground)]">
               Campos editables · Local o Loyverse

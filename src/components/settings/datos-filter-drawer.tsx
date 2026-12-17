@@ -240,8 +240,7 @@ type ResourceId =
   | "ordenes_compra"
   | "ajustes_stock"
   | "recuentos"
-  | "ponche_horas"
-  | "manuales";
+  | "ponche_horas";
 
 function stripHtml(input: string): string {
   return input
@@ -626,8 +625,6 @@ function relevantKeys(resource: ResourceId): (keyof DatosFilters)[] {
         "boEmployeeName",
         "boOpened",
       ];
-    case "manuales":
-      return ["hasName", "hasDescription", "manualCategory"];
     case "modificadores":
     case "tipos_pago":
     case "impuestos":
@@ -857,19 +854,12 @@ export function applyDatosFilters(
     }
 
     // Recibos use totalMoney; Órdenes use total (handled in BO block below).
-    if (resource === "recibos" || resource === "manuales") {
+    if (resource === "recibos") {
       const total = numOf(row.totalMoney ?? row.total);
       const minTotal = numOf(filters.minTotal);
       const maxTotal = numOf(filters.maxTotal);
       if (minTotal != null && (total == null || total < minTotal)) return false;
       if (maxTotal != null && (total == null || total > maxTotal)) return false;
-    }
-
-    if (filters.manualCategory) {
-      if (String(row.category ?? "") !== filters.manualCategory) return false;
-    }
-
-    if (resource === "recibos") {
       if (
         !matchesDateRange(row.receiptDate, filters.dateFrom, filters.dateTo)
       ) {
@@ -1244,8 +1234,7 @@ export function DatosFilterDrawer(props: {
             resource === "tipos_pago" ||
             resource === "impuestos" ||
             resource === "dispositivos_pos" ||
-            resource === "tiendas" ||
-            resource === "manuales") && (
+            resource === "tiendas") && (
             <Section title="Identidad">
               <TriField
                 label="Nombre / título"
@@ -1254,7 +1243,7 @@ export function DatosFilterDrawer(props: {
                 yesLabel="Con nombre"
                 noLabel="Sin nombre"
               />
-              {(resource === "productos" || resource === "manuales") && (
+              {resource === "productos" && (
                 <TriField
                   label="Descripción"
                   value={draft.hasDescription}
@@ -1288,20 +1277,6 @@ export function DatosFilterDrawer(props: {
                   onChange={(v) => set("hasColor", v)}
                   yesLabel="Con color"
                   noLabel="Sin color"
-                />
-              )}
-              {resource === "manuales" && (
-                <SelectField
-                  label="Categoría del registro"
-                  value={draft.manualCategory}
-                  onChange={(v) => set("manualCategory", v)}
-                  options={[
-                    { value: "", label: "Cualquiera" },
-                    { value: "general", label: "General" },
-                    { value: "gastos", label: "Gastos" },
-                    { value: "inventario", label: "Inventario" },
-                    { value: "notas", label: "Notas" },
-                  ]}
                 />
               )}
             </Section>

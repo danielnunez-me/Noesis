@@ -6,7 +6,6 @@ import {
   useMemo,
   useRef,
   useState,
-  type FormEvent,
 } from "react";
 import {
   ArrowDown,
@@ -20,7 +19,6 @@ import {
   Columns3,
   ListFilter,
   Search,
-  X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -50,7 +48,11 @@ import { DatosReceiptDrawer } from "@/components/settings/datos-receipt-drawer";
 import { DatosShiftDrawer } from "@/components/settings/datos-shift-drawer";
 import { SettingsTabStrip } from "@/components/settings/settings-tab-strip";
 import { cn } from "@/lib/utils";
-import { writableForResource } from "@/modules/datos/edit-specs";
+import {
+  canCreateForResource,
+  dataOriginLabel,
+  writableForResource,
+} from "@/modules/datos/edit-specs";
 
 const RESOURCES = [
   { id: "productos", label: "Productos" },
@@ -70,7 +72,6 @@ const RESOURCES = [
   { id: "ajustes_stock", label: "Ajuste de stock" },
   { id: "recuentos", label: "Recuentos de Inventario" },
   { id: "ponche_horas", label: "Ponche / Horas" },
-  { id: "manuales", label: "Manuales" },
 ] as const;
 
 type ResourceId = (typeof RESOURCES)[number]["id"];
@@ -524,7 +525,6 @@ export default function DatosSettingsPage() {
     useState<DatosFilters>(EMPTY_DATOS_FILTERS);
   const [filterOpen, setFilterOpen] = useState(false);
   const [rows, setRows] = useState<ProductRow[]>([]);
-  const [editable, setEditable] = useState(false);
   const [writableResource, setWritableResource] = useState<string | null>(
     null,
   );
@@ -547,15 +547,10 @@ export default function DatosSettingsPage() {
   const [colsOpen, setColsOpen] = useState(false);
 
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [drawerMode, setDrawerMode] = useState<"manual" | "mirror" | "view">(
-    "manual",
-  );
+  const [drawerMode, setDrawerMode] = useState<"mirror" | "view">("mirror");
   const [editingRow, setEditingRow] = useState<Record<string, unknown> | null>(
     null,
   );
-  const [manualTitle, setManualTitle] = useState("");
-  const [manualBody, setManualBody] = useState("");
-  const [manualCategory, setManualCategory] = useState("general");
   const [saving, setSaving] = useState(false);
   const [deleteRow, setDeleteRow] = useState<Record<string, unknown> | null>(
     null,
@@ -607,7 +602,6 @@ export default function DatosSettingsPage() {
     }
     setRows(data.rows ?? []);
     setRowsResource(requested);
-    setEditable(Boolean(data.editable));
     setWritableResource(data.writableResource ?? null);
     setError(null);
     setLoading(false);
@@ -764,11 +758,10 @@ export default function DatosSettingsPage() {
     resource === "recuentos" ||
     resource === "ponche_horas";
   const canEditRow = Boolean(
-    editable ||
-      writableResource ||
-      writableForResource(resource) ||
-      isBoResource,
+    writableResource || writableForResource(resource) || isBoResource,
   );
+  const canCreate = canCreateForResource(resource);
+  const originLabel = dataOriginLabel(resource);
   const canViewRow =
     resource === "turnos" || resource === "recibos" || isBoResource;
 
@@ -825,16 +818,53 @@ export default function DatosSettingsPage() {
     setFilterOpen(false);
   }
 
-  function openCreateManual() {
-    setDrawerMode("manual");
-    setEditingRow({ id: null });
-    setManualTitle("");
-    setManualBody("");
-    setManualCategory("general");
-    setFilterOpen(false);
-    setDrawerOpen(true);
+  function openCreate() {
+    if (!canCreate) return;
     setMessage(null);
     setError(null);
+    setColsOpen(false);
+    setFilterOpen(false);
+    setDrawerMode("mirror");
+    if (isBoResource) {
+      const blank =
+        resource === "ordenes_compra"
+          ? {
+              __isNew: true,
+              numero: "",
+              estado: "OPEN",
+              tienda: "",
+              proveedor: "",
+              nota: "",
+              total: null,
+              lines: [],
+            }
+          : resource === "ajustes_stock"
+            ? {
+                __isNew: true,
+                numero: "",
+                tienda: "",
+                motivo: "",
+                empleado: "",
+                nota: "",
+                total: null,
+                lines: [],
+              }
+            : {
+                __isNew: true,
+                numero: "",
+                estado: "IN_PROGRESS",
+                tienda: "",
+                empleado: "",
+                nota: "",
+                total: null,
+                descuadre: 0,
+                lines: [],
+              };
+      setEditingRow(blank);
+    } else {
+      setEditingRow({ __isNew: true, externalId: "" });
+    }
+    setDrawerOpen(true);
   }
 
   function openEdit(row: Record<string, unknown>) {
@@ -842,15 +872,6 @@ export default function DatosSettingsPage() {
     setError(null);
     setColsOpen(false);
     setFilterOpen(false);
-    if (editable) {
-      setDrawerMode("manual");
-      setEditingRow(row);
-      setManualTitle(String(row.title ?? ""));
-      setManualBody(String(row.body ?? ""));
-      setManualCategory(String(row.category ?? "general"));
-      setDrawerOpen(true);
-      return;
-    }
     if (resource === "turnos" || resource === "recibos") {
       setDrawerMode("view");
       setEditingRow(row);
@@ -882,42 +903,6 @@ export default function DatosSettingsPage() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, [drawerOpen, colsOpen, filterOpen, deleteRow]);
-
-  async function onSaveDrawer(e: FormEvent) {
-    e.preventDefault();
-    if (drawerMode !== "manual") return;
-    setSaving(true);
-    setError(null);
-    setMessage(null);
-
-    const res = await fetch("/api/settings/datos", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        id: editingRow?.id ? String(editingRow.id) : undefined,
-        title: manualTitle,
-        body: manualBody,
-        category: manualCategory,
-      }),
-    });
-    setSaving(false);
-    if (!res.ok) {
-      const data = (await res.json()) as { error?: string };
-      setError(data.error ?? "No se pudo guardar");
-      return;
-    }
-    setMessage("Registro manual guardado.");
-    closeDrawer();
-    await load();
-  }
-
-  async function onDelete(id: string) {
-    if (!confirm("¿Eliminar este registro manual?")) return;
-    await fetch(`/api/settings/datos?id=${encodeURIComponent(id)}`, {
-      method: "DELETE",
-    });
-    await load();
-  }
 
   function openDeleteDialog(row: Record<string, unknown>) {
     setMessage(null);
@@ -1106,8 +1091,13 @@ export default function DatosSettingsPage() {
               </div>
             ) : null}
           </div>
-          {editable ? (
-            <Button type="button" size="sm" className="h-10" onClick={openCreateManual}>
+          {canCreate ? (
+            <Button
+              type="button"
+              size="sm"
+              className="h-10"
+              onClick={openCreate}
+            >
               Nuevo
             </Button>
           ) : null}
@@ -1187,9 +1177,7 @@ export default function DatosSettingsPage() {
                         setExpanded((prev) => ({ ...prev, [key]: !open }))
                       }
                       onEdit={() => openEdit(row)}
-                      onDeleteManual={() => onDelete(String(row.id))}
                       onDeleteMirror={() => openDeleteDialog(row)}
-                      editableManual={editable}
                     />
                   );
                 })}
@@ -1200,11 +1188,16 @@ export default function DatosSettingsPage() {
       </div>
 
       <div className="mt-3 mb-4 flex flex-col gap-2 text-sm sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-3">
-        <p className="shrink-0 text-[var(--muted-foreground)]">
-          {total === 0
-            ? "0 registros"
-            : `Mostrando ${rangeStart}–${rangeEnd} de ${total}`}
-        </p>
+        <div className="shrink-0 space-y-0.5">
+          <p className="text-[var(--muted-foreground)]">
+            {total === 0
+              ? "0 registros"
+              : `Mostrando ${rangeStart}–${rangeEnd} de ${total}`}
+          </p>
+          <p className="text-[11px] text-[var(--muted-foreground)]/80">
+            Origen: {originLabel}
+          </p>
+        </div>
         <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
           <label className="mr-auto flex items-center gap-1.5 text-xs text-[var(--muted-foreground)] sm:mr-0 sm:gap-2">
             <span className="max-[380px]:sr-only">Por página</span>
@@ -1303,78 +1296,6 @@ export default function DatosSettingsPage() {
             : undefined
         }
       />
-
-      {drawerOpen && drawerMode === "manual" ? (
-        <div className="fixed inset-0 z-50 flex justify-end">
-          <button
-            type="button"
-            className="absolute inset-0 bg-black/45"
-            aria-label="Cerrar panel"
-            onClick={closeDrawer}
-          />
-          <aside className="relative z-10 flex h-full w-full max-w-md flex-col border-l border-[var(--border)] bg-[var(--background)] shadow-xl">
-            <div className="flex items-center justify-between border-b border-[var(--border)] px-4 py-3">
-              <h2 className="font-[family-name:var(--font-display)] text-lg">
-                {editingRow?.id ? "Editar registro" : "Nuevo registro"}
-              </h2>
-              <button
-                type="button"
-                className="inline-flex size-8 items-center justify-center rounded-md hover:bg-[var(--muted)]"
-                onClick={closeDrawer}
-                aria-label="Cerrar"
-              >
-                <X className="size-4" aria-hidden />
-              </button>
-            </div>
-            <form
-              onSubmit={(e) => void onSaveDrawer(e)}
-              className="flex min-h-0 flex-1 flex-col"
-            >
-              <div className="min-h-0 flex-1 space-y-4 overflow-y-auto px-4 py-4">
-                <label className="block text-sm">
-                  Título
-                  <input
-                    required
-                    value={manualTitle}
-                    onChange={(e) => setManualTitle(e.target.value)}
-                    className="mt-1 w-full rounded-md border border-[var(--border)] bg-transparent px-3 py-2"
-                  />
-                </label>
-                <label className="block text-sm">
-                  Categoría
-                  <select
-                    value={manualCategory}
-                    onChange={(e) => setManualCategory(e.target.value)}
-                    className="mt-1 w-full rounded-md border border-[var(--border)] bg-[var(--background)] px-3 py-2 text-[var(--foreground)]"
-                  >
-                    <option value="general">General</option>
-                    <option value="gastos">Gastos</option>
-                    <option value="inventario">Inventario</option>
-                    <option value="notas">Notas</option>
-                  </select>
-                </label>
-                <label className="block text-sm">
-                  Detalle
-                  <textarea
-                    value={manualBody}
-                    onChange={(e) => setManualBody(e.target.value)}
-                    rows={4}
-                    className="mt-1 w-full rounded-md border border-[var(--border)] bg-transparent px-3 py-2"
-                  />
-                </label>
-              </div>
-              <div className="flex flex-wrap gap-2 border-t border-[var(--border)] px-4 py-3">
-                <Button type="submit" disabled={saving}>
-                  {saving ? "Guardando…" : "Guardar"}
-                </Button>
-                <Button type="button" variant="outline" onClick={closeDrawer}>
-                  Cancelar
-                </Button>
-              </div>
-            </form>
-          </aside>
-        </div>
-      ) : null}
 
       {drawerOpen &&
       drawerMode === "mirror" &&
@@ -1478,12 +1399,10 @@ function FragmentRow(props: {
   open: boolean;
   canEdit: boolean;
   canView: boolean;
-  editableManual: boolean;
   writableResource: string | null;
   saving: boolean;
   onToggle: () => void;
   onEdit: () => void;
-  onDeleteManual: () => void;
   onDeleteMirror: () => void;
 }) {
   const {
@@ -1493,12 +1412,10 @@ function FragmentRow(props: {
     open,
     canEdit,
     canView,
-    editableManual,
     writableResource,
     saving,
     onToggle,
     onEdit,
-    onDeleteManual,
     onDeleteMirror,
   } = props;
   const variants = Array.isArray(row.variants) ? row.variants : [];
@@ -1594,15 +1511,6 @@ function FragmentRow(props: {
                     onClick={onEdit}
                   >
                     Editar
-                  </button>
-                ) : null}
-                {editableManual ? (
-                  <button
-                    type="button"
-                    className="mr-2 text-xs text-red-700 hover:underline"
-                    onClick={onDeleteManual}
-                  >
-                    Eliminar
                   </button>
                 ) : null}
                 {writableResource ? (

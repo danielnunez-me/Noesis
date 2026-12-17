@@ -86,6 +86,9 @@ export function DatosBoDrawer(props: {
     row.raw && typeof row.raw === "object"
       ? (row.raw as Record<string, unknown>)
       : {};
+  const isCreate =
+    Boolean(row.__isNew) ||
+    (!row.externalId && !raw.id);
   const isLocalDoc =
     kind === "purchase_orders" ||
     kind === "stock_adjustments" ||
@@ -143,7 +146,9 @@ export function DatosBoDrawer(props: {
             kind,
             localOnly: true,
             payload: {
-              id: row.externalId ?? raw.id,
+              ...(row.externalId || raw.id
+                ? { id: row.externalId ?? raw.id }
+                : {}),
               comment: note,
               notes: note,
               note,
@@ -156,6 +161,9 @@ export function DatosBoDrawer(props: {
               quantityAdjusted: row.cantidad,
               merchantName: row.empleado,
               employeeName: row.empleado,
+              numero: row.numero,
+              order: row.numero,
+              code: row.numero,
             },
           }),
         });
@@ -213,7 +221,7 @@ export function DatosBoDrawer(props: {
         <div className="border-b border-[var(--border)] px-4 py-3">
           <div className="flex flex-wrap items-center gap-2">
             <h2 className="font-[family-name:var(--font-display)] text-lg">
-              {labelFor(kind)}
+              {isCreate ? `Nuevo · ${labelFor(kind)}` : labelFor(kind)}
             </h2>
             {descuadreCount > 0 ? (
               <span className="inline-flex items-center rounded border border-rose-600/40 bg-rose-100 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-rose-950 dark:border-rose-500/40 dark:bg-rose-900/50 dark:text-rose-50">
@@ -223,9 +231,11 @@ export function DatosBoDrawer(props: {
           </div>
           <p className="mt-1 text-xs text-[var(--muted-foreground)]">
             {isLocalDoc
-              ? "Edición solo local en Noesis (sin escritura a Loyverse) · id "
+              ? isCreate
+                ? "Creación solo local en Noesis (sin escritura a Loyverse)"
+                : "Edición solo local en Noesis (sin escritura a Loyverse) · id "
               : "Edición vía Loyverse Back Office (r.loyverse.com) · id "}
-            {String(row.externalId ?? "—")}
+            {isCreate && isLocalDoc ? null : String(row.externalId ?? "—")}
           </p>
         </div>
         <div className="flex-1 space-y-4 overflow-y-auto px-4 py-4 text-sm">

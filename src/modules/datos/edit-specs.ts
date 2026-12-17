@@ -75,9 +75,66 @@ export function writableForResource(
     tiendas: null,
     turnos: null,
     recibos: null,
-    manuales: null,
+    ordenes_compra: "purchase_orders",
+    ajustes_stock: "stock_adjustments",
+    recuentos: "inventory_counts",
+    ponche_horas: null,
   };
   return map[resource] ?? null;
+}
+
+/** Modules that support toolbar «Nuevo» (create via drawer). */
+export function canCreateForResource(resource: string): boolean {
+  const w = writableForResource(resource);
+  if (!w) return false;
+  // Timecards/shifts/receipts stay view-only from Datos.
+  return (
+    w === "items" ||
+    w === "categories" ||
+    w === "customers" ||
+    w === "suppliers" ||
+    w === "discounts" ||
+    w === "modifiers" ||
+    w === "taxes" ||
+    w === "pos_devices" ||
+    w === "purchase_orders" ||
+    w === "stock_adjustments" ||
+    w === "inventory_counts"
+  );
+}
+
+/** Discreet table footer: where rows come from. */
+export function dataOriginLabel(
+  resource: string,
+): "Loyverse + Local" | "Solo Local" | "Solo Loyverse" {
+  if (
+    resource === "productos" ||
+    resource === "categorias" ||
+    resource === "clientes" ||
+    resource === "proveedores" ||
+    resource === "descuentos" ||
+    resource === "modificadores" ||
+    resource === "impuestos" ||
+    resource === "dispositivos_pos" ||
+    resource === "ordenes_compra" ||
+    resource === "ajustes_stock" ||
+    resource === "recuentos"
+  ) {
+    return "Loyverse + Local";
+  }
+  return "Solo Loyverse";
+}
+
+export function newLocalExternalId(prefix = "local"): string {
+  return `${prefix}_${cryptoRandomId()}`;
+}
+
+function cryptoRandomId(): string {
+  // Browser + Node: prefer Web Crypto when present.
+  if (typeof globalThis.crypto?.randomUUID === "function") {
+    return globalThis.crypto.randomUUID().replace(/-/g, "").slice(0, 16);
+  }
+  return `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 10)}`;
 }
 
 export function fieldsForWritable(writable: string): EditField[] {
@@ -354,14 +411,14 @@ export function toLoyversePayload(
   switch (writable) {
     case "categories":
       return {
-        id,
+        ...(id ? { id } : {}),
         name: String(draft.name ?? "").trim(),
         color: String(draft.color ?? "").trim() || null,
       };
     case "customers": {
       const points = numOrNull(String(draft.totalPoints ?? ""));
       return {
-        id,
+        ...(id ? { id } : {}),
         name: String(draft.name ?? "").trim(),
         email: String(draft.email ?? "").trim() || null,
         phone_number: String(draft.phoneNumber ?? "").trim() || null,
@@ -379,7 +436,7 @@ export function toLoyversePayload(
     }
     case "suppliers":
       return {
-        id,
+        ...(id ? { id } : {}),
         name: String(draft.name ?? "").trim(),
         contact: String(draft.contact ?? "").trim() || null,
         email: String(draft.email ?? "").trim() || null,
@@ -397,7 +454,7 @@ export function toLoyversePayload(
     case "discounts": {
       const type = String(draft.type || "FIXED_PERCENT");
       const payload: Record<string, unknown> = {
-        id,
+        ...(id ? { id } : {}),
         name: String(draft.name ?? "").trim(),
         type,
         restricted_access: Boolean(draft.restrictedAccess),
@@ -422,22 +479,25 @@ export function toLoyversePayload(
       return payload;
     }
     case "modifiers":
-      return { id, name: String(draft.name ?? "").trim() };
+      return {
+        ...(id ? { id } : {}),
+        name: String(draft.name ?? "").trim(),
+      };
     case "taxes":
       return {
-        id,
+        ...(id ? { id } : {}),
         name: String(draft.name ?? "").trim(),
         type: String(draft.type ?? "").trim() || null,
         rate: numOrNull(String(draft.rate ?? "")),
       };
     case "pos_devices":
       return {
-        id,
+        ...(id ? { id } : {}),
         name: String(draft.name ?? "").trim(),
         store_id: String(draft.storeExternalId ?? "").trim() || null,
       };
     default:
-      return { id };
+      return id ? { id } : {};
   }
 }
 
@@ -452,7 +512,7 @@ export function toLoyverseItemPayload(
           const cost = numOrNull(v.cost);
           const row: Record<string, unknown> = {
             variant_id: v.externalId || undefined,
-            item_id: draft.externalId,
+            ...(draft.externalId ? { item_id: draft.externalId } : {}),
             sku: v.sku.trim() || undefined,
             barcode: v.barcode.trim() || undefined,
             option1_value: v.option1Value.trim() || undefined,
@@ -483,7 +543,7 @@ export function toLoyverseItemPayload(
         ];
 
   return {
-    id: draft.externalId,
+    ...(draft.externalId ? { id: draft.externalId } : {}),
     item_name: draft.name.trim(),
     description: draft.description.trim() || null,
     category_id: draft.categoryExternalId.trim() || null,

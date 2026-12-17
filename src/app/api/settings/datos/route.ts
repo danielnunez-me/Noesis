@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from "next/server";
-import { randomUUID } from "node:crypto";
 import { and, desc, eq, gte, inArray, lte, sql } from "drizzle-orm";
 import {
   getAppSession,
@@ -8,7 +7,6 @@ import {
 import { PERMISSIONS } from "@/modules/rbac/permissions";
 import { getDb } from "@/lib/db/client";
 import {
-  manualEntries,
   mirroredCategories,
   mirroredCustomers,
   mirroredDiscounts,
@@ -58,7 +56,6 @@ const RESOURCES = [
   "ajustes_stock",
   "recuentos",
   "ponche_horas",
-  "manuales",
 ] as const;
 
 type Resource = (typeof RESOURCES)[number];
@@ -1085,111 +1082,8 @@ export async function GET(req: NextRequest) {
     });
   }
 
-  // manuales
-  const rows = await db
-    .select()
-    .from(manualEntries)
-    .where(
-      and(
-        eq(manualEntries.tenantId, tenantId),
-        needle
-          ? sql`(lower(${manualEntries.title}) like ${needle} or lower(coalesce(${manualEntries.body}, '')) like ${needle})`
-          : undefined,
-      ),
-    )
-    .orderBy(desc(manualEntries.updatedAt))
-    .limit(limit);
-  return NextResponse.json({
-    tenantId,
-    resource,
-    editable: true,
-    writableResource: null,
-    rows,
-  });
-}
-
-export async function POST(req: NextRequest) {
-  const session = await getAppSession();
-  if (!session) {
-    return NextResponse.json({ error: "No autenticado" }, { status: 401 });
-  }
-  if (
-    !sessionHasPermission(session, PERMISSIONS.DATA_MANAGE) &&
-    !sessionHasPermission(session, PERMISSIONS.SETTINGS_MANAGE)
-  ) {
-    return NextResponse.json({ error: "Sin permiso" }, { status: 403 });
-  }
-  const tenantId = resolveDataTenantId(session.tenantId);
-  const body = (await req.json().catch(() => null)) as {
-    id?: string;
-    title?: string;
-    body?: string;
-    category?: string;
-  } | null;
-
-  const title = body?.title?.trim();
-  if (!title) {
-    return NextResponse.json({ error: "title requerido" }, { status: 400 });
-  }
-
-  const db = getDb();
-  const now = new Date();
-  if (body?.id) {
-    const existing = await db.query.manualEntries.findFirst({
-      where: eq(manualEntries.id, body.id),
-    });
-    if (!existing || existing.tenantId !== tenantId) {
-      return NextResponse.json({ error: "No encontrado" }, { status: 404 });
-    }
-    await db
-      .update(manualEntries)
-      .set({
-        title,
-        body: body.body?.trim() || null,
-        category: body.category?.trim() || existing.category,
-        updatedAt: now,
-      })
-      .where(eq(manualEntries.id, existing.id));
-    return NextResponse.json({ ok: true, id: existing.id });
-  }
-
-  const id = randomUUID();
-  await db.insert(manualEntries).values({
-    id,
-    tenantId,
-    createdByUserId: session.userId,
-    category: body?.category?.trim() || "general",
-    title,
-    body: body?.body?.trim() || null,
-    createdAt: now,
-    updatedAt: now,
-  });
-  return NextResponse.json({ ok: true, id });
-}
-
-export async function DELETE(req: NextRequest) {
-  const session = await getAppSession();
-  if (!session) {
-    return NextResponse.json({ error: "No autenticado" }, { status: 401 });
-  }
-  if (
-    !sessionHasPermission(session, PERMISSIONS.DATA_MANAGE) &&
-    !sessionHasPermission(session, PERMISSIONS.SETTINGS_MANAGE)
-  ) {
-    return NextResponse.json({ error: "Sin permiso" }, { status: 403 });
-  }
-  const tenantId = resolveDataTenantId(session.tenantId);
-  const id = req.nextUrl.searchParams.get("id");
-  if (!id) {
-    return NextResponse.json({ error: "id requerido" }, { status: 400 });
-  }
-  const db = getDb();
-  const row = await db.query.manualEntries.findFirst({
-    where: eq(manualEntries.id, id),
-  });
-  if (!row || row.tenantId !== tenantId) {
-    return NextResponse.json({ error: "No encontrado" }, { status: 404 });
-  }
-  await db.delete(manualEntries).where(eq(manualEntries.id, id));
-  return NextResponse.json({ ok: true });
+  return NextResponse.json(
+    { error: "resource inválido", resources: RESOURCES },
+    { status: 400 },
+  );
 }
