@@ -1,10 +1,9 @@
 /**
- * Historical Loyverse sync (Shifts + Receipts) → Postgres mirrors.
- *
- * Safe, reusable for current + future tenants (PAT local or tenant/connection ids).
+ * Shifts + Receipts → Postgres mirrors (resumes from watermarks by default).
  *
  *   npm run sync:history
- *   npm run sync:history -- --since 2026-01-01T00:00:00.000Z
+ *   npm run sync:history -- --full
+ *   npm run sync:history -- --since 2026-01-01T00:00:00.000Z --full
  *   npm run sync:history -- --resources shifts
  *   npm run sync:history -- --tenant <id> --connection <id>
  *
@@ -39,7 +38,9 @@ function parseResources(raw: string | undefined): HistoryResource[] | undefined 
 }
 
 async function main() {
-  const since = arg("--since") ?? LOYVERSE_HISTORY_DEFAULT_SINCE;
+  const since = arg("--since");
+  const forceFull = process.argv.includes("--full");
+  const resume = !forceFull && !process.argv.includes("--no-resume");
   const resources = parseResources(arg("--resources"));
   const tenantArg = arg("--tenant");
   const connectionArg = arg("--connection");
@@ -56,7 +57,9 @@ async function main() {
   console.info("[sync:history] start", {
     tenantId,
     connectionId,
-    since,
+    since: since ?? (forceFull ? LOYVERSE_HISTORY_DEFAULT_SINCE : "(resume)"),
+    resume,
+    forceFull,
     resources: resources ?? ["shifts", "receipts"],
     localDefaults:
       tenantId === LOCAL_TENANT_ID && connectionId === LOCAL_CONNECTION_ID,
@@ -65,7 +68,9 @@ async function main() {
   const result = await pullLoyverseHistory({
     tenantId,
     connectionId,
-    since,
+    since: since ?? undefined,
+    resume,
+    forceFull,
     resources,
     onProgress: (p) => {
       console.info(`[sync:history] ${p.phase}`, p.message);

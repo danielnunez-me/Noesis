@@ -677,10 +677,19 @@ export function IntegrationsPanel({
                           </Button>
                           {loy.patConfigured ? (
                             <>
-                              <SyncButton label="Sincronizar mirrors (PAT)" />
+                              <SyncButton
+                                kind="incremental"
+                                label="Sincronizar mirrors (incremental)"
+                              />
                               <SyncButton
                                 kind="historical"
-                                label="Histórico turnos + recibos (desde 2026)"
+                                label="Actualizar turnos + recibos (solo nuevos)"
+                                resources="shifts,receipts"
+                              />
+                              <SyncButton
+                                kind="historical"
+                                forceFull
+                                label="Re-sync completo turnos + recibos"
                                 resources="shifts,receipts"
                               />
                             </>

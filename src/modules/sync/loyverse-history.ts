@@ -1,11 +1,12 @@
 import { createHash, randomUUID } from "node:crypto";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { getDb } from "@/lib/db/client";
 import {
   mirroredReceiptLines,
   mirroredReceipts,
   mirroredShifts,
   posConnections,
+  syncCursors,
   syncRuns,
 } from "@/lib/db/schema";
 import { decryptToken } from "@/lib/crypto/tokens";
@@ -15,8 +16,11 @@ import {
 } from "@/modules/integrations/loyverse";
 import { isLoyversePatConfigured, env } from "@/lib/env";
 
-/** Default historical window start (UTC) for merchant backfills. */
+/** Default historical window start (UTC) for first-time merchant backfills. */
 export const LOYVERSE_HISTORY_DEFAULT_SINCE = "2026-01-01T00:00:00.000Z";
+
+/** Overlap when resuming so edge-of-window updates are not missed. */
+const RESUME_OVERLAP_MS = 5 * 60 * 1000;
 
 export type HistoryResource = "shifts" | "receipts";
 
@@ -25,6 +29,7 @@ export type HistoryProgress = {
   phase: "start" | "page" | "done" | "error";
   page?: number;
   upserted?: number;
+  skipped?: number;
   lines?: number;
   message: string;
 };
@@ -33,10 +38,13 @@ export type HistoryPullResult = {
   ok: boolean;
   message: string;
   since: string;
+  resumed: boolean;
   stats: {
     shifts: number;
+    shiftsSkipped: number;
     shiftPages: number;
     receipts: number;
+    receiptsSkipped: number;
     receiptPages: number;
     receiptLines: number;
   };
@@ -75,6 +83,129 @@ function chunk<T>(arr: T[], size: number): T[][] {
   const out: T[][] = [];
   for (let i = 0; i < arr.length; i += size) out.push(arr.slice(i, i + size));
   return out;
+}
+
+function remoteUpdatedAt(row: Record<string, unknown>): string | null {
+  return asString(row.updated_at) ?? asString(row.created_at);
+}
+
+function existingRawUpdatedAt(raw: unknown): string | null {
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
+  const r = raw as Record<string, unknown>;
+  return asString(r.updated_at) ?? asString(r.created_at);
+}
+
+async function upsertHistoryCursor(params: {
+  tenantId: string;
+  connectionId: string;
+  resource: HistoryResource;
+  watermarkAt: Date | null;
+  cursor?: string | null;
+}) {
+  const db = getDb();
+  const id = stableId("cursor", params.connectionId, params.resource);
+  const existing = await db.query.syncCursors.findFirst({
+    where: and(
+      eq(syncCursors.connectionId, params.connectionId),
+      eq(syncCursors.resource, params.resource),
+    ),
+  });
+  const now = new Date();
+  if (!existing) {
+    await db.insert(syncCursors).values({
+      id,
+      tenantId: params.tenantId,
+      connectionId: params.connectionId,
+      resource: params.resource,
+      cursor: params.cursor ?? undefined,
+      watermarkAt: params.watermarkAt ?? undefined,
+      status: "idle",
+      updatedAt: now,
+    });
+    return;
+  }
+  const nextWatermark =
+    params.watermarkAt &&
+    (!existing.watermarkAt || params.watermarkAt > existing.watermarkAt)
+      ? params.watermarkAt
+      : existing.watermarkAt;
+  await db
+    .update(syncCursors)
+    .set({
+      cursor: params.cursor ?? existing.cursor,
+      watermarkAt: nextWatermark,
+      status: "idle",
+      updatedAt: now,
+    })
+    .where(eq(syncCursors.id, existing.id));
+}
+
+/**
+ * Resolve pull start for shifts/receipts.
+ * Default: resume from sync_cursors watermark (or max mirror date) so
+ * re-runs only fetch new/changed rows. Pass forceFull or an explicit since
+ * with resume=false for a full historical window.
+ */
+export async function resolveHistorySince(params: {
+  tenantId: string;
+  connectionId: string;
+  resource: HistoryResource;
+  since?: string;
+  resume?: boolean;
+  forceFull?: boolean;
+}): Promise<{ since: string; resumed: boolean }> {
+  if (params.forceFull) {
+    return {
+      since: params.since ?? LOYVERSE_HISTORY_DEFAULT_SINCE,
+      resumed: false,
+    };
+  }
+  const resume = params.resume !== false;
+  if (!resume && params.since) {
+    return { since: params.since, resumed: false };
+  }
+
+  const db = getDb();
+  const cursor = await db.query.syncCursors.findFirst({
+    where: and(
+      eq(syncCursors.connectionId, params.connectionId),
+      eq(syncCursors.resource, params.resource),
+    ),
+  });
+  let mirrorMax: Date | null = null;
+  if (params.resource === "shifts") {
+    const [row] = await db
+      .select({ openedAt: mirroredShifts.openedAt })
+      .from(mirroredShifts)
+      .where(eq(mirroredShifts.tenantId, params.tenantId))
+      .orderBy(desc(mirroredShifts.openedAt))
+      .limit(1);
+    mirrorMax = row?.openedAt ?? null;
+  } else {
+    const [row] = await db
+      .select({ receiptDate: mirroredReceipts.receiptDate })
+      .from(mirroredReceipts)
+      .where(eq(mirroredReceipts.tenantId, params.tenantId))
+      .orderBy(desc(mirroredReceipts.receiptDate))
+      .limit(1);
+    mirrorMax = row?.receiptDate ?? null;
+  }
+  // Prefer the later of cursor watermark and mirror max so a stale cursor
+  // never re-pulls history already in Postgres.
+  let watermark = cursor?.watermarkAt ?? null;
+  if (mirrorMax && (!watermark || mirrorMax > watermark)) {
+    watermark = mirrorMax;
+  }
+
+  if (watermark) {
+    const sinceDate = new Date(watermark.getTime() - RESUME_OVERLAP_MS);
+    return { since: sinceDate.toISOString(), resumed: true };
+  }
+
+  return {
+    since: params.since ?? LOYVERSE_HISTORY_DEFAULT_SINCE,
+    resumed: false,
+  };
 }
 
 async function resolveAccessToken(connectionId: string): Promise<string> {
@@ -188,20 +319,23 @@ function mapReceiptRow(
 }
 
 /**
- * Reusable historical sync for Shifts + Receipts (official GET only).
- * Streams cursor pages (limit=250), batch-upserts into Postgres mirrors,
- * pauses between pages, retries on HTTP 429.
+ * Shifts + Receipts sync (official GET only).
+ * By default resumes from sync_cursors / mirror max so re-runs stay fluid
+ * and skip unchanged rows. Use forceFull for a full window from 2026-01-01.
  */
 export async function pullLoyverseHistory(params: {
   tenantId: string;
   connectionId: string;
-  /** ISO start; default 2026-01-01 UTC. */
+  /** ISO start override; ignored when resume finds a watermark (unless forceFull). */
   since?: string;
+  /** Resume from watermark (default true). */
+  resume?: boolean;
+  /** Ignore watermarks and pull from since / default window. */
+  forceFull?: boolean;
   resources?: HistoryResource[];
   maxPages?: number;
   onProgress?: (p: HistoryProgress) => void | Promise<void>;
 }): Promise<HistoryPullResult> {
-  const since = params.since ?? LOYVERSE_HISTORY_DEFAULT_SINCE;
   const resources = params.resources?.length
     ? params.resources
     : (["shifts", "receipts"] as HistoryResource[]);
@@ -210,21 +344,43 @@ export async function pullLoyverseHistory(params: {
     await params.onProgress?.(p);
   };
 
+  const sinceResolved = await Promise.all(
+    resources.map((resource) =>
+      resolveHistorySince({
+        tenantId: params.tenantId,
+        connectionId: params.connectionId,
+        resource,
+        since: params.since,
+        resume: params.resume,
+        forceFull: params.forceFull,
+      }),
+    ),
+  );
+  const sinceByResource = Object.fromEntries(
+    resources.map((r, i) => [r, sinceResolved[i]]),
+  ) as Record<HistoryResource, { since: string; resumed: boolean }>;
+  const anyResumed = sinceResolved.some((s) => s.resumed);
+  const sinceLabel = resources
+    .map((r) => `${r}@${sinceByResource[r].since}`)
+    .join(", ");
+
   const db = getDb();
   const runId = randomUUID();
   await db.insert(syncRuns).values({
     id: runId,
     tenantId: params.tenantId,
     connectionId: params.connectionId,
-    kind: "historical",
+    kind: anyResumed ? "incremental" : "historical",
     status: "running",
     startedAt: new Date(),
   });
 
   const stats = {
     shifts: 0,
+    shiftsSkipped: 0,
     shiftPages: 0,
     receipts: 0,
+    receiptsSkipped: 0,
     receiptPages: 0,
     receiptLines: 0,
   };
@@ -234,14 +390,18 @@ export async function pullLoyverseHistory(params: {
     await emit({
       resource: "all",
       phase: "start",
-      message: `Sincronización histórica desde ${since} · ${resources.join(", ")}`,
+      message: anyResumed
+        ? `Sync incremental (solo nuevos/cambios) · ${sinceLabel}`
+        : `Sincronización histórica · ${sinceLabel}`,
     });
 
     if (resources.includes("shifts")) {
+      const { since } = sinceByResource.shifts;
+      let maxWatermark: Date | null = null;
       await emit({
         resource: "shifts",
         phase: "start",
-        message: "Descargando turnos (GET /shifts)…",
+        message: `Descargando turnos desde ${since}…`,
       });
       const pageResult = await loyverseConnector.forEachPage(
         accessToken,
@@ -256,7 +416,52 @@ export async function pullLoyverseHistory(params: {
             const mapped = rows
               .map((r) => mapShiftRow(params.tenantId, params.connectionId, r))
               .filter(Boolean) as NonNullable<ReturnType<typeof mapShiftRow>>[];
-            for (const batch of chunk(mapped, 100)) {
+
+            const existingRows = mapped.length
+              ? await db
+                  .select({
+                    externalId: mirroredShifts.externalId,
+                    raw: mirroredShifts.raw,
+                  })
+                  .from(mirroredShifts)
+                  .where(
+                    and(
+                      eq(mirroredShifts.tenantId, params.tenantId),
+                      inArray(
+                        mirroredShifts.externalId,
+                        mapped.map((m) => m.externalId),
+                      ),
+                    ),
+                  )
+              : [];
+            const existingByExt = new Map(
+              existingRows.map((e) => [e.externalId, e]),
+            );
+
+            const toWrite: typeof mapped = [];
+            for (const row of mapped) {
+              const remoteAt = remoteUpdatedAt(row.raw);
+              const opened = row.openedAt;
+              if (opened && (!maxWatermark || opened > maxWatermark)) {
+                maxWatermark = opened;
+              }
+              const remoteMs = remoteAt ? asDate(remoteAt) : null;
+              if (remoteMs && (!maxWatermark || remoteMs > maxWatermark)) {
+                maxWatermark = remoteMs;
+              }
+              const existing = existingByExt.get(row.externalId);
+              if (
+                existing &&
+                remoteAt &&
+                existingRawUpdatedAt(existing.raw) === remoteAt
+              ) {
+                stats.shiftsSkipped += 1;
+                continue;
+              }
+              toWrite.push(row);
+            }
+
+            for (const batch of chunk(toWrite, 100)) {
               if (!batch.length) continue;
               await db
                 .insert(mirroredShifts)
@@ -302,31 +507,45 @@ export async function pullLoyverseHistory(params: {
               phase: "page",
               page: meta.page,
               upserted: stats.shifts,
-              message: `Turnos · página ${meta.page} · ${stats.shifts} upserts`,
+              skipped: stats.shiftsSkipped,
+              message: `Turnos · pág ${meta.page} · ${stats.shifts} upserts · ${stats.shiftsSkipped} sin cambios`,
             });
           },
         },
       );
       stats.shiftPages = pageResult.pages;
+      await upsertHistoryCursor({
+        tenantId: params.tenantId,
+        connectionId: params.connectionId,
+        resource: "shifts",
+        watermarkAt: maxWatermark ?? new Date(),
+        cursor: pageResult.nextCursor ?? null,
+      });
       await emit({
         resource: "shifts",
         phase: "done",
         upserted: stats.shifts,
-        message: `Turnos listos: ${stats.shifts} en ${stats.shiftPages} páginas`,
+        skipped: stats.shiftsSkipped,
+        message: `Turnos: ${stats.shifts} upserts · ${stats.shiftsSkipped} omitidos · ${stats.shiftPages} págs`,
       });
     }
 
     if (resources.includes("receipts")) {
+      const { since } = sinceByResource.receipts;
+      let maxWatermark: Date | null = null;
       await emit({
         resource: "receipts",
         phase: "start",
-        message: "Descargando recibos (GET /receipts)…",
+        message: `Descargando recibos desde ${since}…`,
       });
       const pageResult = await loyverseConnector.forEachPage(
         accessToken,
         LOYVERSE_PATHS.receipts,
         "receipts",
-        { created_at_min: since },
+        // Prefer updated_at_min when resuming so edits to older receipts are caught.
+        sinceByResource.receipts.resumed
+          ? { updated_at_min: since }
+          : { created_at_min: since },
         {
           maxPages,
           pageDelayMs: 300,
@@ -340,7 +559,48 @@ export async function pullLoyverseHistory(params: {
               ReturnType<typeof mapReceiptRow>
             >[];
 
-            const receiptValues = mapped.map(
+            const existingRows = mapped.length
+              ? await db
+                  .select({
+                    externalId: mirroredReceipts.externalId,
+                    raw: mirroredReceipts.raw,
+                  })
+                  .from(mirroredReceipts)
+                  .where(
+                    and(
+                      eq(mirroredReceipts.tenantId, params.tenantId),
+                      inArray(
+                        mirroredReceipts.externalId,
+                        mapped.map((m) => m.externalId),
+                      ),
+                    ),
+                  )
+              : [];
+            const existingByExt = new Map(
+              existingRows.map((e) => [e.externalId, e]),
+            );
+
+            const toWrite: typeof mapped = [];
+            for (const row of mapped) {
+              const remoteAt = remoteUpdatedAt(row.raw);
+              const stamped =
+                (remoteAt ? asDate(remoteAt) : null) ?? row.receiptDate ?? null;
+              if (stamped && (!maxWatermark || stamped > maxWatermark)) {
+                maxWatermark = stamped;
+              }
+              const existing = existingByExt.get(row.externalId);
+              if (
+                existing &&
+                remoteAt &&
+                existingRawUpdatedAt(existing.raw) === remoteAt
+              ) {
+                stats.receiptsSkipped += 1;
+                continue;
+              }
+              toWrite.push(row);
+            }
+
+            const receiptValues = toWrite.map(
               // eslint-disable-next-line @typescript-eslint/no-unused-vars
               ({ _lineItems, ...rest }) => rest,
             );
@@ -387,7 +647,7 @@ export async function pullLoyverseHistory(params: {
               stats.receipts += batch.length;
             }
 
-            const receiptIds = mapped.map((m) => m.id);
+            const receiptIds = toWrite.map((m) => m.id);
             if (receiptIds.length) {
               await db
                 .delete(mirroredReceiptLines)
@@ -409,7 +669,7 @@ export async function pullLoyverseHistory(params: {
                 price: string | null;
                 raw: Record<string, unknown>;
               }> = [];
-              for (const m of mapped) {
+              for (const m of toWrite) {
                 for (const [idx, line] of m._lineItems.entries()) {
                   lineValues.push({
                     id: stableId(
@@ -449,23 +709,38 @@ export async function pullLoyverseHistory(params: {
               phase: "page",
               page: meta.page,
               upserted: stats.receipts,
+              skipped: stats.receiptsSkipped,
               lines: stats.receiptLines,
-              message: `Recibos · página ${meta.page} · ${stats.receipts} upserts · ${stats.receiptLines} líneas`,
+              message: `Recibos · pág ${meta.page} · ${stats.receipts} upserts · ${stats.receiptsSkipped} sin cambios · ${stats.receiptLines} líneas`,
             });
           },
         },
       );
       stats.receiptPages = pageResult.pages;
+      await upsertHistoryCursor({
+        tenantId: params.tenantId,
+        connectionId: params.connectionId,
+        resource: "receipts",
+        watermarkAt: maxWatermark ?? new Date(),
+        cursor: pageResult.nextCursor ?? null,
+      });
       await emit({
         resource: "receipts",
         phase: "done",
         upserted: stats.receipts,
+        skipped: stats.receiptsSkipped,
         lines: stats.receiptLines,
-        message: `Recibos listos: ${stats.receipts} en ${stats.receiptPages} páginas (${stats.receiptLines} líneas)`,
+        message: `Recibos: ${stats.receipts} upserts · ${stats.receiptsSkipped} omitidos · ${stats.receiptPages} págs`,
       });
     }
 
-    const message = `Histórico OK desde ${since}: turnos ${stats.shifts}, recibos ${stats.receipts}, líneas ${stats.receiptLines}`;
+    const since =
+      sinceByResource.receipts?.since ??
+      sinceByResource.shifts?.since ??
+      LOYVERSE_HISTORY_DEFAULT_SINCE;
+    const message = anyResumed
+      ? `Incremental OK: turnos ${stats.shifts} (+${stats.shiftsSkipped} omitidos), recibos ${stats.receipts} (+${stats.receiptsSkipped} omitidos), líneas ${stats.receiptLines}`
+      : `Histórico OK desde ${since}: turnos ${stats.shifts}, recibos ${stats.receipts}, líneas ${stats.receiptLines}`;
     await db
       .update(syncRuns)
       .set({
@@ -477,8 +752,12 @@ export async function pullLoyverseHistory(params: {
       .where(eq(syncRuns.id, runId));
 
     await emit({ resource: "all", phase: "done", message });
-    return { ok: true, message, since, stats };
+    return { ok: true, message, since, resumed: anyResumed, stats };
   } catch (err) {
+    const since =
+      sinceByResource.receipts?.since ??
+      sinceByResource.shifts?.since ??
+      LOYVERSE_HISTORY_DEFAULT_SINCE;
     const message = err instanceof Error ? err.message : "error histórico";
     await db
       .update(syncRuns)
@@ -490,6 +769,6 @@ export async function pullLoyverseHistory(params: {
       })
       .where(eq(syncRuns.id, runId));
     await emit({ resource: "all", phase: "error", message });
-    return { ok: false, message, since, stats };
+    return { ok: false, message, since, resumed: anyResumed, stats };
   }
 }

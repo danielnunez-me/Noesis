@@ -928,13 +928,17 @@ export async function pullLoyverseIntoMirrors(params: {
       });
     }
 
-    // --- shifts ---
+    // --- shifts (always resume from watermark when present — avoid re-pull) ---
     {
-      const updatedAtMin = await resourceWatermark(
-        params.connectionId,
-        "shifts",
-        kind,
-      );
+      const cursorRow = await db.query.syncCursors.findFirst({
+        where: and(
+          eq(syncCursors.connectionId, params.connectionId),
+          eq(syncCursors.resource, "shifts"),
+        ),
+      });
+      const updatedAtMin =
+        cursorRow?.watermarkAt?.toISOString() ??
+        (await resourceWatermark(params.connectionId, "shifts", kind));
       const { rows: rows, nextCursor: cursor } = await loyverseConnector.listAllPages(
         accessToken,
         LOYVERSE_PATHS.shifts,
@@ -946,7 +950,7 @@ export async function pullLoyverseIntoMirrors(params: {
                 Date.now() - 30 * 24 * 60 * 60 * 1000,
               ).toISOString(),
             },
-        { maxPages: 8 },
+        { maxPages: updatedAtMin ? 40 : 8 },
       );
       for (const row of rows) {
         const ext = asString(row.id);
@@ -1211,7 +1215,7 @@ export async function pullLoyverseIntoMirrors(params: {
       });
     }
 
-    // --- receipts ---
+    // --- receipts (always resume from watermark when present) ---
     {
       const receiptCursorRow = await db.query.syncCursors.findFirst({
         where: and(
@@ -1219,10 +1223,9 @@ export async function pullLoyverseIntoMirrors(params: {
           eq(syncCursors.resource, "receipts"),
         ),
       });
-      const updatedAtMin =
-        kind === "incremental" && receiptCursorRow?.watermarkAt
-          ? receiptCursorRow.watermarkAt.toISOString()
-          : undefined;
+      const updatedAtMin = receiptCursorRow?.watermarkAt
+        ? receiptCursorRow.watermarkAt.toISOString()
+        : undefined;
       let maxReceiptUpdated: Date | null =
         receiptCursorRow?.watermarkAt ?? null;
       const receiptQuery: Record<string, string | undefined> = updatedAtMin
@@ -1238,7 +1241,7 @@ export async function pullLoyverseIntoMirrors(params: {
         LOYVERSE_PATHS.receipts,
         "receipts",
         receiptQuery,
-        { maxPages: 40 },
+        { maxPages: updatedAtMin ? 80 : 40 },
       );
       for (const receipt of receiptRows) {
         const ext =
@@ -1301,6 +1304,20 @@ export async function pullLoyverseIntoMirrors(params: {
             eq(mirroredReceipts.externalId, ext),
           ),
         });
+        const remoteStamp =
+          asString(receipt.updated_at) ?? asString(receipt.created_at);
+        const existingStamp =
+          existing?.raw &&
+          typeof existing.raw === "object" &&
+          !Array.isArray(existing.raw)
+            ? asString(
+                (existing.raw as Record<string, unknown>).updated_at,
+              ) ??
+              asString((existing.raw as Record<string, unknown>).created_at)
+            : null;
+        if (existing && remoteStamp && existingStamp === remoteStamp) {
+          continue;
+        }
         if (!existing) {
           await db
             .insert(mirroredReceipts)

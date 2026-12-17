@@ -49,8 +49,13 @@ export async function POST(req: NextRequest) {
   const url = new URL(req.url);
   const mode = url.searchParams.get("mode") ?? "inline";
   const kind = parseKind(url.searchParams.get("kind"));
-  const since =
-    url.searchParams.get("since") ?? LOYVERSE_HISTORY_DEFAULT_SINCE;
+  const sinceParam = url.searchParams.get("since");
+  const forceFull =
+    url.searchParams.get("force") === "1" ||
+    url.searchParams.get("full") === "1";
+  // Default resume=true for historical so re-clicks stay fluid.
+  const resume =
+    url.searchParams.get("resume") === "0" || forceFull ? false : true;
   const resources = parseResources(url.searchParams.get("resources"));
 
   try {
@@ -65,8 +70,10 @@ export async function POST(req: NextRequest) {
           {
             tenantId,
             connectionId,
-            since: kind === "historical" ? since : undefined,
+            since: kind === "historical" ? sinceParam ?? undefined : undefined,
             resources: kind === "historical" ? resources : undefined,
+            resume: kind === "historical" ? resume : undefined,
+            forceFull: kind === "historical" ? forceFull : undefined,
           },
           { jobId: `loyverse-${kind}-${connectionId}-${Date.now()}` },
         );
@@ -77,7 +84,8 @@ export async function POST(req: NextRequest) {
           tenantId,
           connectionId,
           kind,
-          since: kind === "historical" ? since : undefined,
+          resume: kind === "historical" ? resume : undefined,
+          forceFull: kind === "historical" ? forceFull : undefined,
           message: "Job encolado en BullMQ loyverse-sync (worker).",
         });
       } catch (err) {
@@ -86,7 +94,9 @@ export async function POST(req: NextRequest) {
           const result = await pullLoyverseHistory({
             tenantId,
             connectionId,
-            since,
+            since: sinceParam ?? undefined,
+            resume,
+            forceFull,
             resources,
           });
           return NextResponse.json({
@@ -97,6 +107,7 @@ export async function POST(req: NextRequest) {
             connectionId,
             kind,
             since: result.since,
+            resumed: result.resumed,
             stats: result.stats,
             message: result.message,
           });
@@ -122,7 +133,9 @@ export async function POST(req: NextRequest) {
       const result = await pullLoyverseHistory({
         tenantId,
         connectionId,
-        since,
+        since: sinceParam ?? undefined,
+        resume,
+        forceFull,
         resources,
       });
       return NextResponse.json({
@@ -132,6 +145,7 @@ export async function POST(req: NextRequest) {
         connectionId,
         kind,
         since: result.since,
+        resumed: result.resumed,
         stats: result.stats,
         message: result.message,
       });
@@ -161,7 +175,9 @@ export async function GET() {
   return NextResponse.json({
     ok: true,
     usage:
-      "POST /api/integrations/loyverse/sync?mode=inline|queue&kind=backfill|incremental|historical&since=ISO&resources=shifts,receipts",
+      "POST /api/integrations/loyverse/sync?mode=inline|queue&kind=backfill|incremental|historical&since=ISO&resources=shifts,receipts&resume=1|0&force=1",
     historicalDefaultSince: LOYVERSE_HISTORY_DEFAULT_SINCE,
+    notes:
+      "historical resumes from sync_cursors by default (resume=1). Pass force=1 for full window from 2026-01-01.",
   });
 }

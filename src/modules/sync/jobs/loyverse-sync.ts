@@ -27,6 +27,8 @@ export async function processLoyverseSyncJob(
         tenantId,
         connectionId,
         since: job.data.since,
+        resume: job.data.resume,
+        forceFull: job.data.forceFull,
         resources: job.data.resources,
         onProgress: (p) => {
           console.info(`[sync:historical] ${p.phase}`, p.message);

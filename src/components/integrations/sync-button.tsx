@@ -11,14 +11,17 @@ export function SyncButton({
   kind = "backfill",
   since,
   resources,
+  forceFull = false,
 }: {
   className?: string;
   label?: string;
   kind?: SyncKind;
-  /** ISO start for historical (default server-side 2026-01-01). */
+  /** ISO start for historical (default server-side 2026-01-01 when forceFull). */
   since?: string;
   /** Comma list: shifts,receipts or BO resources */
   resources?: string;
+  /** When true, historical ignores watermarks and re-pulls full window. */
+  forceFull?: boolean;
 }) {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
@@ -59,6 +62,8 @@ export function SyncButton({
       if (kind === "historical") {
         if (since) qs.set("since", since);
         if (resources) qs.set("resources", resources);
+        if (forceFull) qs.set("force", "1");
+        else qs.set("resume", "1");
       }
       const res = await fetch(
         `/api/integrations/loyverse/sync?${qs.toString()}`,

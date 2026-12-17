@@ -17,10 +17,14 @@ export type SyncJobData = {
   cursor?: string;
   webhookType?: string;
   payload?: unknown;
-  /** ISO since for kind=historical (default 2026-01-01). */
+  /** ISO since for kind=historical (default 2026-01-01 when forceFull). */
   since?: string;
   /** Subset for historical: shifts, receipts. */
   resources?: Array<"shifts" | "receipts">;
+  /** Resume from watermark (default true for historical). */
+  resume?: boolean;
+  /** Ignore watermarks; full historical window. */
+  forceFull?: boolean;
 };
 
 let _syncQueue: Queue<SyncJobData, unknown, SyncJobName> | null = null;
