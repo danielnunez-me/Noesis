@@ -135,6 +135,33 @@ function linesFromDetailJson(json: unknown): Record<string, unknown>[] {
 }
 
 /**
+ * getStockAdjustmentDetail → { result, adjustData, items }
+ * Header fields (merchantName, comment, reason, store…) live under adjustData.
+ */
+function mergeStockAdjustmentDetail(listRow: BoJson, json: unknown): BoJson {
+  const body = asRecord(json);
+  if (!body) return listRow;
+  const adjustData = asRecord(body.adjustData) ?? asRecord(body.orderData) ?? {};
+  const items = asArray(body.items)
+    .map((x) => asRecord(x))
+    .filter((x): x is BoJson => Boolean(x));
+  const lines = items.length ? items : linesFromDetailJson(json);
+  return {
+    ...listRow,
+    ...adjustData,
+    // Prefer detail header fields for employee/note.
+    merchantName:
+      asString(adjustData.merchantName) ?? asString(listRow.merchantName),
+    comment:
+      asString(adjustData.comment) ??
+      asString(adjustData.notes) ??
+      asString(listRow.comment),
+    items: lines.length ? lines : listRow.items,
+    lines: lines.length ? lines : listRow.lines,
+  };
+}
+
+/**
  * getPurchaseOrderDetail → { result, supplier, orderData, items, landedCosts }
  * orderData often zeros amount / amountLandedCost while list + landedCosts hold
  * the real cent integers — prefer non-zero list/sum over zeroed orderData.
@@ -496,9 +523,15 @@ async function loadExistingByExternalId(params: {
               sample.costRaw ?? sample.amountRaw,
             )
           : false;
+        const body = asRecord(r.raw);
+        // Re-enrich when detail header fields (merchantName/comment) never landed.
+        const hasHeader =
+          Boolean(asString(body?.merchantName)) ||
+          Boolean(asString(body?.comment)) ||
+          Boolean(asString(body?.employeeName));
         map.set(r.externalId, {
           raw: r.raw,
-          hasLines: Boolean(sample) && scaled,
+          hasLines: Boolean(sample) && scaled && hasHeader,
         });
       }
     } else if (params.resource === "inventory_counts") {
@@ -905,8 +938,7 @@ export async function pullLoyverseBackoffice(params: {
         if (enrich) {
           try {
             const d = await getStockAdjustmentDetail(ext);
-            const lines = linesFromDetailJson(d.json);
-            if (lines.length) detail = { ...detail, lines, items: lines };
+            detail = mergeStockAdjustmentDetail(row, d.json);
           } catch {
             /* keep list */
           }
@@ -918,10 +950,16 @@ export async function pullLoyverseBackoffice(params: {
           tenantId: params.tenantId,
           connectionId: params.connectionId,
           externalId: ext,
-          documentNumber: asString(detail.number) ?? asString(detail.code),
+          documentNumber:
+            asString(detail.order) ??
+            asString(detail.number) ??
+            asString(detail.code),
           status: asString(detail.status) ?? asString(detail.state),
           ...store,
-          note: asString(detail.comment) ?? asString(detail.notes),
+          note:
+            asString(detail.comment) ??
+            asString(detail.notes) ??
+            asString(detail.note),
           documentDate:
             asDate(detail.date) ??
             asDate(detail.createdAt) ??
@@ -930,8 +968,10 @@ export async function pullLoyverseBackoffice(params: {
           quantityAdjusted: boQtyStr(detail.quantityAdjusted),
           employeeExternalId:
             pickExternalId(detail, "employeeId", "merchantId") ??
-            (emp ? pickExternalId(emp, "id") : null),
+            (emp ? pickExternalId(emp, "id") : null) ??
+            (detail.merchantId != null ? String(detail.merchantId) : null),
           employeeName:
+            asString(detail.merchantName) ??
             asString(detail.employeeName) ??
             (emp ? asString(emp.name) : null),
           ...(() => {
