@@ -12,7 +12,7 @@
 import "dotenv/config";
 import { isLoyverseBackofficeConfigured } from "../src/lib/env";
 import {
-  ensureLocalPatConnection,
+  ensureLocalBackofficeConnection,
   LOCAL_CONNECTION_ID,
   LOCAL_TENANT_ID,
 } from "../src/modules/sync/ensure-local-connection";
@@ -66,7 +66,7 @@ async function main() {
   let connectionId = connectionArg;
 
   if (!tenantId || !connectionId) {
-    const local = await ensureLocalPatConnection();
+    const local = await ensureLocalBackofficeConnection();
     tenantId = tenantId ?? local.tenantId;
     connectionId = connectionId ?? local.connectionId;
   }
@@ -91,7 +91,7 @@ async function main() {
   });
 
   console.info("[sync:backoffice] done", JSON.stringify(result, null, 2));
-  if (!result.ok) process.exit(1);
+  process.exit(result.ok ? 0 : 1);
 }
 
 main().catch((err) => {

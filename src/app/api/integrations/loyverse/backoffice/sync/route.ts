@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isLoyverseBackofficeConfigured } from "@/lib/env";
-import { ensureLocalPatConnection } from "@/modules/sync/ensure-local-connection";
+import { ensureLocalBackofficeConnection } from "@/modules/sync/ensure-local-connection";
 import {
   pullLoyverseBackoffice,
   type BoSyncResource,
@@ -47,7 +47,7 @@ export async function POST(req: NextRequest) {
   const enrichDetails = url.searchParams.get("enrich") !== "0";
 
   try {
-    const { tenantId, connectionId } = await ensureLocalPatConnection();
+    const { tenantId, connectionId } = await ensureLocalBackofficeConnection();
     const result = await pullLoyverseBackoffice({
       tenantId,
       connectionId,

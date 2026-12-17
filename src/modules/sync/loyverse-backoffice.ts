@@ -76,6 +76,9 @@ function storeFields(row: BoJson) {
     storeName:
       asString(row.outletName) ??
       asString(row.storeName) ??
+      // Some BO list payloads put the store name in a bare string field.
+      asString(row.store) ??
+      asString(row.outlet) ??
       (outlet ? asString(outlet.name) : null),
   };
 }
@@ -202,6 +205,8 @@ export async function pullLoyverseBackoffice(params: {
           ...store,
           note: asString(detail.notes) ?? asString(detail.note),
           documentDate:
+            asDate(detail.poDate) ??
+            asDate(detail.poDateTS) ??
             asDate(detail.orderDate) ??
             asDate(detail.date) ??
             asDate(detail.createdAt) ??
@@ -211,11 +216,16 @@ export async function pullLoyverseBackoffice(params: {
             (supplier ? pickExternalId(supplier, "id") : null),
           supplierName:
             asString(detail.supplierName) ??
+            asString(detail.supplier) ??
             (supplier ? asString(supplier.name) : null),
-          expectedAt: asDate(detail.expectedDate) ?? asDate(detail.expectedOn),
+          expectedAt:
+            asDate(detail.expectedDate) ??
+            asDate(detail.expectedDateTS) ??
+            asDate(detail.expectedOn),
           totalAmount:
             numStr(detail.total) ??
             numStr(detail.totalAmount) ??
+            numStr(detail.amount) ??
             numStr(detail.sum),
           lines: lineArray(detail),
           raw: detail,

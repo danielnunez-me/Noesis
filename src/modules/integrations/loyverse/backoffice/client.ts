@@ -167,31 +167,76 @@ export async function getInventoryCountDetail(id: string | number) {
   return boPost(LOYVERSE_BO_PATHS.inventoryCountDetail, { id });
 }
 
-function defaultTimecardPeriod(days = 90) {
+let cachedBoTzName: string | null = null;
+
+async function resolveBoTzName(): Promise<string> {
+  if (cachedBoTzName) return cachedBoTzName;
+  try {
+    const { json } = await boPost("/data/ownercab/getAccountInfo", {});
+    const tz = asString(asRecord(json)?.timeZoneName);
+    if (tz) {
+      cachedBoTzName = tz;
+      return tz;
+    }
+  } catch {
+    /* fall through */
+  }
+  cachedBoTzName = "America/Caracas";
+  return cachedBoTzName;
+}
+
+/**
+ * Loyverse gettimecards / gettimecardsreport expect epoch-millis dates.
+ * YMD strings return a generic 500 from ownercab.
+ */
+async function defaultTimecardPeriod(days = 90) {
   const end = new Date();
   const start = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
-  const ymd = (d: Date) => d.toISOString().slice(0, 10);
   return {
-    startDate: ymd(start),
-    endDate: ymd(end),
+    startDate: start.getTime(),
+    endDate: end.getTime(),
     customPeriod: true,
-    predefinedPeriod: { periodName: null as string | null, period: null as string | null },
-    tzName: "America/Caracas",
+    predefinedPeriod: {
+      periodName: null as string | null,
+      period: null as string | null,
+    },
+    tzName: await resolveBoTzName(),
     startWeek: 0,
   };
 }
 
+function parseTimecardInstant(raw: string | number | undefined, fallbackMs: number): number {
+  if (typeof raw === "number" && Number.isFinite(raw)) {
+    return raw > 1e12 ? raw : raw > 1e9 ? raw : raw * 1000;
+  }
+  if (typeof raw === "string" && raw.trim()) {
+    const asNum = Number(raw);
+    if (Number.isFinite(asNum) && /^\d+(\.\d+)?$/.test(raw.trim())) {
+      return asNum > 1e12 ? asNum : asNum > 1e9 ? asNum : asNum * 1000;
+    }
+    const parsed = Date.parse(raw);
+    if (!Number.isNaN(parsed)) return parsed;
+  }
+  return fallbackMs;
+}
+
 export async function listTimecards(params?: {
-  startDate?: string;
-  endDate?: string;
+  startDate?: string | number;
+  endDate?: string | number;
+  merchantsIds?: Array<string | number> | null;
+  outletsIds?: Array<string | number> | null;
 }): Promise<BoListResult> {
-  const period = defaultTimecardPeriod();
-  if (params?.startDate) period.startDate = params.startDate;
-  if (params?.endDate) period.endDate = params.endDate;
+  const period = await defaultTimecardPeriod();
+  if (params?.startDate != null) {
+    period.startDate = parseTimecardInstant(params.startDate, period.startDate);
+  }
+  if (params?.endDate != null) {
+    period.endDate = parseTimecardInstant(params.endDate, period.endDate);
+  }
   return paginateList(LOYVERSE_BO_PATHS.timecardsList, {
     ...period,
-    merchantsIds: null,
-    outletsIds: null,
+    merchantsIds: params?.merchantsIds ?? null,
+    outletsIds: params?.outletsIds ?? null,
   });
 }
 
@@ -200,16 +245,22 @@ export async function getTimecardById(id: string | number) {
 }
 
 export async function listTimeclockReport(params?: {
-  startDate?: string;
-  endDate?: string;
+  startDate?: string | number;
+  endDate?: string | number;
+  merchantsIds?: Array<string | number> | null;
+  outletsIds?: Array<string | number> | null;
 }): Promise<BoListResult> {
-  const period = defaultTimecardPeriod();
-  if (params?.startDate) period.startDate = params.startDate;
-  if (params?.endDate) period.endDate = params.endDate;
+  const period = await defaultTimecardPeriod();
+  if (params?.startDate != null) {
+    period.startDate = parseTimecardInstant(params.startDate, period.startDate);
+  }
+  if (params?.endDate != null) {
+    period.endDate = parseTimecardInstant(params.endDate, period.endDate);
+  }
   return paginateList(LOYVERSE_BO_PATHS.timeclockReport, {
     ...period,
-    merchantsIds: null,
-    outletsIds: null,
+    merchantsIds: params?.merchantsIds ?? null,
+    outletsIds: params?.outletsIds ?? null,
   });
 }
 

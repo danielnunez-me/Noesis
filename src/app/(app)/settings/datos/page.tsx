@@ -542,22 +542,25 @@ export default function DatosSettingsPage() {
       limit: "20000",
     });
     if (filters.showDeleted) params.set("includeDeleted", "1");
-    // Server-side date window for large historical / BO tables (default = last month).
-    // If filters have not been hydrated yet on tab switch, still scope the fetch.
-    if (
-      requested === "turnos" ||
-      requested === "recibos" ||
-      requested === "ordenes_compra" ||
-      requested === "ajustes_stock" ||
-      requested === "recuentos" ||
-      requested === "ponche_horas"
-    ) {
+    // Server-side date window:
+    // - turnos/recibos default to last month (large historical mirrors).
+    // - BO tabs only filter when the user sets dates (live BO history often
+    //   spans many months; a forced last-month window looks empty).
+    if (requested === "turnos" || requested === "recibos") {
       const range =
         filters.dateFrom || filters.dateTo
           ? { dateFrom: filters.dateFrom, dateTo: filters.dateTo }
           : lastMonthDateRange();
       if (range.dateFrom) params.set("dateFrom", range.dateFrom);
       if (range.dateTo) params.set("dateTo", range.dateTo);
+    } else if (
+      requested === "ordenes_compra" ||
+      requested === "ajustes_stock" ||
+      requested === "recuentos" ||
+      requested === "ponche_horas"
+    ) {
+      if (filters.dateFrom) params.set("dateFrom", filters.dateFrom);
+      if (filters.dateTo) params.set("dateTo", filters.dateTo);
     }
     const res = await fetch(`/api/settings/datos?${params}`);
     const data = (await res.json()) as {

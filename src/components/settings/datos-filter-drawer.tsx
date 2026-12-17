@@ -147,18 +147,13 @@ export function lastMonthDateRange(now: Date = new Date()): {
 /**
  * Defaults for first view / Limpiar. Turnos + Recibos keep a fixed last-month
  * date window so huge historical mirrors are not loaded by default.
+ * Back Office tabs start without a date window — BO history often spans many
+ * months and a forced last-month filter looks empty after a fresh sync.
  */
 export function defaultDatosFiltersForResource(
   resource: ResourceId,
 ): DatosFilters {
-  if (
-    resource === "turnos" ||
-    resource === "recibos" ||
-    resource === "ordenes_compra" ||
-    resource === "ajustes_stock" ||
-    resource === "recuentos" ||
-    resource === "ponche_horas"
-  ) {
+  if (resource === "turnos" || resource === "recibos") {
     const { dateFrom, dateTo } = lastMonthDateRange();
     return { ...EMPTY_DATOS_FILTERS, dateFrom, dateTo };
   }

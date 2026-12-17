@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { isLoyverseBackofficeConfigured } from "@/lib/env";
-import { ensureLocalPatConnection } from "@/modules/sync/ensure-local-connection";
+import { ensureLocalBackofficeConnection } from "@/modules/sync/ensure-local-connection";
 import { writeLoyverseBackoffice } from "@/modules/sync/loyverse-backoffice-write";
 import type { BoResourceKind } from "@/modules/integrations/loyverse/backoffice";
 
@@ -34,7 +34,7 @@ export async function POST(req: NextRequest) {
         { status: 400 },
       );
     }
-    const { tenantId, connectionId } = await ensureLocalPatConnection();
+    const { tenantId, connectionId } = await ensureLocalBackofficeConnection();
     const result = await writeLoyverseBackoffice({
       tenantId,
       connectionId,
