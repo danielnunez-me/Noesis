@@ -7,6 +7,7 @@ import {
   mirroredBoTimecards,
 } from "@/lib/db/schema";
 import {
+  countDescuadreLines,
   normalizeAdjLine,
   normalizeCountLine,
   sumNormalizedLineAmounts,
@@ -186,28 +187,31 @@ export async function loadBoDatosRows(params: {
       .orderBy(desc(mirroredBoInventoryCounts.documentDate))
       .limit(limit);
     return {
-      rows: rows.map((r) => ({
-        id: r.id,
-        externalId: r.externalId,
-        numero: r.documentNumber ?? "—",
-        estado: r.status ?? "—",
-        tipo: r.countType ?? "—",
-        tienda: r.storeName ?? r.storeExternalId ?? "—",
-        empleado: r.employeeName ?? r.employeeExternalId ?? "—",
-        fecha: r.documentDate,
-        reconciliado: r.reconciledAt,
-        total: (() => {
-          if (r.totalAmount != null) return r.totalAmount;
-          const lines = ensureCountLines(r.lines);
-          const sum = sumNormalizedLineAmounts(lines);
-          return sum == null ? null : String(sum);
-        })(),
-        nota: r.note ?? "—",
-        lineCount: Array.isArray(r.lines) ? r.lines.length : 0,
-        lines: ensureCountLines(r.lines),
-        updatedAt: r.updatedAt,
-        raw: r.raw,
-      })),
+      rows: rows.map((r) => {
+        const lines = ensureCountLines(r.lines);
+        const descuadre = countDescuadreLines(lines);
+        return {
+          id: r.id,
+          externalId: r.externalId,
+          numero: r.documentNumber ?? "—",
+          estado: r.status ?? "—",
+          tienda: r.storeName ?? r.storeExternalId ?? "—",
+          empleado: r.employeeName ?? r.employeeExternalId ?? "—",
+          fecha: r.documentDate,
+          reconciliado: r.reconciledAt,
+          total: (() => {
+            if (r.totalAmount != null) return r.totalAmount;
+            const sum = sumNormalizedLineAmounts(lines);
+            return sum == null ? null : String(sum);
+          })(),
+          descuadre,
+          nota: r.note ?? "—",
+          lineCount: lines.length,
+          lines,
+          updatedAt: r.updatedAt,
+          raw: r.raw,
+        };
+      }),
       editable: false,
       writableResource: "inventory_counts",
       viewOnly: false,

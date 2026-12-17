@@ -497,6 +497,7 @@ export async function upsertLocalInventoryCount(params: {
       existing?.totalAmount ??
       null,
     employeeName:
+      asString(payload.merchantName) ??
       asString(payload.employeeName) ??
       asString(payload.empleado) ??
       existing?.employeeName ??

@@ -180,6 +180,23 @@ export function normalizeCountLine(
   };
 }
 
+/**
+ * Count lines where expected qty and counted qty are both set and differ.
+ * Used for Recuentos de Inventario descuadre badges.
+ */
+export function countDescuadreLines(
+  lines: Array<Record<string, unknown>>,
+): number {
+  let n = 0;
+  for (const line of lines) {
+    const expected = asNumber(line.expected);
+    const count = asNumber(line.count);
+    if (expected == null || count == null) continue;
+    if (expected !== count) n += 1;
+  }
+  return n;
+}
+
 /** Sum converted line `amount` values (monetary units). */
 export function sumNormalizedLineAmounts(
   lines: Array<Record<string, unknown>>,

@@ -16,7 +16,7 @@ function labelFor(kind: BoKind | null): string {
     case "stock_adjustments":
       return "Ajuste de stock";
     case "inventory_counts":
-      return "Recuento";
+      return "Recuento de Inventario";
     case "timecards":
       return "Ponche / Horas";
     default:
@@ -42,6 +42,18 @@ function fmtMoney(v: unknown): string {
     minimumFractionDigits: 2,
     maximumFractionDigits: 2,
   });
+}
+
+function asFinite(v: unknown): number | null {
+  if (v == null || v === "") return null;
+  const n = typeof v === "number" ? v : Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+
+function lineHasDescuadre(l: Record<string, unknown>): boolean {
+  const expected = asFinite(l.expected);
+  const count = asFinite(l.count);
+  return expected != null && count != null && expected !== count;
 }
 
 function lineSummary(kind: BoKind, l: Record<string, unknown>): string {
@@ -88,6 +100,14 @@ export function DatosBoDrawer(props: {
     );
   const countCompleted =
     String(row.estado ?? row.status ?? "").toUpperCase() === "COMPLETED";
+  const descuadreCount = isCount
+    ? lines.filter(
+        (line) =>
+          line &&
+          typeof line === "object" &&
+          lineHasDescuadre(line as Record<string, unknown>),
+      ).length
+    : 0;
 
   async function save() {
     if (!row || !kind) return;
@@ -134,6 +154,8 @@ export function DatosBoDrawer(props: {
               storeName: row.tienda,
               totalAmount: row.total,
               quantityAdjusted: row.cantidad,
+              merchantName: row.empleado,
+              employeeName: row.empleado,
             },
           }),
         });
@@ -189,9 +211,16 @@ export function DatosBoDrawer(props: {
       />
       <aside className="relative z-10 flex h-full w-full max-w-md flex-col border-l border-[var(--border)] bg-[var(--background)] shadow-xl">
         <div className="border-b border-[var(--border)] px-4 py-3">
-          <h2 className="font-[family-name:var(--font-display)] text-lg">
-            {labelFor(kind)}
-          </h2>
+          <div className="flex flex-wrap items-center gap-2">
+            <h2 className="font-[family-name:var(--font-display)] text-lg">
+              {labelFor(kind)}
+            </h2>
+            {descuadreCount > 0 ? (
+              <span className="inline-flex items-center rounded border border-rose-600/40 bg-rose-100 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-rose-950 dark:border-rose-500/40 dark:bg-rose-900/50 dark:text-rose-50">
+                Descuadre · {descuadreCount}
+              </span>
+            ) : null}
+          </div>
           <p className="mt-1 text-xs text-[var(--muted-foreground)]">
             {isLocalDoc
               ? "Edición solo local en Noesis (sin escritura a Loyverse) · id "
@@ -219,7 +248,10 @@ export function DatosBoDrawer(props: {
               <Field label="Cantidad" value={fmtNum(row.cantidad)} />
             ) : null}
             {"empleado" in row ? (
-              <Field label="Empleado" value={String(row.empleado ?? "—")} />
+              <Field
+                label={isCount ? "Empleado responsable" : "Empleado"}
+                value={String(row.empleado ?? "—")}
+              />
             ) : null}
             {"merchant" in row ? (
               <Field label="Merchant" value={String(row.merchant ?? "—")} />
@@ -305,10 +337,11 @@ export function DatosBoDrawer(props: {
           {lines.length > 0 ? (
             <div>
               <p className="mb-1 text-xs font-medium uppercase tracking-wide text-[var(--muted-foreground)]">
-                Líneas ({lines.length})
+                Líneas ({lines.length}
+                {descuadreCount > 0 ? ` · ${descuadreCount} descuadre` : ""})
               </p>
-              <ul className="max-h-56 space-y-1 overflow-y-auto text-xs">
-                {lines.slice(0, 40).map((line, i) => {
+              <ul className="max-h-[28rem] space-y-1 overflow-y-auto text-xs">
+                {lines.map((line, i) => {
                   const l =
                     line && typeof line === "object"
                       ? (line as Record<string, unknown>)
@@ -319,15 +352,27 @@ export function DatosBoDrawer(props: {
                   const variant = l.variantName
                     ? ` · ${String(l.variantName)}`
                     : "";
+                  const mismatch = isCount && lineHasDescuadre(l);
                   return (
                     <li
                       key={i}
-                      className="rounded border border-[var(--border)] px-2 py-1.5"
+                      className={
+                        mismatch
+                          ? "rounded border border-rose-600/40 bg-rose-50 px-2 py-1.5 dark:border-rose-500/40 dark:bg-rose-950/30"
+                          : "rounded border border-[var(--border)] px-2 py-1.5"
+                      }
                     >
-                      <p className="font-medium">
-                        {name}
-                        {variant}
-                      </p>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <p className="font-medium">
+                          {name}
+                          {variant}
+                        </p>
+                        {mismatch ? (
+                          <span className="inline-flex shrink-0 items-center rounded border border-rose-600/40 bg-rose-100 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-rose-950 dark:border-rose-500/40 dark:bg-rose-900/50 dark:text-rose-50">
+                            Descuadre
+                          </span>
+                        ) : null}
+                      </div>
                       <p className="mt-0.5 text-[var(--muted-foreground)]">
                         {lineSummary(kind, l)}
                       </p>

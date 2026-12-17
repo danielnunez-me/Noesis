@@ -68,7 +68,7 @@ const RESOURCES = [
   { id: "recibos", label: "Recibos" },
   { id: "ordenes_compra", label: "Órdenes de compra" },
   { id: "ajustes_stock", label: "Ajuste de stock" },
-  { id: "recuentos", label: "Recuentos" },
+  { id: "recuentos", label: "Recuentos de Inventario" },
   { id: "ponche_horas", label: "Ponche / Horas" },
   { id: "manuales", label: "Manuales" },
 ] as const;
@@ -106,6 +106,9 @@ const HIDDEN_KEYS = new Set([
   // Soft-delete shown via row badge/styling, not as a raw column.
   "deletedAt",
   "permanentDeletionAt",
+  // Nested BO payloads belong in the detail drawer.
+  "lines",
+  "landedCosts",
   // Turnos: IDs + nested arrays belong in the detail drawer.
   "storeExternalId",
   "posDeviceExternalId",
@@ -1535,9 +1538,32 @@ function FragmentRow(props: {
           </td>
         ) : null}
         {columns.map((c, colIndex) => {
-          const text = formatCell(c, row[c]);
+          const text =
+            resource === "recuentos" && c === "descuadre"
+              ? (() => {
+                  const n =
+                    typeof row.descuadre === "number"
+                      ? row.descuadre
+                      : Number(row.descuadre);
+                  if (!Number.isFinite(n) || n <= 0) return "—";
+                  return String(n);
+                })()
+              : formatCell(c, row[c]);
           const showDeletedBadge =
             isDeleted && (c === "name" || colIndex === 0);
+          const descuadreN =
+            typeof row.descuadre === "number"
+              ? row.descuadre
+              : Number(row.descuadre);
+          const showDescuadreBadge =
+            resource === "recuentos" &&
+            Number.isFinite(descuadreN) &&
+            descuadreN > 0 &&
+            (c === "descuadre" ||
+              c === "numero" ||
+              (colIndex === 0 &&
+                !columns.includes("numero") &&
+                c !== "descuadre"));
           return (
             <td
               key={c}
@@ -1552,7 +1578,21 @@ function FragmentRow(props: {
                   Eliminado
                 </span>
               ) : null}
-              <span className={cn(isDeleted && "line-through")}>{text}</span>
+              {showDescuadreBadge && c !== "descuadre" ? (
+                <span className="mr-1.5 inline-flex shrink-0 items-center rounded border border-rose-600/40 bg-rose-100 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-rose-950 no-underline dark:border-rose-500/40 dark:bg-rose-900/50 dark:text-rose-50">
+                  Descuadre
+                </span>
+              ) : null}
+              {showDescuadreBadge && c === "descuadre" ? (
+                <span className="inline-flex items-center gap-1.5">
+                  <span className="inline-flex shrink-0 items-center rounded border border-rose-600/40 bg-rose-100 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-rose-950 dark:border-rose-500/40 dark:bg-rose-900/50 dark:text-rose-50">
+                    Descuadre
+                  </span>
+                  <span>{text}</span>
+                </span>
+              ) : (
+                <span className={cn(isDeleted && "line-through")}>{text}</span>
+              )}
             </td>
           );
         })}

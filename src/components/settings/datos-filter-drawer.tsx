@@ -1673,7 +1673,11 @@ export function DatosFilterDrawer(props: {
                 resource === "recuentos" ||
                 resource === "ponche_horas") && (
                 <SelectField
-                  label="Empleado"
+                  label={
+                    resource === "recuentos"
+                      ? "Empleado responsable"
+                      : "Empleado"
+                  }
                   value={draft.boEmployeeName}
                   onChange={(v) => set("boEmployeeName", v)}
                   options={[

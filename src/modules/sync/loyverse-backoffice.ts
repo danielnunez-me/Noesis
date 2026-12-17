@@ -135,6 +135,39 @@ function linesFromDetailJson(json: unknown): Record<string, unknown>[] {
 }
 
 /**
+ * getInventoryCountOrderById → flat header + items
+ * (outletName, merchantName, comment, orderNo, status, …).
+ */
+function mergeInventoryCountDetail(listRow: BoJson, json: unknown): BoJson {
+  const body = asRecord(json);
+  if (!body) return listRow;
+  const items = asArray(body.items)
+    .map((x) => asRecord(x))
+    .filter((x): x is BoJson => Boolean(x));
+  const lines = items.length ? items : linesFromDetailJson(json);
+  return {
+    ...listRow,
+    ...body,
+    merchantName:
+      asString(body.merchantName) ?? asString(listRow.merchantName),
+    comment:
+      asString(body.comment) ??
+      asString(body.notes) ??
+      asString(listRow.comment),
+    orderNo:
+      asString(body.orderNo) ??
+      asString(body.code) ??
+      asString(listRow.code) ??
+      asString(listRow.orderNo),
+    outletName:
+      asString(body.outletName) ?? asString(listRow.outletName),
+    status: asString(body.status) ?? asString(listRow.status),
+    items: lines.length ? lines : listRow.items,
+    lines: lines.length ? lines : listRow.lines,
+  };
+}
+
+/**
  * getStockAdjustmentDetail → { result, adjustData, items }
  * Header fields (merchantName, comment, reason, store…) live under adjustData.
  */
@@ -285,7 +318,7 @@ function listSignature(
         "outletName",
         "status",
         "comment",
-        "type",
+        "merchantName",
       ]);
     case "timecards":
     case "timeclock":
@@ -540,6 +573,7 @@ async function loadExistingByExternalId(params: {
           externalId: mirroredBoInventoryCounts.externalId,
           raw: mirroredBoInventoryCounts.raw,
           lines: mirroredBoInventoryCounts.lines,
+          employeeName: mirroredBoInventoryCounts.employeeName,
         })
         .from(mirroredBoInventoryCounts)
         .where(
@@ -556,10 +590,15 @@ async function loadExistingByExternalId(params: {
             typeof ln === "object" &&
             (ln as Record<string, unknown>).expectedRaw != null,
         );
+        const body = asRecord(r.raw);
+        const hasMerchant =
+          Boolean(r.employeeName) ||
+          Boolean(asString(body?.merchantName)) ||
+          Boolean(asString(body?.employeeName));
         map.set(r.externalId, {
           raw: r.raw,
-          // Re-enrich until lines carry expectedRaw (normalized shape).
-          hasLines: hasExpectedRaw && lines.length > 0,
+          // Re-enrich until lines are normalized and merchantName landed.
+          hasLines: hasExpectedRaw && lines.length > 0 && hasMerchant,
         });
       }
     } else {
@@ -1084,8 +1123,7 @@ export async function pullLoyverseBackoffice(params: {
         if (enrich) {
           try {
             const d = await getInventoryCountDetail(ext);
-            const lines = linesFromDetailJson(d.json);
-            if (lines.length) detail = { ...detail, lines, items: lines };
+            detail = mergeInventoryCountDetail(row, d.json);
           } catch {
             /* keep list */
           }
@@ -1097,7 +1135,10 @@ export async function pullLoyverseBackoffice(params: {
           tenantId: params.tenantId,
           connectionId: params.connectionId,
           externalId: ext,
-          documentNumber: asString(detail.code) ?? asString(detail.number),
+          documentNumber:
+            asString(detail.orderNo) ??
+            asString(detail.code) ??
+            asString(detail.number),
           status: asString(detail.status) ?? asString(detail.state),
           ...store,
           note:
@@ -1112,8 +1153,10 @@ export async function pullLoyverseBackoffice(params: {
           countType: asString(detail.type) ?? asString(detail.countType),
           employeeExternalId:
             pickExternalId(detail, "employeeId", "merchantId") ??
-            (emp ? pickExternalId(emp, "id") : null),
+            (emp ? pickExternalId(emp, "id") : null) ??
+            (detail.merchantId != null ? String(detail.merchantId) : null),
           employeeName:
+            asString(detail.merchantName) ??
             asString(detail.employeeName) ??
             (emp ? asString(emp.name) : null),
           ...(() => {
