@@ -124,6 +124,40 @@ export const EMPTY_DATOS_FILTERS: DatosFilters = {
   showDeleted: false,
 };
 
+/** YYYY-MM-DD in America/Caracas (business timezone). */
+export function ymdCaracas(d: Date = new Date()): string {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: "America/Caracas",
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(d);
+}
+
+/** Rolling last ~30 days ending today (Caracas). */
+export function lastMonthDateRange(now: Date = new Date()): {
+  dateFrom: string;
+  dateTo: string;
+} {
+  const dateTo = ymdCaracas(now);
+  const from = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
+  return { dateFrom: ymdCaracas(from), dateTo };
+}
+
+/**
+ * Defaults for first view / Limpiar. Turnos + Recibos keep a fixed last-month
+ * date window so huge historical mirrors are not loaded by default.
+ */
+export function defaultDatosFiltersForResource(
+  resource: ResourceId,
+): DatosFilters {
+  if (resource === "turnos" || resource === "recibos") {
+    const { dateFrom, dateTo } = lastMonthDateRange();
+    return { ...EMPTY_DATOS_FILTERS, dateFrom, dateTo };
+  }
+  return { ...EMPTY_DATOS_FILTERS };
+}
+
 /** Resources whose mirrors have deleted_at (toggle is meaningful). */
 export function resourceSupportsSoftDelete(resource: ResourceId): boolean {
   return (

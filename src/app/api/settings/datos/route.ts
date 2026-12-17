@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { randomUUID } from "node:crypto";
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, lte, sql } from "drizzle-orm";
 import {
   getAppSession,
   sessionHasPermission,
@@ -82,6 +82,15 @@ export async function GET(req: NextRequest) {
   );
   const includeDeleted =
     req.nextUrl.searchParams.get("includeDeleted") === "1";
+  const dateFromRaw = req.nextUrl.searchParams.get("dateFrom")?.trim() ?? "";
+  const dateToRaw = req.nextUrl.searchParams.get("dateTo")?.trim() ?? "";
+  const dateFrom =
+    /^\d{4}-\d{2}-\d{2}$/.test(dateFromRaw) ? dateFromRaw : "";
+  const dateTo = /^\d{4}-\d{2}-\d{2}$/.test(dateToRaw) ? dateToRaw : "";
+  const dateFromAt = dateFrom
+    ? new Date(`${dateFrom}T00:00:00.000Z`)
+    : null;
+  const dateToAt = dateTo ? new Date(`${dateTo}T23:59:59.999Z`) : null;
 
   if (!isResource(resource)) {
     return NextResponse.json(
@@ -692,7 +701,15 @@ export async function GET(req: NextRequest) {
         db
           .select()
           .from(mirroredShifts)
-          .where(eq(mirroredShifts.tenantId, tenantId))
+          .where(
+            and(
+              eq(mirroredShifts.tenantId, tenantId),
+              dateFromAt
+                ? gte(mirroredShifts.openedAt, dateFromAt)
+                : undefined,
+              dateToAt ? lte(mirroredShifts.openedAt, dateToAt) : undefined,
+            ),
+          )
           .orderBy(desc(mirroredShifts.openedAt))
           .limit(limit),
         db
@@ -867,7 +884,17 @@ export async function GET(req: NextRequest) {
         db
           .select()
           .from(mirroredReceipts)
-          .where(eq(mirroredReceipts.tenantId, tenantId))
+          .where(
+            and(
+              eq(mirroredReceipts.tenantId, tenantId),
+              dateFromAt
+                ? gte(mirroredReceipts.receiptDate, dateFromAt)
+                : undefined,
+              dateToAt
+                ? lte(mirroredReceipts.receiptDate, dateToAt)
+                : undefined,
+            ),
+          )
           .orderBy(desc(mirroredReceipts.receiptDate))
           .limit(limit),
         db

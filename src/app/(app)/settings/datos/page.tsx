@@ -33,7 +33,9 @@ import {
   collectTurnosFilterOptions,
   countActiveDatosFilters,
   DatosFilterDrawer,
+  defaultDatosFiltersForResource,
   EMPTY_DATOS_FILTERS,
+  lastMonthDateRange,
   type DatosFilters,
 } from "@/components/settings/datos-filter-drawer";
 import { DatosDeleteDialog } from "@/components/settings/datos-delete-dialog";
@@ -532,6 +534,16 @@ export default function DatosSettingsPage() {
       limit: "20000",
     });
     if (filters.showDeleted) params.set("includeDeleted", "1");
+    // Server-side date window for Turnos/Recibos (default = last month).
+    // If filters have not been hydrated yet on tab switch, still scope the fetch.
+    if (requested === "turnos" || requested === "recibos") {
+      const range =
+        filters.dateFrom || filters.dateTo
+          ? { dateFrom: filters.dateFrom, dateTo: filters.dateTo }
+          : lastMonthDateRange();
+      if (range.dateFrom) params.set("dateFrom", range.dateFrom);
+      if (range.dateTo) params.set("dateTo", range.dateTo);
+    }
     const res = await fetch(`/api/settings/datos?${params}`);
     const data = (await res.json()) as {
       rows?: ProductRow[];
@@ -552,7 +564,12 @@ export default function DatosSettingsPage() {
     setWritableResource(data.writableResource ?? null);
     setError(null);
     setLoading(false);
-  }, [resource, filters.showDeleted]);
+  }, [
+    resource,
+    filters.showDeleted,
+    filters.dateFrom,
+    filters.dateTo,
+  ]);
 
   useEffect(() => {
     void load();
@@ -598,8 +615,9 @@ export default function DatosSettingsPage() {
     setSortDir("asc");
     setColsOpen(false);
     setQuery("");
-    setFilters(EMPTY_DATOS_FILTERS);
-    setFilterDraft(EMPTY_DATOS_FILTERS);
+    const next = defaultDatosFiltersForResource(resource);
+    setFilters(next);
+    setFilterDraft(next);
     setFilterOpen(false);
     colsOwnerRef.current = null;
     setVisibleCols([]);
@@ -739,8 +757,9 @@ export default function DatosSettingsPage() {
   }
 
   function clearFilterDrawer() {
-    setFilterDraft(EMPTY_DATOS_FILTERS);
-    setFilters(EMPTY_DATOS_FILTERS);
+    const next = defaultDatosFiltersForResource(resource);
+    setFilterDraft(next);
+    setFilters(next);
     setPage(1);
     setFilterOpen(false);
   }
@@ -1125,6 +1144,15 @@ export default function DatosSettingsPage() {
             variant="outline"
             size="sm"
             disabled={safePage <= 1}
+            onClick={() => setPage(1)}
+          >
+            Primera
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={safePage <= 1}
             onClick={() => setPage((p) => Math.max(1, p - 1))}
           >
             Anterior
@@ -1140,6 +1168,15 @@ export default function DatosSettingsPage() {
             onClick={() => setPage((p) => Math.min(pageCount, p + 1))}
           >
             Siguiente
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={safePage >= pageCount}
+            onClick={() => setPage(pageCount)}
+          >
+            Última
           </Button>
         </div>
       </div>
