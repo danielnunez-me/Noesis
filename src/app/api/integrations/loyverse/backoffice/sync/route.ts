@@ -45,6 +45,12 @@ export async function POST(req: NextRequest) {
   const url = new URL(req.url);
   const resources = parseResources(url.searchParams.get("resources"));
   const enrichDetails = url.searchParams.get("enrich") !== "0";
+  const forceFull =
+    url.searchParams.get("force") === "1" ||
+    url.searchParams.get("full") === "1";
+  // Default resume=true so re-clicks stay fluid (same as turnos/recibos).
+  const resume =
+    url.searchParams.get("resume") === "0" || forceFull ? false : true;
 
   try {
     const { tenantId, connectionId } = await ensureLocalBackofficeConnection();
@@ -53,11 +59,15 @@ export async function POST(req: NextRequest) {
       connectionId,
       resources,
       enrichDetails,
+      resume,
+      forceFull,
     });
     return NextResponse.json({
       ok: result.ok,
       tenantId,
       connectionId,
+      resumed: result.resumed,
+      forceFull: result.forceFull,
       stats: result.stats,
       message: result.message,
       session: getBoSessionInfo(),
@@ -75,7 +85,9 @@ export async function GET() {
   return NextResponse.json({
     ok: true,
     usage:
-      "POST /api/integrations/loyverse/backoffice/sync?resources=purchase_orders,stock_adjustments,inventory_counts,timecards,timeclock",
+      "POST /api/integrations/loyverse/backoffice/sync?resources=purchase_orders,stock_adjustments,inventory_counts,timecards,timeclock&resume=1|0&force=1",
+    notes:
+      "Default resumes from sync_cursors / mirror max and skips unchanged rows. Pass force=1 for full re-sync + re-enrich.",
     session: getBoSessionInfo(),
     configured: isLoyverseBackofficeConfigured(),
   });

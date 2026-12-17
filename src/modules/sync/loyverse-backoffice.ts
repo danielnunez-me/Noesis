@@ -1,14 +1,18 @@
 /**
  * Pull Loyverse Back Office resources → Postgres mirrors (upsert, no dupes).
+ *
+ * Default: incremental — resume from sync_cursors / mirror max dates, skip
+ * unchanged list rows (no detail re-fetch). Pass forceFull for a full re-sync.
  */
 import { createHash, randomUUID } from "node:crypto";
-import { eq, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { getDb } from "@/lib/db/client";
 import {
   mirroredBoInventoryCounts,
   mirroredBoPurchaseOrders,
   mirroredBoStockAdjustments,
   mirroredBoTimecards,
+  syncCursors,
   syncRuns,
 } from "@/lib/db/schema";
 import { isLoyverseBackofficeConfigured } from "@/lib/env";
@@ -31,6 +35,12 @@ import {
   pickExternalId,
 } from "@/modules/integrations/loyverse/backoffice";
 
+/** First-time / forceFull window start (aligns with history default). */
+export const LOYVERSE_BO_DEFAULT_SINCE = "2026-01-01T00:00:00.000Z";
+
+/** Overlap when resuming so edge-of-window updates are not missed. */
+const RESUME_OVERLAP_MS = 5 * 60 * 1000;
+
 export type BoSyncResource =
   | "purchase_orders"
   | "stock_adjustments"
@@ -42,6 +52,7 @@ export type BoSyncProgress = {
   resource: BoSyncResource | "all";
   phase: "start" | "page" | "done" | "error";
   upserted?: number;
+  skipped?: number;
   message: string;
 };
 
@@ -138,7 +149,8 @@ function mergePurchaseOrderDetail(listRow: BoJson, json: unknown): BoJson {
 
 /** ownercab totalHours is milliseconds (not hours). */
 function hoursFromBoDuration(row: BoJson): string | null {
-  const raw = asNumber(row.totalHours) ?? asNumber(row.hours) ?? asNumber(row.duration);
+  const raw =
+    asNumber(row.totalHours) ?? asNumber(row.hours) ?? asNumber(row.duration);
   if (raw == null) return null;
   // Values >> 24 are almost certainly ms (e.g. 5583849 ≈ 1.55h).
   if (Math.abs(raw) > 48) return String(raw / 3_600_000);
@@ -156,15 +168,376 @@ function chunk<T>(arr: T[], size: number): T[][] {
   return out;
 }
 
+/** Stable list fingerprint — detail-only fields must not affect the sig. */
+function listSignature(
+  resource: BoSyncResource,
+  row: BoJson,
+): string {
+  const pick = (keys: string[]) => {
+    const o: Record<string, unknown> = {};
+    for (const k of keys) o[k] = row[k] ?? null;
+    return JSON.stringify(o);
+  };
+  switch (resource) {
+    case "purchase_orders":
+      // Scalars only — detail merge replaces supplier with an object.
+      return pick([
+        "id",
+        "order",
+        "status",
+        "poDate",
+        "expectedDate",
+        "storeId",
+        "receivedTotal",
+        "receivedCurrent",
+        "amountItems",
+        "amountLandedCost",
+        "amount",
+        "expired",
+        "comment",
+      ]);
+    case "stock_adjustments":
+      return pick([
+        "id",
+        "number",
+        "date",
+        "reason",
+        "quantityAdjusted",
+        "status",
+        "comment",
+      ]);
+    case "inventory_counts":
+      return pick([
+        "id",
+        "code",
+        "created",
+        "reconciled",
+        "outletName",
+        "status",
+        "comment",
+        "type",
+      ]);
+    case "timecards":
+    case "timeclock":
+      return pick([
+        "id",
+        "merchantName",
+        "merchantId",
+        "outletName",
+        "outletId",
+        "employeeName",
+        "employeeId",
+        "name",
+        "clockIn",
+        "clockOut",
+        "startDate",
+        "endDate",
+        "from",
+        "to",
+        "isOpened",
+        "isOutsideOfRange",
+        "totalHours",
+        "hours",
+        "eventType",
+      ]);
+  }
+}
+
+async function upsertBoCursor(params: {
+  tenantId: string;
+  connectionId: string;
+  resource: BoSyncResource;
+  watermarkAt: Date | null;
+}) {
+  const db = getDb();
+  const id = stableId("cursor", params.connectionId, params.resource);
+  const existing = await db.query.syncCursors.findFirst({
+    where: and(
+      eq(syncCursors.connectionId, params.connectionId),
+      eq(syncCursors.resource, params.resource),
+    ),
+  });
+  const now = new Date();
+  if (!existing) {
+    await db.insert(syncCursors).values({
+      id,
+      tenantId: params.tenantId,
+      connectionId: params.connectionId,
+      resource: params.resource,
+      watermarkAt: params.watermarkAt ?? undefined,
+      status: "idle",
+      updatedAt: now,
+    });
+    return;
+  }
+  const nextWatermark =
+    params.watermarkAt &&
+    (!existing.watermarkAt || params.watermarkAt > existing.watermarkAt)
+      ? params.watermarkAt
+      : existing.watermarkAt;
+  await db
+    .update(syncCursors)
+    .set({
+      watermarkAt: nextWatermark,
+      status: "idle",
+      updatedAt: now,
+    })
+    .where(eq(syncCursors.id, existing.id));
+}
+
+/**
+ * Resolve resume watermark for a BO resource.
+ * Prefer later of sync_cursors.watermark_at and max mirror date.
+ */
+export async function resolveBoWatermark(params: {
+  tenantId: string;
+  connectionId: string;
+  resource: BoSyncResource;
+  resume?: boolean;
+  forceFull?: boolean;
+}): Promise<{ watermarkAt: Date | null; resumed: boolean; sinceMs: number | null }> {
+  if (params.forceFull || params.resume === false) {
+    return {
+      watermarkAt: null,
+      resumed: false,
+      sinceMs: Date.parse(LOYVERSE_BO_DEFAULT_SINCE),
+    };
+  }
+
+  const db = getDb();
+  const cursor = await db.query.syncCursors.findFirst({
+    where: and(
+      eq(syncCursors.connectionId, params.connectionId),
+      eq(syncCursors.resource, params.resource),
+    ),
+  });
+
+  let mirrorMax: Date | null = null;
+  if (params.resource === "purchase_orders") {
+    const [row] = await db
+      .select({ documentDate: mirroredBoPurchaseOrders.documentDate })
+      .from(mirroredBoPurchaseOrders)
+      .where(eq(mirroredBoPurchaseOrders.tenantId, params.tenantId))
+      .orderBy(desc(mirroredBoPurchaseOrders.documentDate))
+      .limit(1);
+    mirrorMax = row?.documentDate ?? null;
+  } else if (params.resource === "stock_adjustments") {
+    const [row] = await db
+      .select({ documentDate: mirroredBoStockAdjustments.documentDate })
+      .from(mirroredBoStockAdjustments)
+      .where(eq(mirroredBoStockAdjustments.tenantId, params.tenantId))
+      .orderBy(desc(mirroredBoStockAdjustments.documentDate))
+      .limit(1);
+    mirrorMax = row?.documentDate ?? null;
+  } else if (params.resource === "inventory_counts") {
+    const [row] = await db
+      .select({ documentDate: mirroredBoInventoryCounts.documentDate })
+      .from(mirroredBoInventoryCounts)
+      .where(eq(mirroredBoInventoryCounts.tenantId, params.tenantId))
+      .orderBy(desc(mirroredBoInventoryCounts.documentDate))
+      .limit(1);
+    mirrorMax = row?.documentDate ?? null;
+  } else {
+    const kind =
+      params.resource === "timeclock" ? "timeclock_row" : "timecard";
+    const [row] = await db
+      .select({ clockInAt: mirroredBoTimecards.clockInAt })
+      .from(mirroredBoTimecards)
+      .where(
+        and(
+          eq(mirroredBoTimecards.tenantId, params.tenantId),
+          eq(mirroredBoTimecards.kind, kind),
+        ),
+      )
+      .orderBy(desc(mirroredBoTimecards.clockInAt))
+      .limit(1);
+    mirrorMax = row?.clockInAt ?? null;
+  }
+
+  let watermark = cursor?.watermarkAt ?? null;
+  if (mirrorMax && (!watermark || mirrorMax > watermark)) {
+    watermark = mirrorMax;
+  }
+
+  if (watermark) {
+    return {
+      watermarkAt: watermark,
+      resumed: true,
+      sinceMs: watermark.getTime() - RESUME_OVERLAP_MS,
+    };
+  }
+
+  return { watermarkAt: null, resumed: false, sinceMs: null };
+}
+
+async function loadExistingByExternalId(params: {
+  tenantId: string;
+  resource: BoSyncResource;
+  externalIds: string[];
+}): Promise<Map<string, { raw: unknown; hasLines: boolean }>> {
+  const db = getDb();
+  const map = new Map<string, { raw: unknown; hasLines: boolean }>();
+  if (!params.externalIds.length) return map;
+
+  for (const batch of chunk(params.externalIds, 200)) {
+    if (params.resource === "purchase_orders") {
+      const rows = await db
+        .select({
+          externalId: mirroredBoPurchaseOrders.externalId,
+          raw: mirroredBoPurchaseOrders.raw,
+          lines: mirroredBoPurchaseOrders.lines,
+        })
+        .from(mirroredBoPurchaseOrders)
+        .where(
+          and(
+            eq(mirroredBoPurchaseOrders.tenantId, params.tenantId),
+            inArray(mirroredBoPurchaseOrders.externalId, batch),
+          ),
+        );
+      for (const r of rows) {
+        const body = asRecord(r.raw);
+        map.set(r.externalId, {
+          raw: r.raw,
+          // Detail merge always sets landedCosts / items even when empty.
+          hasLines:
+            Array.isArray(body?.landedCosts) ||
+            Array.isArray(body?.items) ||
+            (Array.isArray(r.lines) && r.lines.length > 0),
+        });
+      }
+    } else if (params.resource === "stock_adjustments") {
+      const rows = await db
+        .select({
+          externalId: mirroredBoStockAdjustments.externalId,
+          raw: mirroredBoStockAdjustments.raw,
+          lines: mirroredBoStockAdjustments.lines,
+        })
+        .from(mirroredBoStockAdjustments)
+        .where(
+          and(
+            eq(mirroredBoStockAdjustments.tenantId, params.tenantId),
+            inArray(mirroredBoStockAdjustments.externalId, batch),
+          ),
+        );
+      for (const r of rows) {
+        const body = asRecord(r.raw);
+        map.set(r.externalId, {
+          raw: r.raw,
+          hasLines:
+            Array.isArray(body?.lines) ||
+            Array.isArray(body?.items) ||
+            (Array.isArray(r.lines) && r.lines.length > 0),
+        });
+      }
+    } else if (params.resource === "inventory_counts") {
+      const rows = await db
+        .select({
+          externalId: mirroredBoInventoryCounts.externalId,
+          raw: mirroredBoInventoryCounts.raw,
+          lines: mirroredBoInventoryCounts.lines,
+        })
+        .from(mirroredBoInventoryCounts)
+        .where(
+          and(
+            eq(mirroredBoInventoryCounts.tenantId, params.tenantId),
+            inArray(mirroredBoInventoryCounts.externalId, batch),
+          ),
+        );
+      for (const r of rows) {
+        const body = asRecord(r.raw);
+        map.set(r.externalId, {
+          raw: r.raw,
+          hasLines:
+            Array.isArray(body?.lines) ||
+            Array.isArray(body?.items) ||
+            (Array.isArray(r.lines) && r.lines.length > 0),
+        });
+      }
+    } else {
+      const kind =
+        params.resource === "timeclock" ? "timeclock_row" : "timecard";
+      const rows = await db
+        .select({
+          externalId: mirroredBoTimecards.externalId,
+          raw: mirroredBoTimecards.raw,
+        })
+        .from(mirroredBoTimecards)
+        .where(
+          and(
+            eq(mirroredBoTimecards.tenantId, params.tenantId),
+            eq(mirroredBoTimecards.kind, kind),
+            inArray(mirroredBoTimecards.externalId, batch),
+          ),
+        );
+      for (const r of rows) {
+        const body = asRecord(r.raw);
+        map.set(r.externalId, {
+          raw: r.raw,
+          hasLines:
+            params.resource === "timeclock"
+              ? Boolean(body)
+              : Array.isArray(body?.historyEvents),
+        });
+      }
+    }
+  }
+  return map;
+}
+
+const LIST_SIG_KEY = "__boListSig";
+
+function withListSig(
+  resource: BoSyncResource,
+  listRow: BoJson,
+  detail: BoJson,
+): BoJson {
+  return {
+    ...detail,
+    [LIST_SIG_KEY]: listSignature(resource, listRow),
+  };
+}
+
+function shouldSkipUnchanged(params: {
+  forceFull: boolean;
+  enrich: boolean;
+  resource: BoSyncResource;
+  listRow: BoJson;
+  existing: { raw: unknown; hasLines: boolean } | undefined;
+}): boolean {
+  if (params.forceFull || !params.existing) return false;
+  const existingRaw = asRecord(params.existing.raw);
+  if (!existingRaw) return false;
+  const nextSig = listSignature(params.resource, params.listRow);
+  const prevSig =
+    asString(existingRaw[LIST_SIG_KEY]) ??
+    listSignature(params.resource, existingRaw);
+  if (nextSig !== prevSig) return false;
+  // List match: skip when enrich is off, or we already pulled detail once.
+  if (!params.enrich) return true;
+  return params.existing.hasLines;
+}
+
+function bumpWatermark(current: Date | null, next: Date | null): Date | null {
+  if (!next) return current;
+  if (!current || next > current) return next;
+  return current;
+}
+
 export async function pullLoyverseBackoffice(params: {
   tenantId: string;
   connectionId: string;
   resources?: BoSyncResource[];
   enrichDetails?: boolean;
+  /** Resume from watermark (default true). */
+  resume?: boolean;
+  /** Ignore watermarks; re-fetch + re-enrich everything. */
+  forceFull?: boolean;
   onProgress?: (p: BoSyncProgress) => void | Promise<void>;
 }): Promise<{
   ok: boolean;
   message: string;
+  resumed: boolean;
+  forceFull: boolean;
   stats: Record<string, number>;
 }> {
   if (!isLoyverseBackofficeConfigured()) {
@@ -172,6 +545,8 @@ export async function pullLoyverseBackoffice(params: {
       ok: false,
       message:
         "Configura LOYVERSE_EMAIL y LOYVERSE_PASSWORD (secretos / env) para sincronizar Back Office.",
+      resumed: false,
+      forceFull: Boolean(params.forceFull),
       stats: {},
     };
   }
@@ -186,6 +561,8 @@ export async function pullLoyverseBackoffice(params: {
         "timeclock",
       ] as BoSyncResource[]);
   const enrich = params.enrichDetails !== false;
+  const forceFull = Boolean(params.forceFull);
+  const resume = forceFull ? false : params.resume !== false;
   const emit = async (p: BoSyncProgress) => {
     await params.onProgress?.(p);
   };
@@ -196,38 +573,89 @@ export async function pullLoyverseBackoffice(params: {
     id: runId,
     tenantId: params.tenantId,
     connectionId: params.connectionId,
-    kind: "backoffice",
+    kind: forceFull ? "backoffice_full" : "backoffice",
     status: "running",
     startedAt: new Date(),
   });
 
   const stats: Record<string, number> = {
     purchase_orders: 0,
+    purchase_orders_skipped: 0,
     stock_adjustments: 0,
+    stock_adjustments_skipped: 0,
     inventory_counts: 0,
+    inventory_counts_skipped: 0,
     timecards: 0,
+    timecards_skipped: 0,
     timeclock: 0,
+    timeclock_skipped: 0,
   };
+
+  let anyResumed = false;
 
   try {
     const session = await ensureBoSession();
     await emit({
       resource: "all",
       phase: "start",
-      message: `Back Office sesión OK (${session.emailHint})`,
+      message: `Back Office sesión OK (${session.emailHint})${
+        forceFull
+          ? " · re-sync completo"
+          : resume
+            ? " · incremental"
+            : ""
+      }`,
     });
 
     if (resources.includes("purchase_orders")) {
+      const wm = await resolveBoWatermark({
+        tenantId: params.tenantId,
+        connectionId: params.connectionId,
+        resource: "purchase_orders",
+        resume,
+        forceFull,
+      });
+      if (wm.resumed) anyResumed = true;
       await emit({
         resource: "purchase_orders",
         phase: "start",
-        message: "Descargando órdenes de compra…",
+        message: wm.resumed
+          ? `Órdenes de compra (incremental desde ${wm.watermarkAt?.toISOString() ?? "?"})…`
+          : "Descargando órdenes de compra…",
       });
       const list = await listPurchaseOrders();
+      const extIds = list.rows
+        .map((row) => pickExternalId(row, "id", "orderId", "uuid"))
+        .filter((x): x is string => Boolean(x));
+      const existing = await loadExistingByExternalId({
+        tenantId: params.tenantId,
+        resource: "purchase_orders",
+        externalIds: extIds,
+      });
       const values = [];
+      let maxWm: Date | null = wm.watermarkAt;
       for (const row of list.rows) {
         const ext = pickExternalId(row, "id", "orderId", "uuid");
         if (!ext) continue;
+        const docDate =
+          asDate(row.poDate) ??
+          asDate(row.poDateTS) ??
+          asDate(row.orderDate) ??
+          asDate(row.date) ??
+          asDate(row.createdAt);
+        maxWm = bumpWatermark(maxWm, docDate);
+        if (
+          shouldSkipUnchanged({
+            forceFull,
+            enrich,
+            resource: "purchase_orders",
+            listRow: row,
+            existing: existing.get(ext),
+          })
+        ) {
+          stats.purchase_orders_skipped += 1;
+          continue;
+        }
         let detail = row;
         if (enrich) {
           try {
@@ -290,7 +718,7 @@ export async function pullLoyverseBackoffice(params: {
           merchantEmail: asString(detail.merchantEmail),
           landedCosts,
           lines: lineArray(detail),
-          raw: detail,
+          raw: withListSig("purchase_orders", row, detail),
           createdAt: new Date(),
           updatedAt: new Date(),
         });
@@ -335,25 +763,67 @@ export async function pullLoyverseBackoffice(params: {
           });
         stats.purchase_orders += batch.length;
       }
+      await upsertBoCursor({
+        tenantId: params.tenantId,
+        connectionId: params.connectionId,
+        resource: "purchase_orders",
+        watermarkAt: maxWm ?? new Date(),
+      });
       await emit({
         resource: "purchase_orders",
         phase: "done",
         upserted: stats.purchase_orders,
-        message: `Órdenes de compra: ${stats.purchase_orders}`,
+        skipped: stats.purchase_orders_skipped,
+        message: `Órdenes de compra: ${stats.purchase_orders} upserts · ${stats.purchase_orders_skipped} sin cambios`,
       });
     }
 
     if (resources.includes("stock_adjustments")) {
+      const wm = await resolveBoWatermark({
+        tenantId: params.tenantId,
+        connectionId: params.connectionId,
+        resource: "stock_adjustments",
+        resume,
+        forceFull,
+      });
+      if (wm.resumed) anyResumed = true;
       await emit({
         resource: "stock_adjustments",
         phase: "start",
-        message: "Descargando ajustes de stock…",
+        message: wm.resumed
+          ? `Ajustes (incremental desde ${wm.watermarkAt?.toISOString() ?? "?"})…`
+          : "Descargando ajustes de stock…",
       });
       const list = await listStockAdjustments();
+      const extIds = list.rows
+        .map((row) => pickExternalId(row, "id", "orderId", "uuid"))
+        .filter((x): x is string => Boolean(x));
+      const existing = await loadExistingByExternalId({
+        tenantId: params.tenantId,
+        resource: "stock_adjustments",
+        externalIds: extIds,
+      });
       const values = [];
+      let maxWm: Date | null = wm.watermarkAt;
       for (const row of list.rows) {
         const ext = pickExternalId(row, "id", "orderId", "uuid");
         if (!ext) continue;
+        maxWm = bumpWatermark(
+          maxWm,
+          asDate(row.date) ?? asDate(row.createdAt) ?? asDate(row.created),
+        );
+        if (
+          shouldSkipUnchanged({
+            forceFull,
+            enrich,
+            resource: "stock_adjustments",
+            listRow: row,
+            existing: existing.get(ext),
+          })
+        ) {
+          stats.stock_adjustments_skipped += 1;
+          continue;
+        }
         let detail: BoJson = { ...row };
         if (enrich) {
           try {
@@ -388,7 +858,7 @@ export async function pullLoyverseBackoffice(params: {
             asString(detail.employeeName) ??
             (emp ? asString(emp.name) : null),
           lines: lineArray(detail),
-          raw: detail,
+          raw: withListSig("stock_adjustments", row, detail),
           createdAt: new Date(),
           updatedAt: new Date(),
         });
@@ -422,25 +892,67 @@ export async function pullLoyverseBackoffice(params: {
           });
         stats.stock_adjustments += batch.length;
       }
+      await upsertBoCursor({
+        tenantId: params.tenantId,
+        connectionId: params.connectionId,
+        resource: "stock_adjustments",
+        watermarkAt: maxWm ?? new Date(),
+      });
       await emit({
         resource: "stock_adjustments",
         phase: "done",
         upserted: stats.stock_adjustments,
-        message: `Ajustes de stock: ${stats.stock_adjustments}`,
+        skipped: stats.stock_adjustments_skipped,
+        message: `Ajustes de stock: ${stats.stock_adjustments} upserts · ${stats.stock_adjustments_skipped} sin cambios`,
       });
     }
 
     if (resources.includes("inventory_counts")) {
+      const wm = await resolveBoWatermark({
+        tenantId: params.tenantId,
+        connectionId: params.connectionId,
+        resource: "inventory_counts",
+        resume,
+        forceFull,
+      });
+      if (wm.resumed) anyResumed = true;
       await emit({
         resource: "inventory_counts",
         phase: "start",
-        message: "Descargando recuentos…",
+        message: wm.resumed
+          ? `Recuentos (incremental desde ${wm.watermarkAt?.toISOString() ?? "?"})…`
+          : "Descargando recuentos…",
       });
       const list = await listInventoryCounts();
+      const extIds = list.rows
+        .map((row) => pickExternalId(row, "id", "orderId", "uuid"))
+        .filter((x): x is string => Boolean(x));
+      const existing = await loadExistingByExternalId({
+        tenantId: params.tenantId,
+        resource: "inventory_counts",
+        externalIds: extIds,
+      });
       const values = [];
+      let maxWm: Date | null = wm.watermarkAt;
       for (const row of list.rows) {
         const ext = pickExternalId(row, "id", "orderId", "uuid");
         if (!ext) continue;
+        maxWm = bumpWatermark(
+          maxWm,
+          asDate(row.date) ?? asDate(row.createdAt) ?? asDate(row.created),
+        );
+        if (
+          shouldSkipUnchanged({
+            forceFull,
+            enrich,
+            resource: "inventory_counts",
+            listRow: row,
+            existing: existing.get(ext),
+          })
+        ) {
+          stats.inventory_counts_skipped += 1;
+          continue;
+        }
         let detail: BoJson = { ...row };
         if (enrich) {
           try {
@@ -478,7 +990,7 @@ export async function pullLoyverseBackoffice(params: {
             asString(detail.employeeName) ??
             (emp ? asString(emp.name) : null),
           lines: lineArray(detail),
-          raw: detail,
+          raw: withListSig("inventory_counts", row, detail),
           createdAt: new Date(),
           updatedAt: new Date(),
         });
@@ -512,32 +1024,77 @@ export async function pullLoyverseBackoffice(params: {
           });
         stats.inventory_counts += batch.length;
       }
+      await upsertBoCursor({
+        tenantId: params.tenantId,
+        connectionId: params.connectionId,
+        resource: "inventory_counts",
+        watermarkAt: maxWm ?? new Date(),
+      });
       await emit({
         resource: "inventory_counts",
         phase: "done",
         upserted: stats.inventory_counts,
-        message: `Recuentos: ${stats.inventory_counts}`,
+        skipped: stats.inventory_counts_skipped,
+        message: `Recuentos: ${stats.inventory_counts} upserts · ${stats.inventory_counts_skipped} sin cambios`,
       });
     }
 
     if (resources.includes("timecards")) {
+      const wm = await resolveBoWatermark({
+        tenantId: params.tenantId,
+        connectionId: params.connectionId,
+        resource: "timecards",
+        resume,
+        forceFull,
+      });
+      if (wm.resumed) anyResumed = true;
+      const listParams =
+        wm.sinceMs != null
+          ? { startDate: wm.sinceMs, endDate: Date.now() }
+          : undefined;
       await emit({
         resource: "timecards",
         phase: "start",
-        message: "Descargando ponches (timecards)…",
+        message: wm.resumed
+          ? `Ponches (incremental desde ${new Date(wm.sinceMs!).toISOString()})…`
+          : "Descargando ponches (timecards)…",
       });
-      const list = await listTimecards();
+      const list = await listTimecards(listParams);
+      const extIds = list.rows
+        .map((row) => pickExternalId(row, "id", "timecardId", "uuid"))
+        .filter((x): x is string => Boolean(x));
+      const existing = await loadExistingByExternalId({
+        tenantId: params.tenantId,
+        resource: "timecards",
+        externalIds: extIds,
+      });
       const values = [];
+      let maxWm: Date | null = wm.watermarkAt;
       for (const row of list.rows) {
         const ext = pickExternalId(row, "id", "timecardId", "uuid");
         if (!ext) continue;
+        maxWm = bumpWatermark(
+          maxWm,
+          asDate(row.clockIn) ?? asDate(row.start) ?? asDate(row.startDate),
+        );
+        if (
+          shouldSkipUnchanged({
+            forceFull,
+            enrich,
+            resource: "timecards",
+            listRow: row,
+            existing: existing.get(ext),
+          })
+        ) {
+          stats.timecards_skipped += 1;
+          continue;
+        }
         let detail: BoJson = { ...row };
         if (enrich) {
           try {
             const d = await getTimecardById(ext);
             // Live shape: { result, id, merchantName, merchantId, outletName,
             // outletId, clockIn, clockOut, historyEvents: [...] }
-            // Sample dumps sometimes strip to the historyEvents array only.
             const body = asRecord(d.json);
             if (body) {
               const history = asArray(body.historyEvents)
@@ -609,7 +1166,7 @@ export async function pullLoyverseBackoffice(params: {
           isOutsideOfRange: asBool(detail.isOutsideOfRange),
           editedAt: asDate(detail.editDate) ?? asDate(detail.editedAt),
           note: asString(detail.comment) ?? asString(detail.notes),
-          raw: detail,
+          raw: withListSig("timecards", row, detail),
           createdAt: new Date(),
           updatedAt: new Date(),
         });
@@ -645,56 +1202,105 @@ export async function pullLoyverseBackoffice(params: {
           });
         stats.timecards += batch.length;
       }
+      await upsertBoCursor({
+        tenantId: params.tenantId,
+        connectionId: params.connectionId,
+        resource: "timecards",
+        watermarkAt: maxWm ?? new Date(),
+      });
       await emit({
         resource: "timecards",
         phase: "done",
         upserted: stats.timecards,
-        message: `Ponches: ${stats.timecards}`,
+        skipped: stats.timecards_skipped,
+        message: `Ponches: ${stats.timecards} upserts · ${stats.timecards_skipped} sin cambios`,
       });
     }
 
     if (resources.includes("timeclock")) {
+      const wm = await resolveBoWatermark({
+        tenantId: params.tenantId,
+        connectionId: params.connectionId,
+        resource: "timeclock",
+        resume,
+        forceFull,
+      });
+      if (wm.resumed) anyResumed = true;
+      const listParams =
+        wm.sinceMs != null
+          ? { startDate: wm.sinceMs, endDate: Date.now() }
+          : undefined;
       await emit({
         resource: "timeclock",
         phase: "start",
-        message: "Descargando horas (timeclock)…",
+        message: wm.resumed
+          ? `Horas (incremental desde ${new Date(wm.sinceMs!).toISOString()})…`
+          : "Descargando horas (timeclock)…",
       });
-      const list = await listTimeclockReport();
-      const values = list.rows
-        .map((row, idx) => {
-          const ext =
-            pickExternalId(row, "id", "employeeId", "merchantId", "uuid") ??
-            `row_${idx}_${asString(row.name) ?? "x"}`;
-          const emp = asRecord(row.employee) ?? asRecord(row.merchant);
-          const store = storeFields(row);
-          return {
-            id: stableId("bo_tcl", params.tenantId, ext, "timeclock_row"),
-            tenantId: params.tenantId,
-            connectionId: params.connectionId,
-            externalId: ext,
-            kind: "timeclock_row" as const,
-            employeeExternalId:
-              pickExternalId(row, "employeeId", "merchantId") ??
-              (emp ? pickExternalId(emp, "id") : null),
-            employeeName:
-              asString(row.employeeName) ??
-              asString(row.name) ??
-              (emp ? asString(emp.name) : null),
-            ...store,
-            clockInAt: asDate(row.startDate) ?? asDate(row.from),
-            clockOutAt: asDate(row.endDate) ?? asDate(row.to),
-            durationHours: hoursFromBoDuration(row),
-            eventType: asString(row.eventType),
-            isOpened: asBool(row.isOpened),
-            isOutsideOfRange: asBool(row.isOutsideOfRange),
-            editedAt: asDate(row.editDate) ?? asDate(row.editedAt),
-            note: asString(row.comment) ?? asString(row.notes),
-            raw: row,
-            createdAt: new Date(),
-            updatedAt: new Date(),
-          };
-        })
-        .filter(Boolean);
+      const list = await listTimeclockReport(listParams);
+      const extIds = list.rows.map((row, idx) => {
+        return (
+          pickExternalId(row, "id", "employeeId", "merchantId", "uuid") ??
+          `row_${idx}_${asString(row.name) ?? "x"}`
+        );
+      });
+      const existing = await loadExistingByExternalId({
+        tenantId: params.tenantId,
+        resource: "timeclock",
+        externalIds: extIds,
+      });
+      const values = [];
+      let maxWm: Date | null = wm.watermarkAt;
+      for (let idx = 0; idx < list.rows.length; idx++) {
+        const row = list.rows[idx]!;
+        const ext =
+          pickExternalId(row, "id", "employeeId", "merchantId", "uuid") ??
+          `row_${idx}_${asString(row.name) ?? "x"}`;
+        maxWm = bumpWatermark(
+          maxWm,
+          asDate(row.startDate) ?? asDate(row.from) ?? asDate(row.clockIn),
+        );
+        if (
+          shouldSkipUnchanged({
+            forceFull,
+            enrich: false,
+            resource: "timeclock",
+            listRow: row,
+            existing: existing.get(ext),
+          })
+        ) {
+          stats.timeclock_skipped += 1;
+          continue;
+        }
+        const emp = asRecord(row.employee) ?? asRecord(row.merchant);
+        const store = storeFields(row);
+        values.push({
+          id: stableId("bo_tcl", params.tenantId, ext, "timeclock_row"),
+          tenantId: params.tenantId,
+          connectionId: params.connectionId,
+          externalId: ext,
+          kind: "timeclock_row" as const,
+          employeeExternalId:
+            pickExternalId(row, "employeeId", "merchantId") ??
+            (emp ? pickExternalId(emp, "id") : null),
+          employeeName:
+            asString(row.employeeName) ??
+            asString(row.name) ??
+            (emp ? asString(emp.name) : null),
+          ...store,
+          clockInAt: asDate(row.startDate) ?? asDate(row.from),
+          clockOutAt: asDate(row.endDate) ?? asDate(row.to),
+          durationHours: hoursFromBoDuration(row),
+          eventType: asString(row.eventType),
+          isOpened: asBool(row.isOpened),
+          isOutsideOfRange: asBool(row.isOutsideOfRange),
+          editedAt: asDate(row.editDate) ?? asDate(row.editedAt),
+          note: asString(row.comment) ?? asString(row.notes),
+          raw: withListSig("timeclock", row, row),
+          createdAt: new Date(),
+          updatedAt: new Date(),
+        });
+      }
       for (const batch of chunk(values, 50)) {
         if (!batch.length) continue;
         await db
@@ -726,21 +1332,51 @@ export async function pullLoyverseBackoffice(params: {
           });
         stats.timeclock += batch.length;
       }
+      await upsertBoCursor({
+        tenantId: params.tenantId,
+        connectionId: params.connectionId,
+        resource: "timeclock",
+        watermarkAt: maxWm ?? new Date(),
+      });
       await emit({
         resource: "timeclock",
         phase: "done",
         upserted: stats.timeclock,
-        message: `Horas (timeclock): ${stats.timeclock}`,
+        skipped: stats.timeclock_skipped,
+        message: `Horas (timeclock): ${stats.timeclock} upserts · ${stats.timeclock_skipped} sin cambios`,
       });
     }
 
-    const message = `Back Office OK: PO ${stats.purchase_orders}, ajustes ${stats.stock_adjustments}, recuentos ${stats.inventory_counts}, ponches ${stats.timecards}, horas ${stats.timeclock}`;
+    const skippedTotal =
+      stats.purchase_orders_skipped +
+      stats.stock_adjustments_skipped +
+      stats.inventory_counts_skipped +
+      stats.timecards_skipped +
+      stats.timeclock_skipped;
+    const upsertedTotal =
+      stats.purchase_orders +
+      stats.stock_adjustments +
+      stats.inventory_counts +
+      stats.timecards +
+      stats.timeclock;
+    const modeLabel = forceFull
+      ? "completo"
+      : anyResumed
+        ? "incremental"
+        : "inicial";
+    const message = `Back Office ${modeLabel}: ${upsertedTotal} upserts · ${skippedTotal} sin cambios (PO ${stats.purchase_orders}/${stats.purchase_orders_skipped}, ajustes ${stats.stock_adjustments}/${stats.stock_adjustments_skipped}, recuentos ${stats.inventory_counts}/${stats.inventory_counts_skipped}, ponches ${stats.timecards}/${stats.timecards_skipped}, horas ${stats.timeclock}/${stats.timeclock_skipped})`;
     await db
       .update(syncRuns)
       .set({ status: "ok", finishedAt: new Date(), stats, error: null })
       .where(eq(syncRuns.id, runId));
     await emit({ resource: "all", phase: "done", message });
-    return { ok: true, message, stats };
+    return {
+      ok: true,
+      message,
+      resumed: anyResumed,
+      forceFull,
+      stats,
+    };
   } catch (err) {
     const message = err instanceof Error ? err.message : "error Back Office";
     await db
@@ -748,6 +1384,12 @@ export async function pullLoyverseBackoffice(params: {
       .set({ status: "error", finishedAt: new Date(), stats, error: message })
       .where(eq(syncRuns.id, runId));
     await emit({ resource: "all", phase: "error", message });
-    return { ok: false, message, stats };
+    return {
+      ok: false,
+      message,
+      resumed: anyResumed,
+      forceFull,
+      stats,
+    };
   }
 }

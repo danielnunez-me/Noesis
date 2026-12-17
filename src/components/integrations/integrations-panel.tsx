@@ -698,17 +698,25 @@ export function IntegrationsPanel({
                             kind="backoffice"
                             label={
                               loy.backofficeConfigured
-                                ? "Sync Back Office (OC / stock / ponche)"
+                                ? "Sync Back Office (solo nuevos/cambios)"
                                 : "Probar Sync Back Office (faltan credenciales)"
                             }
                             resources="purchase_orders,stock_adjustments,inventory_counts,timecards,timeclock"
                           />
+                          {loy.backofficeConfigured ? (
+                            <SyncButton
+                              kind="backoffice"
+                              forceFull
+                              label="Re-sync completo Back Office"
+                              resources="purchase_orders,stock_adjustments,inventory_counts,timecards,timeclock"
+                            />
+                          ) : null}
                         </div>
                         <p className="text-xs text-[var(--muted-foreground)]">
                           Back Office usa login r.loyverse.com (no es la API
-                          pública). Órdenes de compra, ajuste de stock,
-                          recuentos y ponche aparecen en Datos tras un sync
-                          exitoso.
+                          pública). Por defecto reanuda desde watermarks y
+                          omite filas sin cambios; usa re-sync completo solo
+                          cuando haga falta.
                         </p>
                         {statusProbe ? (
                           <p className="text-xs text-[var(--muted-foreground)]">

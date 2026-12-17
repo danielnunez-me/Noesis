@@ -8,6 +8,8 @@
  *   npm run sync:backoffice -- --resources purchase_orders,timecards
  *   npm run sync:backoffice -- --tenant <id> --connection <id>
  *   npm run sync:backoffice -- --no-enrich
+ *   npm run sync:backoffice -- --full          # force full re-sync
+ *   npm run sync:backoffice -- --no-resume     # ignore watermarks
  */
 import "dotenv/config";
 import { isLoyverseBackofficeConfigured } from "../src/lib/env";
@@ -59,6 +61,8 @@ async function main() {
 
   const resources = parseResources(arg("--resources"));
   const enrichDetails = !hasFlag("--no-enrich");
+  const forceFull = hasFlag("--full") || hasFlag("--force");
+  const resume = !forceFull && !hasFlag("--no-resume");
   const tenantArg = arg("--tenant");
   const connectionArg = arg("--connection");
 
@@ -76,6 +80,8 @@ async function main() {
     connectionId,
     resources: resources ?? ALL,
     enrichDetails,
+    resume,
+    forceFull,
     localDefaults:
       tenantId === LOCAL_TENANT_ID && connectionId === LOCAL_BO_CONNECTION_ID,
   });
@@ -85,6 +91,8 @@ async function main() {
     connectionId,
     resources,
     enrichDetails,
+    resume,
+    forceFull,
     onProgress: (p) => {
       console.info(`[sync:backoffice] ${p.phase}`, p.message);
     },

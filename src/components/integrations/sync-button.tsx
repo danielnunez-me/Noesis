@@ -35,6 +35,8 @@ export function SyncButton({
       if (kind === "backoffice") {
         const qs = new URLSearchParams();
         if (resources) qs.set("resources", resources);
+        if (forceFull) qs.set("force", "1");
+        else qs.set("resume", "1");
         const res = await fetch(
           `/api/integrations/loyverse/backoffice/sync?${qs.toString()}`,
           { method: "POST" },
@@ -42,6 +44,8 @@ export function SyncButton({
         const data = (await res.json()) as {
           ok?: boolean;
           message?: string;
+          resumed?: boolean;
+          forceFull?: boolean;
           stats?: Record<string, number>;
         };
         if (!res.ok || !data.ok) {
