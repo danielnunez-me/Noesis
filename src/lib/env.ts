@@ -44,6 +44,12 @@ export const env = {
     clientSecret: process.env.LOYVERSE_CLIENT_SECRET ?? "",
     /** Personal Access Token (Ficha de Acceso) for local/dev Bearer smoke only. */
     accessToken: process.env.LOYVERSE_ACCESS_TOKEN ?? "",
+    /**
+     * Back Office (r.loyverse.com) owner login — server-only.
+     * Never log these values.
+     */
+    email: process.env.LOYVERSE_EMAIL ?? "",
+    password: process.env.LOYVERSE_PASSWORD ?? "",
     redirectUri:
       process.env.LOYVERSE_REDIRECT_URI ??
       "http://localhost:3000/api/integrations/loyverse/oauth/callback",
@@ -85,6 +91,11 @@ export function isLoyverseConfigured(): boolean {
 /** Local/dev Personal Access Token (Bearer) — not a substitute for OAuth in production. */
 export function isLoyversePatConfigured(): boolean {
   return Boolean(env.loyverse.accessToken);
+}
+
+/** Back Office email/password for undocumented r.loyverse.com ownercab sync. */
+export function isLoyverseBackofficeConfigured(): boolean {
+  return Boolean(env.loyverse.email && env.loyverse.password);
 }
 
 /** Prefer OAuth when both are set; PAT is for local smoke tests. */

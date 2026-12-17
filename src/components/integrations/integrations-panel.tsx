@@ -22,12 +22,15 @@ type IntegrationsPayload = {
     loyverse: {
       oauthConfigured: boolean;
       patConfigured: boolean;
+      backofficeConfigured: boolean;
       redirectUri: string;
       scopes: string;
       scopeList: string[];
       clientIdMasked: string | null;
       hasClientSecret: boolean;
       hasPatToken: boolean;
+      hasBackofficeEmail: boolean;
+      hasBackofficePassword: boolean;
       authorizeUrl: string;
       tokenUrl: string;
       webhookPath: string;
@@ -549,6 +552,26 @@ export function IntegrationsPanel({
                       </div>
                       <div>
                         <dt className="text-xs text-[var(--muted-foreground)]">
+                          Back Office email
+                        </dt>
+                        <dd className="mt-1 font-mono text-xs">
+                          {loy.hasBackofficeEmail
+                            ? "•••••••• (presente)"
+                            : "— no configurado —"}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-xs text-[var(--muted-foreground)]">
+                          Back Office password
+                        </dt>
+                        <dd className="mt-1 font-mono text-xs">
+                          {loy.hasBackofficePassword
+                            ? "•••••••• (presente)"
+                            : "— no configurado —"}
+                        </dd>
+                      </div>
+                      <div>
+                        <dt className="text-xs text-[var(--muted-foreground)]">
                           Redirect URI
                         </dt>
                         <dd className="mt-1 break-all font-mono text-[11px]">
@@ -556,6 +579,19 @@ export function IntegrationsPanel({
                         </dd>
                       </div>
                     </dl>
+                    {!loy.backofficeConfigured ? (
+                      <p className="border-t border-amber-700/25 bg-amber-50 px-3 py-2.5 text-sm text-amber-950 dark:border-amber-400/30 dark:bg-amber-500/15 dark:text-amber-100">
+                        Sync Back Office pendiente: configura{" "}
+                        <span className="font-mono text-xs">
+                          LOYVERSE_EMAIL
+                        </span>{" "}
+                        y{" "}
+                        <span className="font-mono text-xs">
+                          LOYVERSE_PASSWORD
+                        </span>{" "}
+                        en secretos del entorno (nunca en el chat).
+                      </p>
+                    ) : null}
                     {patStatus?.ok ? (
                       <p className="border-t border-emerald-700/25 bg-emerald-100 px-3 py-2.5 text-sm font-medium text-emerald-950 dark:border-emerald-400/30 dark:bg-emerald-500/20 dark:text-emerald-100">
                         {patStatus.message}
@@ -649,7 +685,22 @@ export function IntegrationsPanel({
                               />
                             </>
                           ) : null}
+                          <SyncButton
+                            kind="backoffice"
+                            label={
+                              loy.backofficeConfigured
+                                ? "Sync Back Office (OC / stock / ponche)"
+                                : "Probar Sync Back Office (faltan credenciales)"
+                            }
+                            resources="purchase_orders,stock_adjustments,inventory_counts,timecards,timeclock"
+                          />
                         </div>
+                        <p className="text-xs text-[var(--muted-foreground)]">
+                          Back Office usa login r.loyverse.com (no es la API
+                          pública). Órdenes de compra, ajuste de stock,
+                          recuentos y ponche aparecen en Datos tras un sync
+                          exitoso.
+                        </p>
                         {statusProbe ? (
                           <p className="text-xs text-[var(--muted-foreground)]">
                             {statusProbe}

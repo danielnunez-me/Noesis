@@ -3,6 +3,7 @@ export * from "./tenancy";
 export * from "./rbac";
 export * from "./pos";
 export * from "./mirrors";
+export * from "./backoffice";
 export * from "./chat";
 export * from "./manual";
 export * from "./presets";

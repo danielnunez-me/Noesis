@@ -151,7 +151,14 @@ export function lastMonthDateRange(now: Date = new Date()): {
 export function defaultDatosFiltersForResource(
   resource: ResourceId,
 ): DatosFilters {
-  if (resource === "turnos" || resource === "recibos") {
+  if (
+    resource === "turnos" ||
+    resource === "recibos" ||
+    resource === "ordenes_compra" ||
+    resource === "ajustes_stock" ||
+    resource === "recuentos" ||
+    resource === "ponche_horas"
+  ) {
     const { dateFrom, dateTo } = lastMonthDateRange();
     return { ...EMPTY_DATOS_FILTERS, dateFrom, dateTo };
   }
@@ -193,6 +200,10 @@ type ResourceId =
   | "tiendas"
   | "turnos"
   | "recibos"
+  | "ordenes_compra"
+  | "ajustes_stock"
+  | "recuentos"
+  | "ponche_horas"
   | "manuales";
 
 function stripHtml(input: string): string {
@@ -507,6 +518,11 @@ function relevantKeys(resource: ResourceId): (keyof DatosFilters)[] {
         "minTotal",
         "maxTotal",
       ];
+    case "ordenes_compra":
+    case "ajustes_stock":
+    case "recuentos":
+    case "ponche_horas":
+      return ["dateFrom", "dateTo", "shiftStoreName", "hasName"];
     case "manuales":
       return ["hasName", "hasDescription", "manualCategory"];
     case "modificadores":
@@ -777,6 +793,24 @@ export function applyDatosFilters(
         )
       ) {
         return false;
+      }
+    }
+
+    if (
+      resource === "ordenes_compra" ||
+      resource === "ajustes_stock" ||
+      resource === "recuentos" ||
+      resource === "ponche_horas"
+    ) {
+      const dateVal =
+        row.fecha ?? row.entrada ?? row.documentDate ?? row.clockInAt;
+      if (!matchesDateRange(dateVal, filters.dateFrom, filters.dateTo)) {
+        return false;
+      }
+      if (filters.shiftStoreName) {
+        if (textOf(row, ["tienda", "store"]).trim() !== filters.shiftStoreName) {
+          return false;
+        }
       }
     }
 
@@ -1426,6 +1460,30 @@ export function DatosFilterDrawer(props: {
                 </div>
               </Section>
             </>
+          )}
+
+          {(resource === "ordenes_compra" ||
+            resource === "ajustes_stock" ||
+            resource === "recuentos" ||
+            resource === "ponche_horas") && (
+            <Section title="Fecha (Back Office)">
+              <div className="grid grid-cols-2 gap-3">
+                <DateField
+                  label="Desde"
+                  value={draft.dateFrom}
+                  onChange={(v) => set("dateFrom", v)}
+                />
+                <DateField
+                  label="Hasta"
+                  value={draft.dateTo}
+                  onChange={(v) => set("dateTo", v)}
+                />
+              </div>
+              <p className="text-[11px] text-[var(--muted-foreground)]">
+                Por defecto: último mes. Los datos viven en Postgres tras sync
+                Back Office.
+              </p>
+            </Section>
           )}
 
           {resource === "turnos" && (

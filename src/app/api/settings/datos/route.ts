@@ -31,6 +31,10 @@ import {
   isRealVariantSet,
   isSoleDefaultVariantSet,
 } from "@/modules/sync/loyverse-item-shape";
+import {
+  isBoDatosResource,
+  loadBoDatosRows,
+} from "@/modules/datos/backoffice-rows";
 
 /**
  * Top-level browser resources. Variants + inventory nest under productos
@@ -50,6 +54,10 @@ const RESOURCES = [
   "tiendas",
   "turnos",
   "recibos",
+  "ordenes_compra",
+  "ajustes_stock",
+  "recuentos",
+  "ponche_horas",
   "manuales",
 ] as const;
 
@@ -97,6 +105,21 @@ export async function GET(req: NextRequest) {
       { error: "resource inválido", resources: RESOURCES },
       { status: 400 },
     );
+  }
+
+  if (isBoDatosResource(resource)) {
+    const data = await loadBoDatosRows({
+      tenantId,
+      resource,
+      limit,
+      dateFromAt,
+      dateToAt,
+    });
+    return NextResponse.json({
+      tenantId,
+      resource,
+      ...data,
+    });
   }
 
   const db = getDb();

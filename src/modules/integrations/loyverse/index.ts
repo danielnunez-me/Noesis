@@ -10,3 +10,4 @@ export {
 } from "./constants";
 export { encryptToken, decryptToken } from "./crypto";
 export { LoyverseConnector, loyverseConnector } from "./oauth";
+export * from "./backoffice";

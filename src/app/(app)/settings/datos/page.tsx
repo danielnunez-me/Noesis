@@ -43,6 +43,7 @@ import {
 } from "@/components/settings/datos-filter-drawer";
 import { DatosDeleteDialog } from "@/components/settings/datos-delete-dialog";
 import { DatosEditDrawer } from "@/components/settings/datos-edit-drawer";
+import { DatosBoDrawer } from "@/components/settings/datos-bo-drawer";
 import { DatosReceiptDrawer } from "@/components/settings/datos-receipt-drawer";
 import { DatosShiftDrawer } from "@/components/settings/datos-shift-drawer";
 import { SettingsTabStrip } from "@/components/settings/settings-tab-strip";
@@ -63,6 +64,10 @@ const RESOURCES = [
   { id: "tiendas", label: "Tiendas" },
   { id: "turnos", label: "Turnos" },
   { id: "recibos", label: "Recibos" },
+  { id: "ordenes_compra", label: "Órdenes de compra" },
+  { id: "ajustes_stock", label: "Ajuste de stock" },
+  { id: "recuentos", label: "Recuentos" },
+  { id: "ponche_horas", label: "Ponche / Horas" },
   { id: "manuales", label: "Manuales" },
 ] as const;
 
@@ -537,9 +542,16 @@ export default function DatosSettingsPage() {
       limit: "20000",
     });
     if (filters.showDeleted) params.set("includeDeleted", "1");
-    // Server-side date window for Turnos/Recibos (default = last month).
+    // Server-side date window for large historical / BO tables (default = last month).
     // If filters have not been hydrated yet on tab switch, still scope the fetch.
-    if (requested === "turnos" || requested === "recibos") {
+    if (
+      requested === "turnos" ||
+      requested === "recibos" ||
+      requested === "ordenes_compra" ||
+      requested === "ajustes_stock" ||
+      requested === "recuentos" ||
+      requested === "ponche_horas"
+    ) {
       const range =
         filters.dateFrom || filters.dateTo
           ? { dateFrom: filters.dateFrom, dateTo: filters.dateTo }
@@ -709,10 +721,19 @@ export default function DatosSettingsPage() {
   const rangeStart = total === 0 ? 0 : (safePage - 1) * pageSize + 1;
   const rangeEnd = Math.min(safePage * pageSize, total);
 
+  const isBoResource =
+    resource === "ordenes_compra" ||
+    resource === "ajustes_stock" ||
+    resource === "recuentos" ||
+    resource === "ponche_horas";
   const canEditRow = Boolean(
-    editable || writableResource || writableForResource(resource),
+    editable ||
+      writableResource ||
+      writableForResource(resource) ||
+      isBoResource,
   );
-  const canViewRow = resource === "turnos" || resource === "recibos";
+  const canViewRow =
+    resource === "turnos" || resource === "recibos" || isBoResource;
 
   function toggleSort(col: string) {
     if (sortKey !== col) {
@@ -795,6 +816,12 @@ export default function DatosSettingsPage() {
     }
     if (resource === "turnos" || resource === "recibos") {
       setDrawerMode("view");
+      setEditingRow(row);
+      setDrawerOpen(true);
+      return;
+    }
+    if (isBoResource) {
+      setDrawerMode("mirror");
       setEditingRow(row);
       setDrawerOpen(true);
       return;
@@ -1294,6 +1321,38 @@ export default function DatosSettingsPage() {
       {drawerOpen &&
       drawerMode === "mirror" &&
       editingRow &&
+      isBoResource ? (
+        <DatosBoDrawer
+          open
+          row={editingRow}
+          kind={
+            (writableResource as
+              | "purchase_orders"
+              | "stock_adjustments"
+              | "inventory_counts"
+              | "timecards"
+              | null) ??
+            (resource === "ordenes_compra"
+              ? "purchase_orders"
+              : resource === "ajustes_stock"
+                ? "stock_adjustments"
+                : resource === "recuentos"
+                  ? "inventory_counts"
+                  : "timecards")
+          }
+          onClose={closeDrawer}
+          onSaved={() => {
+            setMessage("Actualizado desde Back Office");
+            setError(null);
+            void load();
+          }}
+        />
+      ) : null}
+
+      {drawerOpen &&
+      drawerMode === "mirror" &&
+      editingRow &&
+      !isBoResource &&
       (writableResource ?? writableForResource(resource)) ? (
         <DatosEditDrawer
           open

@@ -6,6 +6,7 @@ import {
 import { PERMISSIONS } from "@/modules/rbac/permissions";
 import {
   isGeminiConfigured,
+  isLoyverseBackofficeConfigured,
   isLoyverseConfigured,
   isLoyversePatConfigured,
   env,
@@ -64,12 +65,15 @@ export async function GET() {
         name: "Loyverse",
         oauthConfigured: isLoyverseConfigured(),
         patConfigured: isLoyversePatConfigured(),
+        backofficeConfigured: isLoyverseBackofficeConfigured(),
         redirectUri: env.loyverse.redirectUri,
         scopes: env.loyverse.scopes,
         scopeList,
         clientIdMasked,
         hasClientSecret: Boolean(env.loyverse.clientSecret),
         hasPatToken: isLoyversePatConfigured(),
+        hasBackofficeEmail: Boolean(env.loyverse.email),
+        hasBackofficePassword: Boolean(env.loyverse.password),
         authorizeUrl: "https://api.loyverse.com/oauth/authorize",
         tokenUrl: "https://api.loyverse.com/oauth/token",
         webhookPath: "/api/webhooks/loyverse",
