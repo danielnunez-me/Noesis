@@ -8,6 +8,7 @@ export * from "./chat";
 export * from "./manual";
 export * from "./expenses";
 export * from "./partners";
+export * from "./payroll";
 export * from "./presets";
 export * from "./settings";
 export * from "./audit";

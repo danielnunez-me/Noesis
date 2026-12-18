@@ -84,6 +84,10 @@ export type DatosFilters = {
   expenseStatus: string;
   /** Socios: activo / inactivo. */
   partnerStatus: string;
+  /** Nómina: empleado display name. */
+  payrollEmployeeName: string;
+  /** Nómina: pendiente / pagado. */
+  payrollStatus: string;
   /** When true, Datos API includes soft-deleted rows (visual cue in table). */
   showDeleted: boolean;
 };
@@ -148,6 +152,8 @@ export const EMPTY_DATOS_FILTERS: DatosFilters = {
   expensePaymentMethod: "",
   expenseStatus: "",
   partnerStatus: "",
+  payrollEmployeeName: "",
+  payrollStatus: "",
   showDeleted: false,
 };
 
@@ -199,7 +205,8 @@ export function defaultDatosFiltersForResource(
     resource === "ajustes_stock" ||
     resource === "recuentos" ||
     resource === "ponche_horas" ||
-    resource === "gastos"
+    resource === "gastos" ||
+    resource === "nomina"
   ) {
     const { dateFrom, dateTo } = currentMonthDateRange();
     return { ...EMPTY_DATOS_FILTERS, dateFrom, dateTo };
@@ -221,7 +228,8 @@ export function resourceSupportsSoftDelete(resource: ResourceId): boolean {
     resource === "impuestos" ||
     resource === "dispositivos_pos" ||
     resource === "gastos" ||
-    resource === "socios"
+    resource === "socios" ||
+    resource === "nomina"
   );
 }
 
@@ -257,7 +265,8 @@ type ResourceId =
   | "recuentos"
   | "ponche_horas"
   | "gastos"
-  | "socios";
+  | "socios"
+  | "nomina";
 
 function stripHtml(input: string): string {
   return input
@@ -655,6 +664,14 @@ function relevantKeys(resource: ResourceId): (keyof DatosFilters)[] {
       ];
     case "socios":
       return [...softDelete, "partnerStatus", "hasEmail", "hasPhone"];
+    case "nomina":
+      return [
+        ...softDelete,
+        "dateFrom",
+        "dateTo",
+        "payrollEmployeeName",
+        "payrollStatus",
+      ];
     case "modificadores":
     case "tipos_pago":
     case "impuestos":
@@ -1030,6 +1047,33 @@ export function applyDatosFilters(
       const hasPhone = Boolean(phone && phone !== "—");
       if (!matchesTri(hasEmail, filters.hasEmail)) return false;
       if (!matchesTri(hasPhone, filters.hasPhone)) return false;
+    }
+
+    if (resource === "nomina") {
+      // Period overlap with filter window (by period end / start dates).
+      if (filters.dateFrom || filters.dateTo) {
+        const start = rowDateKey(row.periodoInicio ?? row.periodStart);
+        const end = rowDateKey(row.periodoFin ?? row.periodEnd);
+        if (!start || !end) return false;
+        if (filters.dateFrom && end < filters.dateFrom) return false;
+        if (filters.dateTo && start > filters.dateTo) return false;
+      }
+      if (filters.payrollEmployeeName) {
+        if (
+          textOf(row, ["empleado", "employeeName"]).trim() !==
+          filters.payrollEmployeeName
+        ) {
+          return false;
+        }
+      }
+      if (filters.payrollStatus) {
+        if (
+          textOf(row, ["estado", "status"]).trim().toLowerCase() !==
+          filters.payrollStatus.trim().toLowerCase()
+        ) {
+          return false;
+        }
+      }
     }
 
     if (resource === "turnos") {
@@ -1874,6 +1918,48 @@ export function DatosFilterDrawer(props: {
                 label="Tiene teléfono"
                 value={draft.hasPhone}
                 onChange={(v) => set("hasPhone", v)}
+              />
+            </Section>
+          )}
+
+          {resource === "nomina" && (
+            <Section title="Nómina">
+              <div className="grid grid-cols-2 gap-3">
+                <DateField
+                  label="Desde"
+                  value={draft.dateFrom}
+                  onChange={(v) => set("dateFrom", v)}
+                />
+                <DateField
+                  label="Hasta"
+                  value={draft.dateTo}
+                  onChange={(v) => set("dateTo", v)}
+                />
+              </div>
+              <p className="text-[11px] text-[var(--muted-foreground)]">
+                Filtra por solapamiento con el período de la nómina.
+              </p>
+              <SelectField
+                label="Empleado"
+                value={draft.payrollEmployeeName}
+                onChange={(v) => set("payrollEmployeeName", v)}
+                options={[
+                  { value: "", label: "Cualquiera" },
+                  ...(filterOptions?.employees ?? []).map((s) => ({
+                    value: s,
+                    label: s,
+                  })),
+                ]}
+              />
+              <SelectField
+                label="Estado"
+                value={draft.payrollStatus}
+                onChange={(v) => set("payrollStatus", v)}
+                options={[
+                  { value: "", label: "Cualquiera" },
+                  { value: "pendiente", label: "Pendiente" },
+                  { value: "pagado", label: "Pagado" },
+                ]}
               />
             </Section>
           )}

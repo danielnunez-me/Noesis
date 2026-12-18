@@ -81,13 +81,20 @@ export function writableForResource(
     ponche_horas: null,
     gastos: "gastos",
     socios: "socios",
+    nomina: "nomina",
   };
   return map[resource] ?? null;
 }
 
 /** Modules that support toolbar «Nuevo» (create via drawer). */
 export function canCreateForResource(resource: string): boolean {
-  if (resource === "gastos" || resource === "socios") return true;
+  if (
+    resource === "gastos" ||
+    resource === "socios" ||
+    resource === "nomina"
+  ) {
+    return true;
+  }
   const w = writableForResource(resource);
   if (!w) return false;
   // Empleados: edit Rol only (no create). Timecards/shifts/receipts view-only.
@@ -111,7 +118,13 @@ export function canCreateForResource(resource: string): boolean {
 export function dataOriginLabel(
   resource: string,
 ): "Loyverse + Local" | "Solo Local" | "Solo Loyverse" {
-  if (resource === "gastos" || resource === "socios") return "Solo Local";
+  if (
+    resource === "gastos" ||
+    resource === "socios" ||
+    resource === "nomina"
+  ) {
+    return "Solo Local";
+  }
   if (resource === "empleados") return "Loyverse + Local";
   if (
     resource === "productos" ||

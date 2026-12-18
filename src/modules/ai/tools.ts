@@ -15,6 +15,7 @@ import { getDb } from "@/lib/db/client";
 import {
   expenses,
   partners,
+  payrollRuns,
   manualEntries,
   mirroredCategories,
   mirroredCustomers,
@@ -1000,6 +1001,91 @@ export function createTenantTools(tenantId: string | null) {
               err instanceof Error
                 ? err.message
                 : "Error consultando gastos",
+            source: "postgres_local",
+          };
+        }
+      },
+    }),
+
+    query_payroll: tool({
+      description:
+        "Consulta nómina Solo Local vinculada a empleados. Excluye soft-deleted. Nunca Loyverse.",
+      inputSchema: z.object({
+        employeeName: z.string().optional(),
+        status: z.enum(["pendiente", "pagado"]).optional(),
+        q: z.string().optional(),
+        limit: z.number().int().min(1).max(50).optional(),
+      }),
+      execute: async ({ employeeName, status, q, limit }) => {
+        if (!tenantId) {
+          return {
+            status: "not_connected" as const,
+            message: "Sin contexto de tenant.",
+            source: "postgres_local",
+          };
+        }
+        try {
+          const db = getDb();
+          const conditions = [
+            eq(payrollRuns.tenantId, tenantId),
+            isNull(payrollRuns.deletedAt),
+          ];
+          if (status) {
+            conditions.push(eq(payrollRuns.status, status));
+          }
+          if (employeeName?.trim()) {
+            conditions.push(
+              sql`lower(${payrollRuns.employeeName}) like ${likeNeedle(employeeName)}`,
+            );
+          }
+          if (q?.trim()) {
+            const needle = likeNeedle(q);
+            conditions.push(
+              sql`(lower(${payrollRuns.employeeName}) like ${needle} or lower(coalesce(${payrollRuns.notes}, '')) like ${needle} or lower(${payrollRuns.status}) like ${needle})`,
+            );
+          }
+          const rows = await db
+            .select({
+              id: payrollRuns.id,
+              employeeExternalId: payrollRuns.employeeExternalId,
+              employeeName: payrollRuns.employeeName,
+              periodStart: payrollRuns.periodStart,
+              periodEnd: payrollRuns.periodEnd,
+              baseSalary: payrollRuns.baseSalary,
+              overtimePay: payrollRuns.overtimePay,
+              commissions: payrollRuns.commissions,
+              bonuses: payrollRuns.bonuses,
+              deductions: payrollRuns.deductions,
+              netTotal: payrollRuns.netTotal,
+              paymentMethod: payrollRuns.paymentMethod,
+              paidAt: payrollRuns.paidAt,
+              status: payrollRuns.status,
+            })
+            .from(payrollRuns)
+            .where(and(...conditions))
+            .orderBy(desc(payrollRuns.periodEnd))
+            .limit(limit ?? 40);
+          if (!rows.length) {
+            return {
+              status: "empty" as const,
+              message: "Sin nóminas locales (activas).",
+              tenantId,
+              source: "postgres_local",
+            };
+          }
+          return {
+            status: "ok" as const,
+            tenantId,
+            source: "postgres_local",
+            payroll: rows,
+          };
+        } catch (err) {
+          return {
+            status: "error" as const,
+            message:
+              err instanceof Error
+                ? err.message
+                : "Error consultando nómina",
             source: "postgres_local",
           };
         }

@@ -9,6 +9,7 @@ import { getDb } from "@/lib/db/client";
 import {
   expenses,
   partners,
+  payrollRuns,
   mirroredCategories,
   mirroredCustomers,
   mirroredDiscounts,
@@ -60,6 +61,7 @@ const RESOURCES = [
   "ponche_horas",
   "gastos",
   "socios",
+  "nomina",
 ] as const;
 
 type Resource = (typeof RESOURCES)[number];
@@ -615,6 +617,59 @@ export async function GET(req: NextRequest) {
       })),
     });
   }
+
+  if (resource === "nomina") {
+    const rows = await db
+      .select()
+      .from(payrollRuns)
+      .where(
+        and(
+          eq(payrollRuns.tenantId, tenantId),
+          includeDeleted
+            ? undefined
+            : sql`${payrollRuns.deletedAt} is null`,
+          dateFromAt ? gte(payrollRuns.periodEnd, dateFromAt) : undefined,
+          dateToAt ? lte(payrollRuns.periodStart, dateToAt) : undefined,
+          needle
+            ? sql`(
+                lower(${payrollRuns.employeeName}) like ${needle}
+                or lower(${payrollRuns.employeeExternalId}) like ${needle}
+                or lower(coalesce(${payrollRuns.notes}, '')) like ${needle}
+                or lower(${payrollRuns.status}) like ${needle}
+              )`
+            : undefined,
+        ),
+      )
+      .orderBy(desc(payrollRuns.periodEnd))
+      .limit(limit);
+    return NextResponse.json({
+      tenantId,
+      resource,
+      editable: false,
+      writableResource: "nomina",
+      viewOnly: false,
+      rows: rows.map((r) => ({
+        id: r.id,
+        empleado: r.employeeName,
+        employeeExternalId: r.employeeExternalId,
+        periodoInicio: r.periodStart,
+        periodoFin: r.periodEnd,
+        salarioBase: r.baseSalary,
+        horasExtra: r.overtimePay,
+        comisiones: r.commissions,
+        bonos: r.bonuses,
+        deducciones: r.deductions,
+        totalNeto: r.netTotal,
+        metodoPago: r.paymentMethod,
+        fechaPago: r.paidAt,
+        estado: r.status,
+        notas: r.notes ?? "—",
+        deletedAt: r.deletedAt,
+        updatedAt: r.updatedAt,
+      })),
+    });
+  }
+
   if (resource === "proveedores") {
     const rows = await db
       .select({
