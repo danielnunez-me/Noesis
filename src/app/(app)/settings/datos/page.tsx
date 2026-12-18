@@ -281,6 +281,40 @@ const TURNOS_COL_ORDER = [
   "id",
 ];
 
+const GASTOS_MOV_COL_ORDER = [
+  "fecha",
+  "categoria",
+  "concepto",
+  "descripcion",
+  "proveedor",
+  "metodoPago",
+  "monto",
+  "estado",
+  "comprobante",
+  "notas",
+  "updatedAt",
+  "id",
+];
+
+const GASTOS_REC_COL_ORDER = [
+  "concepto",
+  "categoria",
+  "monto",
+  "frecuencia",
+  "intervalo",
+  "diaEjecucion",
+  "fechaInicio",
+  "fechaFin",
+  "activo",
+  "metodoPago",
+  "proveedor",
+  "descripcion",
+  "notas",
+  "ultimaGeneracion",
+  "updatedAt",
+  "id",
+];
+
 /** Per-resource key: noesis-datos-cols:v4:<resourceId> (v4 = turnos pagos/descuadre). */
 const COLS_STORAGE_PREFIX = "noesis-datos-cols:v4:";
 
@@ -481,7 +515,17 @@ function compareValues(a: unknown, b: unknown): number {
   return as.localeCompare(bs, "es", { numeric: true, sensitivity: "base" });
 }
 
-function defaultVisibleCols(resource: ResourceId, all: string[]): string[] {
+function defaultVisibleCols(
+  resource: ResourceId,
+  all: string[],
+  suffix?: string,
+): string[] {
+  if (resource === "gastos") {
+    const order =
+      suffix === "recurrentes" ? GASTOS_REC_COL_ORDER : GASTOS_MOV_COL_ORDER;
+    const preferred = order.filter((k) => all.includes(k));
+    return preferred.length ? preferred : all;
+  }
   if (resource === "clientes") {
     const preferred = CLIENTES_DEFAULT_VISIBLE.filter((k) => all.includes(k));
     return preferred.length ? preferred : all;
@@ -514,7 +558,7 @@ function readVisibleCols(
   all: string[],
   suffix?: string,
 ): string[] {
-  const fallback = defaultVisibleCols(resource, all);
+  const fallback = defaultVisibleCols(resource, all, suffix);
   if (typeof window === "undefined") return fallback;
   try {
     const raw = window.localStorage.getItem(colsStorageKey(resource, suffix));
@@ -534,6 +578,16 @@ function readVisibleCols(
     ) {
       const nameIdx = allowed.indexOf("name");
       allowed.splice(nameIdx >= 0 ? nameIdx + 1 : allowed.length, 0, "rol");
+    }
+    // Repair prefs saved while the other Gastos view's columns leaked across.
+    if (resource === "gastos") {
+      const must =
+        suffix === "recurrentes"
+          ? ["concepto", "monto", "frecuencia", "activo"]
+          : ["fecha", "concepto", "monto", "estado"];
+      for (const key of must) {
+        if (all.includes(key) && !allowed.includes(key)) allowed.push(key);
+      }
     }
     return allowed;
   } catch {
@@ -580,6 +634,10 @@ export default function DatosSettingsPage() {
   const [visibleCols, setVisibleCols] = useState<string[]>([]);
   /** Resource whose rows currently back `allColumns` / column prefs. */
   const [rowsResource, setRowsResource] = useState<ResourceId | null>(null);
+  /** Gastos sub-view whose rows currently back the table. */
+  const [rowsGastosView, setRowsGastosView] = useState<
+    "movimientos" | "recurrentes" | null
+  >(null);
   /** Resource the in-memory `visibleCols` were hydrated for (blocks cross-tab persist). */
   const colsOwnerRef = useRef<string | null>(null);
   const resourceRef = useRef(resource);
@@ -599,6 +657,8 @@ export default function DatosSettingsPage() {
   const [gastosView, setGastosView] = useState<"movimientos" | "recurrentes">(
     "movimientos",
   );
+  const gastosViewRef = useRef(gastosView);
+  gastosViewRef.current = gastosView;
   const [editingRow, setEditingRow] = useState<Record<string, unknown> | null>(
     null,
   );
@@ -653,6 +713,7 @@ export default function DatosSettingsPage() {
     };
     // Ignore stale responses if the user switched tabs mid-flight.
     if (resourceRef.current !== requested) return;
+    if (requested === "gastos" && gastosViewRef.current !== gastosView) return;
     if (!res.ok) {
       setError(data.error ?? "Error al cargar");
       setLoading(false);
@@ -660,6 +721,7 @@ export default function DatosSettingsPage() {
     }
     setRows(data.rows ?? []);
     setRowsResource(requested);
+    setRowsGastosView(requested === "gastos" ? gastosView : null);
     setWritableResource(data.writableResource ?? null);
     setTotalOwnershipPercent(
       requested === "socios" && Number.isFinite(data.totalOwnershipPercent)
@@ -683,6 +745,9 @@ export default function DatosSettingsPage() {
   const allColumns = useMemo(() => {
     // Never derive columns from another tab's rows (prevents pref leaks).
     if (rowsResource !== resource || !rows.length) return [] as string[];
+    if (resource === "gastos" && rowsGastosView !== gastosView) {
+      return [] as string[];
+    }
     const keys = new Set<string>();
     for (const row of rows.slice(0, 40)) {
       for (const k of Object.keys(row)) {
@@ -703,7 +768,11 @@ export default function DatosSettingsPage() {
                 ? TURNOS_COL_ORDER
                 : resource === "recibos"
                   ? RECIBOS_COL_ORDER
-                  : null;
+                  : resource === "gastos"
+                    ? gastosView === "recurrentes"
+                      ? GASTOS_REC_COL_ORDER
+                      : GASTOS_MOV_COL_ORDER
+                    : null;
     if (!order) return list;
     const rank = new Map(order.map((k, i) => [k, i]));
     return list.sort((a, b) => {
@@ -712,7 +781,7 @@ export default function DatosSettingsPage() {
       if (ai !== bi) return ai - bi;
       return a.localeCompare(b);
     });
-  }, [rows, resource, rowsResource]);
+  }, [rows, resource, rowsResource, rowsGastosView, gastosView]);
 
   useEffect(() => {
     setPage(1);
@@ -728,6 +797,7 @@ export default function DatosSettingsPage() {
     setVisibleCols([]);
     setRows([]);
     setRowsResource(null);
+    setRowsGastosView(null);
     setExpanded({});
     setGastosView("movimientos");
   }, [resource]);
@@ -738,11 +808,15 @@ export default function DatosSettingsPage() {
     setVisibleCols([]);
     setPage(1);
     setQuery("");
+    setRows([]);
+    setRowsResource(null);
+    setRowsGastosView(null);
   }, [gastosView, resource]);
 
   // Hydrate column visibility from per-resource localStorage once rows match tab.
   useEffect(() => {
     if (rowsResource !== resource) return;
+    if (resource === "gastos" && rowsGastosView !== gastosView) return;
     if (!allColumns.length) return;
     const owner =
       resource === "gastos" ? `${resource}:${gastosView}` : resource;
@@ -760,7 +834,7 @@ export default function DatosSettingsPage() {
     const next = readVisibleCols(resource, allColumns, suffix);
     colsOwnerRef.current = owner;
     setVisibleCols(next);
-  }, [resource, rowsResource, allColumns, gastosView]);
+  }, [resource, rowsResource, rowsGastosView, allColumns, gastosView]);
 
   // Persist only when in-memory prefs belong to the active table.
   useEffect(() => {
@@ -769,12 +843,13 @@ export default function DatosSettingsPage() {
     const suffix = resource === "gastos" ? gastosView : undefined;
     if (colsOwnerRef.current !== owner) return;
     if (rowsResource !== resource) return;
+    if (resource === "gastos" && rowsGastosView !== gastosView) return;
     if (!allColumns.length || !visibleCols.length) return;
     // Only store keys that exist on this table.
     const scoped = visibleCols.filter((c) => allColumns.includes(c));
     if (!scoped.length) return;
     persistVisibleCols(resource, scoped, suffix);
-  }, [resource, rowsResource, visibleCols, allColumns, gastosView]);
+  }, [resource, rowsResource, rowsGastosView, visibleCols, allColumns, gastosView]);
 
   const displayColumns = useMemo(() => {
     if (!visibleCols.length) return allColumns;
