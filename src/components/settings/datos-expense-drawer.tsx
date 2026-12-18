@@ -181,7 +181,7 @@ export function DatosExpenseDrawer(props: Props) {
               {isProjected
                 ? "Registrar gasto programado"
                 : isCreate
-                  ? "Nuevo · Gastos / Egresos"
+                  ? "Nuevo · Egresos"
                   : "Editar gasto"}
             </h2>
             <p className="text-xs text-[var(--muted-foreground)]">

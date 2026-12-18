@@ -78,7 +78,7 @@ const RESOURCES = [
   { id: "ajustes_stock", label: "Ajuste de stock" },
   { id: "recuentos", label: "Recuentos de Inventario" },
   { id: "ponche_horas", label: "Ponche / Horas" },
-  { id: "gastos", label: "Gastos / Egresos" },
+  { id: "gastos", label: "Egresos" },
   { id: "socios", label: "Socios" },
   { id: "nomina", label: "Nómina" },
 ] as const;
@@ -1419,10 +1419,46 @@ export default function DatosSettingsPage() {
             setMessage(null);
           }}
         />
+        {isExpenseResource ? (
+          <div
+            role="tablist"
+            aria-label="Vistas de Egresos"
+            className="mt-2 flex gap-1"
+          >
+            <button
+              type="button"
+              role="tab"
+              aria-selected={gastosView === "movimientos"}
+              className={cn(
+                "rounded-md px-3 py-1.5 text-sm transition-colors",
+                gastosView === "movimientos"
+                  ? "bg-[var(--sidebar-active)] text-[var(--foreground)]"
+                  : "text-[var(--muted-foreground)] hover:bg-[var(--muted)]/60",
+              )}
+              onClick={() => setGastosView("movimientos")}
+            >
+              Movimientos
+            </button>
+            <button
+              type="button"
+              role="tab"
+              aria-selected={gastosView === "recurrentes"}
+              className={cn(
+                "rounded-md px-3 py-1.5 text-sm transition-colors",
+                gastosView === "recurrentes"
+                  ? "bg-[var(--sidebar-active)] text-[var(--foreground)]"
+                  : "text-[var(--muted-foreground)] hover:bg-[var(--muted)]/60",
+              )}
+              onClick={() => setGastosView("recurrentes")}
+            >
+              Recurrentes
+            </button>
+          </div>
+        ) : null}
       </header>
 
-      <div className={`${SETTINGS_CONTENT_TOP} flex items-center gap-2`}>
-        <label className="relative min-w-0 flex-1">
+      <div className={`${SETTINGS_CONTENT_TOP} flex flex-wrap items-center gap-2`}>
+        <label className="relative min-w-[8rem] flex-1 basis-[10rem]">
           <Search
             className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-[var(--muted-foreground)]"
             aria-hidden
@@ -1503,34 +1539,6 @@ export default function DatosSettingsPage() {
               </div>
             ) : null}
           </div>
-          {isExpenseResource ? (
-            <div className="inline-flex h-10 overflow-hidden rounded-md border border-[var(--border)]">
-              <button
-                type="button"
-                className={cn(
-                  "px-2.5 text-xs font-medium sm:px-3 sm:text-sm",
-                  gastosView === "movimientos"
-                    ? "bg-[var(--foreground)] text-[var(--background)]"
-                    : "bg-transparent text-[var(--muted-foreground)] hover:bg-[var(--muted)]/50",
-                )}
-                onClick={() => setGastosView("movimientos")}
-              >
-                Movimientos
-              </button>
-              <button
-                type="button"
-                className={cn(
-                  "border-l border-[var(--border)] px-2.5 text-xs font-medium sm:px-3 sm:text-sm",
-                  gastosView === "recurrentes"
-                    ? "bg-[var(--foreground)] text-[var(--background)]"
-                    : "bg-transparent text-[var(--muted-foreground)] hover:bg-[var(--muted)]/50",
-                )}
-                onClick={() => setGastosView("recurrentes")}
-              >
-                Recurrentes
-              </button>
-            </div>
-          ) : null}
           {canCreate ? (
             <Button
               type="button"

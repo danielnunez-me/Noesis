@@ -1833,7 +1833,7 @@ export function DatosFilterDrawer(props: {
           )}
 
           {resource === "gastos" && (
-            <Section title="Gastos / Egresos">
+            <Section title="Egresos">
               <div className="grid grid-cols-2 gap-3">
                 <DateField
                   label="Desde"
