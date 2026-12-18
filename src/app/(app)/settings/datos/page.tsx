@@ -44,6 +44,8 @@ import {
 import { DatosDeleteDialog } from "@/components/settings/datos-delete-dialog";
 import { DatosEditDrawer } from "@/components/settings/datos-edit-drawer";
 import { DatosBoDrawer } from "@/components/settings/datos-bo-drawer";
+import { DatosEmployeeDrawer } from "@/components/settings/datos-employee-drawer";
+import { DatosExpenseDrawer } from "@/components/settings/datos-expense-drawer";
 import { DatosReceiptDrawer } from "@/components/settings/datos-receipt-drawer";
 import { DatosShiftDrawer } from "@/components/settings/datos-shift-drawer";
 import { SettingsTabStrip } from "@/components/settings/settings-tab-strip";
@@ -72,6 +74,7 @@ const RESOURCES = [
   { id: "ajustes_stock", label: "Ajuste de stock" },
   { id: "recuentos", label: "Recuentos de Inventario" },
   { id: "ponche_horas", label: "Ponche / Horas" },
+  { id: "gastos", label: "Gastos / Egresos" },
 ] as const;
 
 type ResourceId = (typeof RESOURCES)[number]["id"];
@@ -411,7 +414,8 @@ function formatCell(key: string, v: unknown): string {
     key === "total" ||
     key === "costoAterrizaje" ||
     key === "totalMoney" ||
-    key === "totalAmount"
+    key === "totalAmount" ||
+    key === "monto"
   ) {
     const n = typeof v === "number" ? v : Number(String(v));
     if (Number.isFinite(n)) {
@@ -547,7 +551,9 @@ export default function DatosSettingsPage() {
   const [colsOpen, setColsOpen] = useState(false);
 
   const [drawerOpen, setDrawerOpen] = useState(false);
-  const [drawerMode, setDrawerMode] = useState<"mirror" | "view">("mirror");
+  const [drawerMode, setDrawerMode] = useState<
+    "mirror" | "view" | "employee" | "expense"
+  >("mirror");
   const [editingRow, setEditingRow] = useState<Record<string, unknown> | null>(
     null,
   );
@@ -577,7 +583,8 @@ export default function DatosSettingsPage() {
       requested === "ordenes_compra" ||
       requested === "ajustes_stock" ||
       requested === "recuentos" ||
-      requested === "ponche_horas"
+      requested === "ponche_horas" ||
+      requested === "gastos"
     ) {
       const range =
         filters.dateFrom || filters.dateTo
@@ -757,13 +764,22 @@ export default function DatosSettingsPage() {
     resource === "ajustes_stock" ||
     resource === "recuentos" ||
     resource === "ponche_horas";
+  const isExpenseResource = resource === "gastos";
+  const isEmployeeResource = resource === "empleados";
   const canEditRow = Boolean(
-    writableResource || writableForResource(resource) || isBoResource,
+    writableResource ||
+      writableForResource(resource) ||
+      isBoResource ||
+      isExpenseResource ||
+      isEmployeeResource,
   );
   const canCreate = canCreateForResource(resource);
   const originLabel = dataOriginLabel(resource);
   const canViewRow =
-    resource === "turnos" || resource === "recibos" || isBoResource;
+    resource === "turnos" ||
+    resource === "recibos" ||
+    isBoResource ||
+    isEmployeeResource;
 
   function toggleSort(col: string) {
     if (sortKey !== col) {
@@ -824,6 +840,20 @@ export default function DatosSettingsPage() {
     setError(null);
     setColsOpen(false);
     setFilterOpen(false);
+    if (isExpenseResource) {
+      setDrawerMode("expense");
+      setEditingRow({
+        __isNew: true,
+        fecha: new Date().toISOString().slice(0, 10),
+        categoria: "general",
+        concepto: "",
+        metodoPago: "efectivo",
+        estado: "pagado",
+        monto: "",
+      });
+      setDrawerOpen(true);
+      return;
+    }
     setDrawerMode("mirror");
     if (isBoResource) {
       const blank =
@@ -878,6 +908,18 @@ export default function DatosSettingsPage() {
       setDrawerOpen(true);
       return;
     }
+    if (isEmployeeResource) {
+      setDrawerMode("employee");
+      setEditingRow(row);
+      setDrawerOpen(true);
+      return;
+    }
+    if (isExpenseResource) {
+      setDrawerMode("expense");
+      setEditingRow(row);
+      setDrawerOpen(true);
+      return;
+    }
     if (isBoResource) {
       setDrawerMode("mirror");
       setEditingRow(row);
@@ -918,11 +960,25 @@ export default function DatosSettingsPage() {
   async function confirmDeleteLocal() {
     const writable = writableResource ?? writableForResource(resource);
     if (!writable || !deleteRow) return;
-    const externalId = String(deleteRow.externalId ?? "");
-    if (!externalId) return;
     setSaving(true);
     setError(null);
     try {
+      if (writable === "gastos") {
+        const id = String(deleteRow.id ?? "");
+        if (!id) throw new Error("id requerido");
+        const res = await fetch(
+          `/api/settings/datos/gastos?id=${encodeURIComponent(id)}`,
+          { method: "DELETE" },
+        );
+        const data = (await res.json()) as { error?: string };
+        if (!res.ok) throw new Error(data.error ?? "No se pudo eliminar");
+        setMessage("Gasto oculto (soft-delete local). Loyverse no aplica.");
+        setDeleteRow(null);
+        await load();
+        return;
+      }
+      const externalId = String(deleteRow.externalId ?? "");
+      if (!externalId) return;
       const res = await fetch("/api/settings/datos/mirror", {
         method: "DELETE",
         headers: { "Content-Type": "application/json" },
@@ -949,14 +1005,16 @@ export default function DatosSettingsPage() {
   async function confirmDeleteLoyverse() {
     const writable = writableResource ?? writableForResource(resource);
     if (!writable || !deleteRow) return;
-    // BO docs: never delete in Loyverse from Datos.
+    // Local-only / BO docs: never delete in Loyverse from Datos.
     if (
       writable === "purchase_orders" ||
       writable === "stock_adjustments" ||
-      writable === "inventory_counts"
+      writable === "inventory_counts" ||
+      writable === "employees" ||
+      writable === "gastos"
     ) {
       setError(
-        "Este documento Back Office no se elimina en Loyverse desde Datos (solo local).",
+        "Este recurso no se elimina en Loyverse desde Datos (solo local).",
       );
       return;
     }
@@ -1338,6 +1396,8 @@ export default function DatosSettingsPage() {
       drawerMode === "mirror" &&
       editingRow &&
       !isBoResource &&
+      !isEmployeeResource &&
+      !isExpenseResource &&
       (writableResource ?? writableForResource(resource)) ? (
         <DatosEditDrawer
           open
@@ -1347,6 +1407,34 @@ export default function DatosSettingsPage() {
           resourceLabel={
             RESOURCES.find((r) => r.id === resource)?.label ?? resource
           }
+          row={editingRow}
+          onClose={closeDrawer}
+          onSaved={(msg) => {
+            setMessage(msg);
+            setError(null);
+            void load();
+          }}
+          onError={(msg) => setError(msg)}
+        />
+      ) : null}
+
+      {drawerOpen && drawerMode === "employee" && editingRow ? (
+        <DatosEmployeeDrawer
+          open
+          row={editingRow}
+          onClose={closeDrawer}
+          onSaved={(msg) => {
+            setMessage(msg);
+            setError(null);
+            void load();
+          }}
+          onError={(msg) => setError(msg)}
+        />
+      ) : null}
+
+      {drawerOpen && drawerMode === "expense" && editingRow ? (
+        <DatosExpenseDrawer
+          open
           row={editingRow}
           onClose={closeDrawer}
           onSaved={(msg) => {

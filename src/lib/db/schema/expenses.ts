@@ -1,0 +1,49 @@
+import {
+  index,
+  numeric,
+  pgTable,
+  text,
+  timestamp,
+} from "drizzle-orm/pg-core";
+import { tenants } from "./tenancy";
+import { user } from "./auth";
+
+/**
+ * Solo Local — Gastos / Egresos (never synced to Loyverse).
+ */
+export const expenses = pgTable(
+  "expenses",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    createdByUserId: text("created_by_user_id").references(() => user.id, {
+      onDelete: "set null",
+    }),
+    /** Expense date (calendar day). */
+    expenseDate: timestamp("expense_date", { withTimezone: true }).notNull(),
+    category: text("category").notNull().default("general"),
+    concept: text("concept").notNull(),
+    description: text("description"),
+    payee: text("payee"),
+    paymentMethod: text("payment_method").notNull().default("efectivo"),
+    /** Monetary units (not cents). */
+    amount: numeric("amount", { precision: 18, scale: 4 }).notNull(),
+    status: text("status").notNull().default("pagado"),
+    receiptNumber: text("receipt_number"),
+    notes: text("notes"),
+    deletedAt: timestamp("deleted_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    index("expenses_tenant_date_idx").on(t.tenantId, t.expenseDate),
+    index("expenses_tenant_category_idx").on(t.tenantId, t.category),
+    index("expenses_tenant_deleted_idx").on(t.tenantId, t.deletedAt),
+  ],
+);

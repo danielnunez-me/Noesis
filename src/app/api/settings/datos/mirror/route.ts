@@ -11,6 +11,7 @@ import {
   mirroredCategories,
   mirroredCustomers,
   mirroredDiscounts,
+  mirroredEmployees,
   mirroredInventoryLevels,
   mirroredItems,
   mirroredModifiers,
@@ -690,6 +691,35 @@ export async function POST(req: NextRequest) {
         })
         .where(eq(mirroredPosDevices.id, existing.id));
       return NextResponse.json({ ok: true, mode: "local", resource });
+    }
+
+    // Empleados: local-only «Rol» — never written to Loyverse.
+    if (resource === "employees") {
+      const existing = await db.query.mirroredEmployees.findFirst({
+        where: and(
+          eq(mirroredEmployees.tenantId, tenantId),
+          eq(mirroredEmployees.externalId, externalId),
+        ),
+      });
+      if (!existing) {
+        return NextResponse.json({ error: "Empleado no encontrado" }, { status: 404 });
+      }
+      await db
+        .update(mirroredEmployees)
+        .set({
+          role:
+            patch.role !== undefined || patch.rol !== undefined
+              ? asNullableString(patch.role ?? patch.rol)
+              : existing.role,
+          updatedAt: now,
+        })
+        .where(eq(mirroredEmployees.id, existing.id));
+      return NextResponse.json({
+        ok: true,
+        mode: "local",
+        resource: "employees",
+        localOnly: true,
+      });
     }
 
     return NextResponse.json(

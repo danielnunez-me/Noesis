@@ -12,6 +12,7 @@ import {
 import { z } from "zod";
 import { getDb } from "@/lib/db/client";
 import {
+  expenses,
   manualEntries,
   mirroredCategories,
   mirroredCustomers,
@@ -769,6 +770,7 @@ export function createTenantTools(tenantId: string | null) {
               name: mirroredEmployees.name,
               email: mirroredEmployees.email,
               isOwner: mirroredEmployees.isOwner,
+              role: mirroredEmployees.role,
               storeExternalIds: mirroredEmployees.storeExternalIds,
             })
             .from(mirroredEmployees)
@@ -919,6 +921,84 @@ export function createTenantTools(tenantId: string | null) {
                 ? err.message
                 : "Error consultando datos manuales",
             source: "postgres_manual",
+          };
+        }
+      },
+    }),
+
+    query_expenses: tool({
+      description:
+        "Consulta gastos/egresos Solo Local del tenant (Postgres). Excluye soft-deleted. Nunca Loyverse.",
+      inputSchema: z.object({
+        category: z.string().optional(),
+        paymentMethod: z.string().optional(),
+        q: z.string().optional(),
+        limit: z.number().int().min(1).max(50).optional(),
+      }),
+      execute: async ({ category, paymentMethod, q, limit }) => {
+        if (!tenantId) {
+          return {
+            status: "not_connected" as const,
+            message: "Sin contexto de tenant.",
+            source: "postgres_local",
+          };
+        }
+        try {
+          const db = getDb();
+          const conditions = [
+            eq(expenses.tenantId, tenantId),
+            isNull(expenses.deletedAt),
+          ];
+          if (category?.trim()) {
+            conditions.push(eq(expenses.category, category.trim()));
+          }
+          if (paymentMethod?.trim()) {
+            conditions.push(eq(expenses.paymentMethod, paymentMethod.trim()));
+          }
+          if (q?.trim()) {
+            const needle = likeNeedle(q);
+            conditions.push(
+              sql`(lower(${expenses.concept}) like ${needle} or lower(coalesce(${expenses.payee}, '')) like ${needle} or lower(coalesce(${expenses.notes}, '')) like ${needle})`,
+            );
+          }
+          const rows = await db
+            .select({
+              id: expenses.id,
+              expenseDate: expenses.expenseDate,
+              category: expenses.category,
+              concept: expenses.concept,
+              payee: expenses.payee,
+              paymentMethod: expenses.paymentMethod,
+              amount: expenses.amount,
+              status: expenses.status,
+              receiptNumber: expenses.receiptNumber,
+            })
+            .from(expenses)
+            .where(and(...conditions))
+            .orderBy(desc(expenses.expenseDate))
+            .limit(limit ?? 40);
+          if (!rows.length) {
+            return {
+              status: "empty" as const,
+              message: "Sin gastos locales (activos).",
+              tenantId,
+              source: "postgres_local",
+            };
+          }
+          return {
+            status: "ok" as const,
+            tenantId,
+            source: "postgres_local",
+            expenses: rows,
+          };
+        } catch (err) {
+          return {
+            status: "error" as const,
+            message:
+              err instanceof Error
+                ? err.message
+                : "Error consultando gastos",
+            source: "postgres_local",
           };
         }
       },

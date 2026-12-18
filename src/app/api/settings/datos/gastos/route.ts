@@ -1,0 +1,174 @@
+import { NextRequest, NextResponse } from "next/server";
+import { randomUUID } from "node:crypto";
+import { and, desc, eq, isNull } from "drizzle-orm";
+import {
+  getAppSession,
+  sessionHasPermission,
+} from "@/lib/auth/session";
+import { PERMISSIONS } from "@/modules/rbac/permissions";
+import { getDb } from "@/lib/db/client";
+import { expenses } from "@/lib/db/schema";
+import { resolveDataTenantId } from "@/lib/tenancy/data-tenant";
+
+function asAmount(v: unknown): string | null {
+  if (v == null || v === "") return null;
+  const n = typeof v === "number" ? v : Number(String(v).replace(",", "."));
+  if (!Number.isFinite(n)) return null;
+  return String(n);
+}
+
+function asDate(v: unknown): Date | null {
+  if (v == null || v === "") return null;
+  if (v instanceof Date && !Number.isNaN(v.getTime())) return v;
+  const s = String(v).trim();
+  // YYYY-MM-DD → noon UTC to keep calendar day stable.
+  if (/^\d{4}-\d{2}-\d{2}$/.test(s)) {
+    return new Date(`${s}T12:00:00.000Z`);
+  }
+  const d = new Date(s);
+  return Number.isNaN(d.getTime()) ? null : d;
+}
+
+function requireManageSession() {
+  return getAppSession().then(async (session) => {
+    if (!session) return { error: NextResponse.json({ error: "No autenticado" }, { status: 401 }) };
+    if (
+      !sessionHasPermission(session, PERMISSIONS.DATA_MANAGE) &&
+      !sessionHasPermission(session, PERMISSIONS.SETTINGS_MANAGE)
+    ) {
+      return { error: NextResponse.json({ error: "Sin permiso" }, { status: 403 }) };
+    }
+    return { session };
+  });
+}
+
+/** Soft-delete: set deleted_at. Never touches Loyverse. */
+export async function DELETE(req: NextRequest) {
+  const gate = await requireManageSession();
+  if ("error" in gate && gate.error) return gate.error;
+  const session = gate.session!;
+  const tenantId = resolveDataTenantId(session.tenantId);
+  const id = req.nextUrl.searchParams.get("id")?.trim();
+  if (!id) {
+    return NextResponse.json({ error: "id requerido" }, { status: 400 });
+  }
+  const db = getDb();
+  const row = await db.query.expenses.findFirst({
+    where: and(eq(expenses.id, id), eq(expenses.tenantId, tenantId)),
+  });
+  if (!row) {
+    return NextResponse.json({ error: "No encontrado" }, { status: 404 });
+  }
+  await db
+    .update(expenses)
+    .set({ deletedAt: new Date(), updatedAt: new Date() })
+    .where(eq(expenses.id, row.id));
+  return NextResponse.json({ ok: true, softDeleted: true });
+}
+
+/**
+ * Create or update a Solo Local gasto.
+ * POST { id?, expenseDate, category, concept, description?, payee?,
+ *        paymentMethod, amount, status, receiptNumber?, notes? }
+ */
+export async function POST(req: NextRequest) {
+  const gate = await requireManageSession();
+  if ("error" in gate && gate.error) return gate.error;
+  const session = gate.session!;
+  const tenantId = resolveDataTenantId(session.tenantId);
+  const body = (await req.json().catch(() => null)) as Record<
+    string,
+    unknown
+  > | null;
+  if (!body) {
+    return NextResponse.json({ error: "JSON inválido" }, { status: 400 });
+  }
+
+  const concept = String(body.concept ?? body.concepto ?? "").trim();
+  if (!concept) {
+    return NextResponse.json({ error: "concepto requerido" }, { status: 400 });
+  }
+  const amount = asAmount(body.amount ?? body.monto);
+  if (amount == null) {
+    return NextResponse.json({ error: "monto inválido" }, { status: 400 });
+  }
+  const expenseDate =
+    asDate(body.expenseDate ?? body.fecha) ?? new Date();
+  const category = String(body.category ?? body.categoria ?? "general").trim() || "general";
+  const paymentMethod =
+    String(body.paymentMethod ?? body.metodoPago ?? "efectivo").trim() ||
+    "efectivo";
+  const status =
+    String(body.status ?? body.estado ?? "pagado").trim() || "pagado";
+  const now = new Date();
+  const db = getDb();
+  const id = String(body.id ?? "").trim() || randomUUID();
+
+  const values = {
+    expenseDate,
+    category,
+    concept,
+    description:
+      String(body.description ?? body.descripcion ?? "").trim() || null,
+    payee: String(body.payee ?? body.proveedor ?? body.beneficiario ?? "").trim() || null,
+    paymentMethod,
+    amount,
+    status,
+    receiptNumber:
+      String(body.receiptNumber ?? body.comprobante ?? "").trim() || null,
+    notes: String(body.notes ?? body.notas ?? "").trim() || null,
+    updatedAt: now,
+  };
+
+  const existing = await db.query.expenses.findFirst({
+    where: and(eq(expenses.id, id), eq(expenses.tenantId, tenantId)),
+  });
+
+  if (existing) {
+    if (existing.deletedAt) {
+      return NextResponse.json(
+        { error: "Registro eliminado (soft-delete). No se puede editar." },
+        { status: 409 },
+      );
+    }
+    await db.update(expenses).set(values).where(eq(expenses.id, existing.id));
+    return NextResponse.json({ ok: true, id: existing.id, created: false });
+  }
+
+  await db.insert(expenses).values({
+    id,
+    tenantId,
+    createdByUserId: session.userId,
+    ...values,
+    createdAt: now,
+  });
+  return NextResponse.json({ ok: true, id, created: true });
+}
+
+/** Optional list endpoint (Datos page also loads via /api/settings/datos?resource=gastos). */
+export async function GET(req: NextRequest) {
+  const session = await getAppSession();
+  if (!session) {
+    return NextResponse.json({ error: "No autenticado" }, { status: 401 });
+  }
+  const tenantId = resolveDataTenantId(session.tenantId);
+  const includeDeleted =
+    req.nextUrl.searchParams.get("includeDeleted") === "1";
+  const limit = Math.min(
+    5000,
+    Math.max(1, Number(req.nextUrl.searchParams.get("limit") ?? 500) || 500),
+  );
+  const db = getDb();
+  const rows = await db
+    .select()
+    .from(expenses)
+    .where(
+      and(
+        eq(expenses.tenantId, tenantId),
+        includeDeleted ? undefined : isNull(expenses.deletedAt),
+      ),
+    )
+    .orderBy(desc(expenses.expenseDate))
+    .limit(limit);
+  return NextResponse.json({ rows, writableResource: "gastos" });
+}

@@ -76,6 +76,12 @@ export type DatosFilters = {
   boOpened: TriState;
   /** Back Office órdenes: supplier display name. */
   boSupplier: string;
+  /** Gastos: categoría. */
+  expenseCategory: string;
+  /** Gastos: método de pago. */
+  expensePaymentMethod: string;
+  /** Gastos: estado. */
+  expenseStatus: string;
   /** When true, Datos API includes soft-deleted rows (visual cue in table). */
   showDeleted: boolean;
 };
@@ -136,6 +142,9 @@ export const EMPTY_DATOS_FILTERS: DatosFilters = {
   boReason: "",
   boOpened: "any",
   boSupplier: "",
+  expenseCategory: "",
+  expensePaymentMethod: "",
+  expenseStatus: "",
   showDeleted: false,
 };
 
@@ -186,7 +195,8 @@ export function defaultDatosFiltersForResource(
     resource === "ordenes_compra" ||
     resource === "ajustes_stock" ||
     resource === "recuentos" ||
-    resource === "ponche_horas"
+    resource === "ponche_horas" ||
+    resource === "gastos"
   ) {
     const { dateFrom, dateTo } = currentMonthDateRange();
     return { ...EMPTY_DATOS_FILTERS, dateFrom, dateTo };
@@ -206,7 +216,8 @@ export function resourceSupportsSoftDelete(resource: ResourceId): boolean {
     resource === "modificadores" ||
     resource === "tipos_pago" ||
     resource === "impuestos" ||
-    resource === "dispositivos_pos"
+    resource === "dispositivos_pos" ||
+    resource === "gastos"
   );
 }
 
@@ -240,7 +251,8 @@ type ResourceId =
   | "ordenes_compra"
   | "ajustes_stock"
   | "recuentos"
-  | "ponche_horas";
+  | "ponche_horas"
+  | "gastos";
 
 function stripHtml(input: string): string {
   return input
@@ -625,6 +637,17 @@ function relevantKeys(resource: ResourceId): (keyof DatosFilters)[] {
         "boEmployeeName",
         "boOpened",
       ];
+    case "gastos":
+      return [
+        ...softDelete,
+        "dateFrom",
+        "dateTo",
+        "expenseCategory",
+        "expensePaymentMethod",
+        "expenseStatus",
+        "minTotal",
+        "maxTotal",
+      ];
     case "modificadores":
     case "tipos_pago":
     case "impuestos":
@@ -954,6 +977,35 @@ export function applyDatosFilters(
           String(row.abierto).toLowerCase() === "abierto";
         if (!matchesTri(opened, filters.boOpened)) return false;
       }
+    }
+
+    if (resource === "gastos") {
+      if (!matchesDateRange(row.fecha, filters.dateFrom, filters.dateTo)) {
+        return false;
+      }
+      if (filters.expenseCategory) {
+        if (textOf(row, ["categoria", "category"]).trim() !== filters.expenseCategory) {
+          return false;
+        }
+      }
+      if (filters.expensePaymentMethod) {
+        if (
+          textOf(row, ["metodoPago", "paymentMethod"]).trim() !==
+          filters.expensePaymentMethod
+        ) {
+          return false;
+        }
+      }
+      if (filters.expenseStatus) {
+        if (textOf(row, ["estado", "status"]).trim() !== filters.expenseStatus) {
+          return false;
+        }
+      }
+      const total = numOf(row.monto ?? row.amount);
+      const minTotal = numOf(filters.minTotal);
+      const maxTotal = numOf(filters.maxTotal);
+      if (minTotal != null && (total == null || total < minTotal)) return false;
+      if (maxTotal != null && (total == null || total > maxTotal)) return false;
     }
 
     if (resource === "turnos") {
@@ -1703,6 +1755,77 @@ export function DatosFilterDrawer(props: {
                   noLabel="Cerrado"
                 />
               )}
+            </Section>
+          )}
+
+          {resource === "gastos" && (
+            <Section title="Gastos / Egresos">
+              <div className="grid grid-cols-2 gap-3">
+                <DateField
+                  label="Desde"
+                  value={draft.dateFrom}
+                  onChange={(v) => set("dateFrom", v)}
+                />
+                <DateField
+                  label="Hasta"
+                  value={draft.dateTo}
+                  onChange={(v) => set("dateTo", v)}
+                />
+              </div>
+              <SelectField
+                label="Categoría"
+                value={draft.expenseCategory}
+                onChange={(v) => set("expenseCategory", v)}
+                options={[
+                  { value: "", label: "Cualquiera" },
+                  { value: "general", label: "General" },
+                  { value: "alquiler", label: "Alquiler" },
+                  { value: "servicios", label: "Servicios" },
+                  { value: "nomina", label: "Nómina" },
+                  { value: "proveedores", label: "Proveedores" },
+                  { value: "transporte", label: "Transporte" },
+                  { value: "marketing", label: "Marketing" },
+                  { value: "impuestos", label: "Impuestos" },
+                  { value: "mantenimiento", label: "Mantenimiento" },
+                  { value: "otros", label: "Otros" },
+                ]}
+              />
+              <SelectField
+                label="Método de pago"
+                value={draft.expensePaymentMethod}
+                onChange={(v) => set("expensePaymentMethod", v)}
+                options={[
+                  { value: "", label: "Cualquiera" },
+                  { value: "efectivo", label: "Efectivo" },
+                  { value: "transferencia", label: "Transferencia" },
+                  { value: "tarjeta", label: "Tarjeta" },
+                  { value: "cheque", label: "Cheque" },
+                  { value: "otro", label: "Otro" },
+                ]}
+              />
+              <SelectField
+                label="Estado"
+                value={draft.expenseStatus}
+                onChange={(v) => set("expenseStatus", v)}
+                options={[
+                  { value: "", label: "Cualquiera" },
+                  { value: "pendiente", label: "Pendiente" },
+                  { value: "pagado", label: "Pagado" },
+                  { value: "anulado", label: "Anulado" },
+                ]}
+              />
+              <div className="grid grid-cols-2 gap-3">
+                <NumberField
+                  label="Monto mínimo"
+                  value={draft.minTotal}
+                  onChange={(v) => set("minTotal", v)}
+                />
+                <NumberField
+                  label="Monto máximo"
+                  value={draft.maxTotal}
+                  onChange={(v) => set("maxTotal", v)}
+                />
+              </div>
             </Section>
           )}
 

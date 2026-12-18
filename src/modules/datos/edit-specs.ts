@@ -70,7 +70,7 @@ export function writableForResource(
     modificadores: "modifiers",
     impuestos: "taxes",
     dispositivos_pos: "pos_devices",
-    empleados: null,
+    empleados: "employees",
     tipos_pago: null,
     tiendas: null,
     turnos: null,
@@ -79,15 +79,18 @@ export function writableForResource(
     ajustes_stock: "stock_adjustments",
     recuentos: "inventory_counts",
     ponche_horas: null,
+    gastos: "gastos",
   };
   return map[resource] ?? null;
 }
 
 /** Modules that support toolbar «Nuevo» (create via drawer). */
 export function canCreateForResource(resource: string): boolean {
+  if (resource === "gastos") return true;
   const w = writableForResource(resource);
   if (!w) return false;
-  // Timecards/shifts/receipts stay view-only from Datos.
+  // Empleados: edit Rol only (no create). Timecards/shifts/receipts view-only.
+  if (w === "employees") return false;
   return (
     w === "items" ||
     w === "categories" ||
@@ -107,6 +110,8 @@ export function canCreateForResource(resource: string): boolean {
 export function dataOriginLabel(
   resource: string,
 ): "Loyverse + Local" | "Solo Local" | "Solo Loyverse" {
+  if (resource === "gastos") return "Solo Local";
+  if (resource === "empleados") return "Loyverse + Local";
   if (
     resource === "productos" ||
     resource === "categorias" ||

@@ -7,6 +7,7 @@ import {
 import { PERMISSIONS } from "@/modules/rbac/permissions";
 import { getDb } from "@/lib/db/client";
 import {
+  expenses,
   mirroredCategories,
   mirroredCustomers,
   mirroredDiscounts,
@@ -56,6 +57,7 @@ const RESOURCES = [
   "ajustes_stock",
   "recuentos",
   "ponche_horas",
+  "gastos",
 ] as const;
 
 type Resource = (typeof RESOURCES)[number];
@@ -481,6 +483,7 @@ export async function GET(req: NextRequest) {
         name: mirroredEmployees.name,
         email: mirroredEmployees.email,
         isOwner: mirroredEmployees.isOwner,
+        rol: mirroredEmployees.role,
         deletedAt: mirroredEmployees.deletedAt,
       })
       .from(mirroredEmployees)
@@ -500,8 +503,58 @@ export async function GET(req: NextRequest) {
       tenantId,
       resource,
       editable: false,
-      writableResource: null,
+      /** Local-only role edits via mirror employees patch. */
+      writableResource: "employees",
+      viewOnly: false,
       rows,
+    });
+  }
+
+  if (resource === "gastos") {
+    const rows = await db
+      .select()
+      .from(expenses)
+      .where(
+        and(
+          eq(expenses.tenantId, tenantId),
+          includeDeleted
+            ? undefined
+            : sql`${expenses.deletedAt} is null`,
+          dateFromAt ? gte(expenses.expenseDate, dateFromAt) : undefined,
+          dateToAt ? lte(expenses.expenseDate, dateToAt) : undefined,
+          needle
+            ? sql`(
+                lower(${expenses.concept}) like ${needle}
+                or lower(coalesce(${expenses.description}, '')) like ${needle}
+                or lower(coalesce(${expenses.payee}, '')) like ${needle}
+                or lower(coalesce(${expenses.receiptNumber}, '')) like ${needle}
+              )`
+            : undefined,
+        ),
+      )
+      .orderBy(desc(expenses.expenseDate))
+      .limit(limit);
+    return NextResponse.json({
+      tenantId,
+      resource,
+      editable: false,
+      writableResource: "gastos",
+      viewOnly: false,
+      rows: rows.map((r) => ({
+        id: r.id,
+        fecha: r.expenseDate,
+        categoria: r.category,
+        concepto: r.concept,
+        descripcion: r.description ?? "—",
+        proveedor: r.payee ?? "—",
+        metodoPago: r.paymentMethod,
+        monto: r.amount,
+        estado: r.status,
+        comprobante: r.receiptNumber ?? "—",
+        notas: r.notes ?? "—",
+        deletedAt: r.deletedAt,
+        updatedAt: r.updatedAt,
+      })),
     });
   }
   if (resource === "proveedores") {

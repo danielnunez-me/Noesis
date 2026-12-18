@@ -223,6 +223,8 @@ export const mirroredEmployees = pgTable(
     email: text("email"),
     phoneNumber: text("phone_number"),
     isOwner: boolean("is_owner"),
+    /** Local-only Noesis field — never written to Loyverse. */
+    role: text("role"),
     storeExternalIds: jsonb("store_external_ids").$type<string[]>().default([]),
     deletedAt: timestamp("deleted_at", { withTimezone: true }),
     raw: jsonb("raw").$type<Record<string, unknown>>(),
