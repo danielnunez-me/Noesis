@@ -522,7 +522,9 @@ function defaultVisibleCols(
 ): string[] {
   if (resource === "gastos") {
     const order =
-      suffix === "recurrentes" ? GASTOS_REC_COL_ORDER : GASTOS_MOV_COL_ORDER;
+      suffix?.startsWith("recurrentes")
+        ? GASTOS_REC_COL_ORDER
+        : GASTOS_MOV_COL_ORDER;
     const preferred = order.filter((k) => all.includes(k));
     return preferred.length ? preferred : all;
   }
@@ -579,16 +581,20 @@ function readVisibleCols(
       const nameIdx = allowed.indexOf("name");
       allowed.splice(nameIdx >= 0 ? nameIdx + 1 : allowed.length, 0, "rol");
     }
-    // Leaked prefs from the other Gastos view dropped these keys. Restore
-    // the default order so fecha/estado and frecuencia/activo stay on screen.
+    // Leaked prefs from the other Gastos view dropped these keys, or a
+    // previous repair appended them after updatedAt. Restore default order.
     if (resource === "gastos") {
-      const must =
-        suffix === "recurrentes"
-          ? ["concepto", "monto", "frecuencia", "activo"]
-          : ["fecha", "concepto", "monto", "estado"];
+      const recurrentes = Boolean(suffix?.startsWith("recurrentes"));
+      const must = recurrentes
+        ? ["concepto", "monto", "frecuencia", "activo"]
+        : ["fecha", "concepto", "monto", "estado"];
       if (must.some((key) => all.includes(key) && !allowed.includes(key))) {
         return fallback;
       }
+      const updatedIdx = allowed.indexOf("updatedAt");
+      const lateKey = recurrentes ? "frecuencia" : "fecha";
+      const lateIdx = allowed.indexOf(lateKey);
+      if (updatedIdx >= 0 && lateIdx > updatedIdx) return fallback;
     }
     return allowed;
   } catch {
@@ -821,7 +827,8 @@ export default function DatosSettingsPage() {
     if (!allColumns.length) return;
     const owner =
       resource === "gastos" ? `${resource}:${gastosView}` : resource;
-    const suffix = resource === "gastos" ? gastosView : undefined;
+    const suffix =
+      resource === "gastos" ? `${gastosView}:ord` : undefined;
     if (colsOwnerRef.current === owner) {
       // Same tab already hydrated — prune keys that vanished; don't clobber prefs.
       setVisibleCols((prev) => {
@@ -841,7 +848,8 @@ export default function DatosSettingsPage() {
   useEffect(() => {
     const owner =
       resource === "gastos" ? `${resource}:${gastosView}` : resource;
-    const suffix = resource === "gastos" ? gastosView : undefined;
+    const suffix =
+      resource === "gastos" ? `${gastosView}:ord` : undefined;
     if (colsOwnerRef.current !== owner) return;
     if (rowsResource !== resource) return;
     if (resource === "gastos" && rowsGastosView !== gastosView) return;
