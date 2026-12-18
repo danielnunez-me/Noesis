@@ -579,14 +579,15 @@ function readVisibleCols(
       const nameIdx = allowed.indexOf("name");
       allowed.splice(nameIdx >= 0 ? nameIdx + 1 : allowed.length, 0, "rol");
     }
-    // Repair prefs saved while the other Gastos view's columns leaked across.
+    // Leaked prefs from the other Gastos view dropped these keys. Restore
+    // the default order so fecha/estado and frecuencia/activo stay on screen.
     if (resource === "gastos") {
       const must =
         suffix === "recurrentes"
           ? ["concepto", "monto", "frecuencia", "activo"]
           : ["fecha", "concepto", "monto", "estado"];
-      for (const key of must) {
-        if (all.includes(key) && !allowed.includes(key)) allowed.push(key);
+      if (must.some((key) => all.includes(key) && !allowed.includes(key))) {
+        return fallback;
       }
     }
     return allowed;
