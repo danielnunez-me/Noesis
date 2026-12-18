@@ -39,6 +39,7 @@ import {
   defaultDatosFiltersForResource,
   EMPTY_DATOS_FILTERS,
   lastMonthDateRange,
+  ymdCaracas,
   type DatosFilters,
 } from "@/components/settings/datos-filter-drawer";
 import { DatosDeleteDialog } from "@/components/settings/datos-delete-dialog";
@@ -503,7 +504,17 @@ function readVisibleCols(resource: ResourceId, all: string[]): string[] {
     const allowed = parsed.filter(
       (k): k is string => typeof k === "string" && all.includes(k),
     );
-    return allowed.length ? allowed : fallback;
+    if (!allowed.length) return fallback;
+    // Local-only Rol was added after some prefs were saved — surface it.
+    if (
+      resource === "empleados" &&
+      all.includes("rol") &&
+      !allowed.includes("rol")
+    ) {
+      const nameIdx = allowed.indexOf("name");
+      allowed.splice(nameIdx >= 0 ? nameIdx + 1 : allowed.length, 0, "rol");
+    }
+    return allowed;
   } catch {
     return fallback;
   }
@@ -844,7 +855,8 @@ export default function DatosSettingsPage() {
       setDrawerMode("expense");
       setEditingRow({
         __isNew: true,
-        fecha: new Date().toISOString().slice(0, 10),
+        // Business calendar day (America/Caracas) — matches Gastos date filters.
+        fecha: ymdCaracas(),
         categoria: "general",
         concepto: "",
         metodoPago: "efectivo",

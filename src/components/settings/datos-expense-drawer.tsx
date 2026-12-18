@@ -3,6 +3,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { ymdCaracas } from "@/components/settings/datos-filter-drawer";
 
 const CATEGORIES = [
   { value: "general", label: "General" },
@@ -46,7 +47,7 @@ function ymd(v: unknown): string {
   }
   const d = v instanceof Date ? v : new Date(String(v));
   if (Number.isNaN(d.getTime())) return "";
-  return d.toISOString().slice(0, 10);
+  return ymdCaracas(d);
 }
 
 /**
@@ -69,7 +70,7 @@ export function DatosExpenseDrawer(props: Props) {
 
   useEffect(() => {
     if (!open || !row) return;
-    setFecha(ymd(row.fecha ?? row.expenseDate) || new Date().toISOString().slice(0, 10));
+    setFecha(ymd(row.fecha ?? row.expenseDate) || ymdCaracas());
     setCategoria(String(row.categoria ?? row.category ?? "general"));
     setConcepto(String(row.concepto ?? row.concept ?? ""));
     setDescripcion(String(row.descripcion ?? row.description ?? ""));
