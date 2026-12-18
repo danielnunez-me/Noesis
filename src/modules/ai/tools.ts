@@ -1,6 +1,7 @@
 import { tool } from "ai";
 import {
   and,
+  asc,
   desc,
   eq,
   gte,
@@ -13,6 +14,7 @@ import { z } from "zod";
 import { getDb } from "@/lib/db/client";
 import {
   expenses,
+  partners,
   manualEntries,
   mirroredCategories,
   mirroredCustomers,
@@ -998,6 +1000,98 @@ export function createTenantTools(tenantId: string | null) {
               err instanceof Error
                 ? err.message
                 : "Error consultando gastos",
+            source: "postgres_local",
+          };
+        }
+      },
+    }),
+
+    query_partners: tool({
+      description:
+        "Consulta socios Solo Local (participación en utilidad neta). Excluye soft-deleted. Nunca Loyverse. Incluye total % asignado.",
+      inputSchema: z.object({
+        status: z.enum(["activo", "inactivo"]).optional(),
+        q: z.string().optional(),
+        limit: z.number().int().min(1).max(50).optional(),
+      }),
+      execute: async ({ status, q, limit }) => {
+        if (!tenantId) {
+          return {
+            status: "not_connected" as const,
+            message: "Sin contexto de tenant.",
+            source: "postgres_local",
+          };
+        }
+        try {
+          const db = getDb();
+          const conditions = [
+            eq(partners.tenantId, tenantId),
+            isNull(partners.deletedAt),
+          ];
+          if (status) {
+            conditions.push(eq(partners.status, status));
+          }
+          if (q?.trim()) {
+            const needle = likeNeedle(q);
+            conditions.push(
+              sql`(lower(${partners.fullName}) like ${needle} or lower(coalesce(${partners.email}, '')) like ${needle} or lower(coalesce(${partners.phone}, '')) like ${needle} or lower(coalesce(${partners.notes}, '')) like ${needle})`,
+            );
+          }
+          const rows = await db
+            .select({
+              id: partners.id,
+              fullName: partners.fullName,
+              phone: partners.phone,
+              email: partners.email,
+              ownershipPercent: partners.ownershipPercent,
+              capital: partners.capital,
+              joinedAt: partners.joinedAt,
+              status: partners.status,
+              notes: partners.notes,
+            })
+            .from(partners)
+            .where(and(...conditions))
+            .orderBy(asc(partners.fullName))
+            .limit(limit ?? 40);
+          const [sumRow] = await db
+            .select({
+              total: sql<string>`coalesce(sum(${partners.ownershipPercent}), 0)`,
+            })
+            .from(partners)
+            .where(
+              and(
+                eq(partners.tenantId, tenantId),
+                isNull(partners.deletedAt),
+              ),
+            );
+          const totalOwnershipPercent = Number(sumRow?.total ?? 0);
+          if (!rows.length) {
+            return {
+              status: "empty" as const,
+              message: "Sin socios locales (activos).",
+              tenantId,
+              source: "postgres_local",
+              totalOwnershipPercent: Number.isFinite(totalOwnershipPercent)
+                ? totalOwnershipPercent
+                : 0,
+            };
+          }
+          return {
+            status: "ok" as const,
+            tenantId,
+            source: "postgres_local",
+            totalOwnershipPercent: Number.isFinite(totalOwnershipPercent)
+              ? totalOwnershipPercent
+              : 0,
+            partners: rows,
+          };
+        } catch (err) {
+          return {
+            status: "error" as const,
+            message:
+              err instanceof Error
+                ? err.message
+                : "Error consultando socios",
             source: "postgres_local",
           };
         }

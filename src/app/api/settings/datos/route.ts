@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { and, desc, eq, gte, inArray, lte, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gte, inArray, lte, sql } from "drizzle-orm";
 import {
   getAppSession,
   sessionHasPermission,
@@ -8,6 +8,7 @@ import { PERMISSIONS } from "@/modules/rbac/permissions";
 import { getDb } from "@/lib/db/client";
 import {
   expenses,
+  partners,
   mirroredCategories,
   mirroredCustomers,
   mirroredDiscounts,
@@ -58,6 +59,7 @@ const RESOURCES = [
   "recuentos",
   "ponche_horas",
   "gastos",
+  "socios",
 ] as const;
 
 type Resource = (typeof RESOURCES)[number];
@@ -551,6 +553,62 @@ export async function GET(req: NextRequest) {
         monto: r.amount,
         estado: r.status,
         comprobante: r.receiptNumber ?? "—",
+        notas: r.notes ?? "—",
+        deletedAt: r.deletedAt,
+        updatedAt: r.updatedAt,
+      })),
+    });
+  }
+
+  if (resource === "socios") {
+    const rows = await db
+      .select()
+      .from(partners)
+      .where(
+        and(
+          eq(partners.tenantId, tenantId),
+          includeDeleted
+            ? undefined
+            : sql`${partners.deletedAt} is null`,
+          needle
+            ? sql`(
+                lower(${partners.fullName}) like ${needle}
+                or lower(coalesce(${partners.email}, '')) like ${needle}
+                or lower(coalesce(${partners.phone}, '')) like ${needle}
+                or lower(coalesce(${partners.notes}, '')) like ${needle}
+              )`
+            : undefined,
+        ),
+      )
+      .orderBy(asc(partners.fullName))
+      .limit(limit);
+    const [sumRow] = await db
+      .select({
+        total: sql<string>`coalesce(sum(${partners.ownershipPercent}), 0)`,
+      })
+      .from(partners)
+      .where(
+        and(eq(partners.tenantId, tenantId), sql`${partners.deletedAt} is null`),
+      );
+    const totalOwnershipPercent = Number(sumRow?.total ?? 0);
+    return NextResponse.json({
+      tenantId,
+      resource,
+      editable: false,
+      writableResource: "socios",
+      viewOnly: false,
+      totalOwnershipPercent: Number.isFinite(totalOwnershipPercent)
+        ? totalOwnershipPercent
+        : 0,
+      rows: rows.map((r) => ({
+        id: r.id,
+        nombreCompleto: r.fullName,
+        telefono: r.phone ?? "—",
+        email: r.email ?? "—",
+        participacionPct: r.ownershipPercent,
+        capital: r.capital,
+        fechaIngreso: r.joinedAt,
+        estado: r.status,
         notas: r.notes ?? "—",
         deletedAt: r.deletedAt,
         updatedAt: r.updatedAt,

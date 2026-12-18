@@ -47,6 +47,7 @@ import { DatosEditDrawer } from "@/components/settings/datos-edit-drawer";
 import { DatosBoDrawer } from "@/components/settings/datos-bo-drawer";
 import { DatosEmployeeDrawer } from "@/components/settings/datos-employee-drawer";
 import { DatosExpenseDrawer } from "@/components/settings/datos-expense-drawer";
+import { DatosPartnerDrawer } from "@/components/settings/datos-partner-drawer";
 import { DatosReceiptDrawer } from "@/components/settings/datos-receipt-drawer";
 import { DatosShiftDrawer } from "@/components/settings/datos-shift-drawer";
 import { SettingsTabStrip } from "@/components/settings/settings-tab-strip";
@@ -76,6 +77,7 @@ const RESOURCES = [
   { id: "recuentos", label: "Recuentos de Inventario" },
   { id: "ponche_horas", label: "Ponche / Horas" },
   { id: "gastos", label: "Gastos / Egresos" },
+  { id: "socios", label: "Socios" },
 ] as const;
 
 type ResourceId = (typeof RESOURCES)[number]["id"];
@@ -416,7 +418,8 @@ function formatCell(key: string, v: unknown): string {
     key === "costoAterrizaje" ||
     key === "totalMoney" ||
     key === "totalAmount" ||
-    key === "monto"
+    key === "monto" ||
+    key === "capital"
   ) {
     const n = typeof v === "number" ? v : Number(String(v));
     if (Number.isFinite(n)) {
@@ -426,13 +429,14 @@ function formatCell(key: string, v: unknown): string {
       });
     }
   }
-  if (key === "cantidad") {
+  if (key === "cantidad" || key === "participacionPct") {
     const n = typeof v === "number" ? v : Number(String(v));
     if (Number.isFinite(n)) {
-      return n.toLocaleString("es-VE", {
+      const formatted = n.toLocaleString("es-VE", {
         minimumFractionDigits: 0,
         maximumFractionDigits: 4,
       });
+      return key === "participacionPct" ? `${formatted}%` : formatted;
     }
   }
   const raw = String(v);
@@ -563,7 +567,7 @@ export default function DatosSettingsPage() {
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerMode, setDrawerMode] = useState<
-    "mirror" | "view" | "employee" | "expense"
+    "mirror" | "view" | "employee" | "expense" | "partner"
   >("mirror");
   const [editingRow, setEditingRow] = useState<Record<string, unknown> | null>(
     null,
@@ -572,6 +576,7 @@ export default function DatosSettingsPage() {
   const [deleteRow, setDeleteRow] = useState<Record<string, unknown> | null>(
     null,
   );
+  const [totalOwnershipPercent, setTotalOwnershipPercent] = useState(0);
 
   const load = useCallback(async () => {
     const requested = resource;
@@ -609,6 +614,7 @@ export default function DatosSettingsPage() {
       rows?: ProductRow[];
       editable?: boolean;
       writableResource?: string | null;
+      totalOwnershipPercent?: number;
       error?: string;
     };
     // Ignore stale responses if the user switched tabs mid-flight.
@@ -621,6 +627,11 @@ export default function DatosSettingsPage() {
     setRows(data.rows ?? []);
     setRowsResource(requested);
     setWritableResource(data.writableResource ?? null);
+    setTotalOwnershipPercent(
+      requested === "socios" && Number.isFinite(data.totalOwnershipPercent)
+        ? Number(data.totalOwnershipPercent)
+        : 0,
+    );
     setError(null);
     setLoading(false);
   }, [
@@ -776,14 +787,23 @@ export default function DatosSettingsPage() {
     resource === "recuentos" ||
     resource === "ponche_horas";
   const isExpenseResource = resource === "gastos";
+  const isPartnerResource = resource === "socios";
   const isEmployeeResource = resource === "empleados";
   const canEditRow = Boolean(
     writableResource ||
       writableForResource(resource) ||
       isBoResource ||
       isExpenseResource ||
+      isPartnerResource ||
       isEmployeeResource,
   );
+  const otherOwnershipPercent = useMemo(() => {
+    if (!isPartnerResource || !editingRow) return totalOwnershipPercent;
+    if (editingRow.__isNew || !editingRow.id) return totalOwnershipPercent;
+    const own = Number(editingRow.participacionPct ?? 0);
+    const ownN = Number.isFinite(own) ? own : 0;
+    return Math.max(0, totalOwnershipPercent - ownN);
+  }, [isPartnerResource, editingRow, totalOwnershipPercent]);
   const canCreate = canCreateForResource(resource);
   const originLabel = dataOriginLabel(resource);
   const canViewRow =
@@ -866,6 +886,22 @@ export default function DatosSettingsPage() {
       setDrawerOpen(true);
       return;
     }
+    if (isPartnerResource) {
+      setDrawerMode("partner");
+      setEditingRow({
+        __isNew: true,
+        nombreCompleto: "",
+        telefono: "",
+        email: "",
+        participacionPct: "",
+        capital: "",
+        fechaIngreso: ymdCaracas(),
+        estado: "activo",
+        notas: "",
+      });
+      setDrawerOpen(true);
+      return;
+    }
     setDrawerMode("mirror");
     if (isBoResource) {
       const blank =
@@ -932,6 +968,12 @@ export default function DatosSettingsPage() {
       setDrawerOpen(true);
       return;
     }
+    if (isPartnerResource) {
+      setDrawerMode("partner");
+      setEditingRow(row);
+      setDrawerOpen(true);
+      return;
+    }
     if (isBoResource) {
       setDrawerMode("mirror");
       setEditingRow(row);
@@ -989,6 +1031,20 @@ export default function DatosSettingsPage() {
         await load();
         return;
       }
+      if (writable === "socios") {
+        const id = String(deleteRow.id ?? "");
+        if (!id) throw new Error("id requerido");
+        const res = await fetch(
+          `/api/settings/datos/socios?id=${encodeURIComponent(id)}`,
+          { method: "DELETE" },
+        );
+        const data = (await res.json()) as { error?: string };
+        if (!res.ok) throw new Error(data.error ?? "No se pudo eliminar");
+        setMessage("Socio oculto (soft-delete local). Loyverse no aplica.");
+        setDeleteRow(null);
+        await load();
+        return;
+      }
       const externalId = String(deleteRow.externalId ?? "");
       if (!externalId) return;
       const res = await fetch("/api/settings/datos/mirror", {
@@ -1023,7 +1079,8 @@ export default function DatosSettingsPage() {
       writable === "stock_adjustments" ||
       writable === "inventory_counts" ||
       writable === "employees" ||
-      writable === "gastos"
+      writable === "gastos" ||
+      writable === "socios"
     ) {
       setError(
         "Este recurso no se elimina en Loyverse desde Datos (solo local).",
@@ -1266,6 +1323,9 @@ export default function DatosSettingsPage() {
           </p>
           <p className="text-[11px] text-[var(--muted-foreground)]/80">
             Origen: {originLabel}
+            {isPartnerResource
+              ? ` · Participación asignada: ${totalOwnershipPercent.toLocaleString("es-VE", { maximumFractionDigits: 2 })}%`
+              : ""}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
@@ -1410,6 +1470,7 @@ export default function DatosSettingsPage() {
       !isBoResource &&
       !isEmployeeResource &&
       !isExpenseResource &&
+      !isPartnerResource &&
       (writableResource ?? writableForResource(resource)) ? (
         <DatosEditDrawer
           open
@@ -1458,6 +1519,21 @@ export default function DatosSettingsPage() {
         />
       ) : null}
 
+      {drawerOpen && drawerMode === "partner" && editingRow ? (
+        <DatosPartnerDrawer
+          open
+          row={editingRow}
+          otherOwnershipPercent={otherOwnershipPercent}
+          onClose={closeDrawer}
+          onSaved={(msg) => {
+            setMessage(msg);
+            setError(null);
+            void load();
+          }}
+          onError={(msg) => setError(msg)}
+        />
+      ) : null}
+
       {drawerOpen && drawerMode === "view" && editingRow ? (
         resource === "recibos" ? (
           <DatosReceiptDrawer open row={editingRow} onClose={closeDrawer} />
@@ -1477,7 +1553,9 @@ export default function DatosSettingsPage() {
             (writableResource ?? writableForResource(resource)) as string
           }
           rowLabel={String(
-            deleteRow.name ??
+            deleteRow.nombreCompleto ??
+              deleteRow.name ??
+              deleteRow.concepto ??
               deleteRow.title ??
               deleteRow.externalId ??
               "registro",

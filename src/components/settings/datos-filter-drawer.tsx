@@ -82,6 +82,8 @@ export type DatosFilters = {
   expensePaymentMethod: string;
   /** Gastos: estado. */
   expenseStatus: string;
+  /** Socios: activo / inactivo. */
+  partnerStatus: string;
   /** When true, Datos API includes soft-deleted rows (visual cue in table). */
   showDeleted: boolean;
 };
@@ -145,6 +147,7 @@ export const EMPTY_DATOS_FILTERS: DatosFilters = {
   expenseCategory: "",
   expensePaymentMethod: "",
   expenseStatus: "",
+  partnerStatus: "",
   showDeleted: false,
 };
 
@@ -217,7 +220,8 @@ export function resourceSupportsSoftDelete(resource: ResourceId): boolean {
     resource === "tipos_pago" ||
     resource === "impuestos" ||
     resource === "dispositivos_pos" ||
-    resource === "gastos"
+    resource === "gastos" ||
+    resource === "socios"
   );
 }
 
@@ -252,7 +256,8 @@ type ResourceId =
   | "ajustes_stock"
   | "recuentos"
   | "ponche_horas"
-  | "gastos";
+  | "gastos"
+  | "socios";
 
 function stripHtml(input: string): string {
   return input
@@ -648,6 +653,8 @@ function relevantKeys(resource: ResourceId): (keyof DatosFilters)[] {
         "minTotal",
         "maxTotal",
       ];
+    case "socios":
+      return [...softDelete, "partnerStatus", "hasEmail", "hasPhone"];
     case "modificadores":
     case "tipos_pago":
     case "impuestos":
@@ -1006,6 +1013,23 @@ export function applyDatosFilters(
       const maxTotal = numOf(filters.maxTotal);
       if (minTotal != null && (total == null || total < minTotal)) return false;
       if (maxTotal != null && (total == null || total > maxTotal)) return false;
+    }
+
+    if (resource === "socios") {
+      if (filters.partnerStatus) {
+        if (
+          textOf(row, ["estado", "status"]).trim().toLowerCase() !==
+          filters.partnerStatus.trim().toLowerCase()
+        ) {
+          return false;
+        }
+      }
+      const email = textOf(row, ["email"]);
+      const phone = textOf(row, ["telefono", "phone"]);
+      const hasEmail = Boolean(email && email !== "—");
+      const hasPhone = Boolean(phone && phone !== "—");
+      if (!matchesTri(hasEmail, filters.hasEmail)) return false;
+      if (!matchesTri(hasPhone, filters.hasPhone)) return false;
     }
 
     if (resource === "turnos") {
@@ -1826,6 +1850,31 @@ export function DatosFilterDrawer(props: {
                   onChange={(v) => set("maxTotal", v)}
                 />
               </div>
+            </Section>
+          )}
+
+          {resource === "socios" && (
+            <Section title="Socios">
+              <SelectField
+                label="Estado"
+                value={draft.partnerStatus}
+                onChange={(v) => set("partnerStatus", v)}
+                options={[
+                  { value: "", label: "Cualquiera" },
+                  { value: "activo", label: "Activo" },
+                  { value: "inactivo", label: "Inactivo" },
+                ]}
+              />
+              <TriField
+                label="Tiene email"
+                value={draft.hasEmail}
+                onChange={(v) => set("hasEmail", v)}
+              />
+              <TriField
+                label="Tiene teléfono"
+                value={draft.hasPhone}
+                onChange={(v) => set("hasPhone", v)}
+              />
             </Section>
           )}
 
