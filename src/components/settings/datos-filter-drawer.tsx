@@ -1004,7 +1004,13 @@ export function applyDatosFilters(
     }
 
     if (resource === "gastos") {
-      if (!matchesDateRange(row.fecha, filters.dateFrom, filters.dateTo)) {
+      // Templates (Recurrentes view) have frecuencia, not a movement fecha.
+      // Date and estado filters apply to Movimientos only.
+      const isTemplate = Boolean(row.frecuencia ?? row.frequency);
+      if (
+        !isTemplate &&
+        !matchesDateRange(row.fecha, filters.dateFrom, filters.dateTo)
+      ) {
         return false;
       }
       if (filters.expenseCategory) {
@@ -1020,7 +1026,7 @@ export function applyDatosFilters(
           return false;
         }
       }
-      if (filters.expenseStatus) {
+      if (!isTemplate && filters.expenseStatus) {
         if (textOf(row, ["estado", "status"]).trim() !== filters.expenseStatus) {
           return false;
         }
@@ -1879,6 +1885,7 @@ export function DatosFilterDrawer(props: {
                   { value: "", label: "Cualquiera" },
                   { value: "pendiente", label: "Pendiente" },
                   { value: "pagado", label: "Pagado" },
+                  { value: "programado", label: "Programado" },
                   { value: "anulado", label: "Anulado" },
                 ]}
               />

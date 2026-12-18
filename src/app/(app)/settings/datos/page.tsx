@@ -47,6 +47,7 @@ import { DatosEditDrawer } from "@/components/settings/datos-edit-drawer";
 import { DatosBoDrawer } from "@/components/settings/datos-bo-drawer";
 import { DatosEmployeeDrawer } from "@/components/settings/datos-employee-drawer";
 import { DatosExpenseDrawer } from "@/components/settings/datos-expense-drawer";
+import { DatosRecurringDrawer } from "@/components/settings/datos-recurring-drawer";
 import { DatosPartnerDrawer } from "@/components/settings/datos-partner-drawer";
 import { DatosPayrollDrawer } from "@/components/settings/datos-payroll-drawer";
 import { DatosReceiptDrawer } from "@/components/settings/datos-receipt-drawer";
@@ -136,6 +137,10 @@ const HIDDEN_KEYS = new Set([
   "totalTaxes",
   "lineItems",
   "receiptType",
+  // Recurring projections: flags live in badges / actions, not columns.
+  "esProyectado",
+  "recurrenteId",
+  "occurrenceDate",
 ]);
 
 const PRODUCTOS_COL_ORDER = [
@@ -500,15 +505,19 @@ function defaultVisibleCols(resource: ResourceId, all: string[]): string[] {
   return all;
 }
 
-function colsStorageKey(resource: ResourceId): string {
-  return `${COLS_STORAGE_PREFIX}${resource}`;
+function colsStorageKey(resource: ResourceId, suffix?: string): string {
+  return `${COLS_STORAGE_PREFIX}${resource}${suffix ? `:${suffix}` : ""}`;
 }
 
-function readVisibleCols(resource: ResourceId, all: string[]): string[] {
+function readVisibleCols(
+  resource: ResourceId,
+  all: string[],
+  suffix?: string,
+): string[] {
   const fallback = defaultVisibleCols(resource, all);
   if (typeof window === "undefined") return fallback;
   try {
-    const raw = window.localStorage.getItem(colsStorageKey(resource));
+    const raw = window.localStorage.getItem(colsStorageKey(resource, suffix));
     if (!raw) return fallback;
     const parsed = JSON.parse(raw) as unknown;
     if (!Array.isArray(parsed)) return fallback;
@@ -532,11 +541,15 @@ function readVisibleCols(resource: ResourceId, all: string[]): string[] {
   }
 }
 
-function persistVisibleCols(resource: ResourceId, cols: string[]) {
+function persistVisibleCols(
+  resource: ResourceId,
+  cols: string[],
+  suffix?: string,
+) {
   if (!cols.length) return;
   try {
     window.localStorage.setItem(
-      colsStorageKey(resource),
+      colsStorageKey(resource, suffix),
       JSON.stringify(cols),
     );
   } catch {
@@ -568,15 +581,24 @@ export default function DatosSettingsPage() {
   /** Resource whose rows currently back `allColumns` / column prefs. */
   const [rowsResource, setRowsResource] = useState<ResourceId | null>(null);
   /** Resource the in-memory `visibleCols` were hydrated for (blocks cross-tab persist). */
-  const colsOwnerRef = useRef<ResourceId | null>(null);
+  const colsOwnerRef = useRef<string | null>(null);
   const resourceRef = useRef(resource);
   resourceRef.current = resource;
   const [colsOpen, setColsOpen] = useState(false);
 
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [drawerMode, setDrawerMode] = useState<
-    "mirror" | "view" | "employee" | "expense" | "partner" | "payroll"
+    | "mirror"
+    | "view"
+    | "employee"
+    | "expense"
+    | "partner"
+    | "payroll"
+    | "recurring"
   >("mirror");
+  const [gastosView, setGastosView] = useState<"movimientos" | "recurrentes">(
+    "movimientos",
+  );
   const [editingRow, setEditingRow] = useState<Record<string, unknown> | null>(
     null,
   );
@@ -595,6 +617,9 @@ export default function DatosSettingsPage() {
       limit: "20000",
     });
     if (filters.showDeleted) params.set("includeDeleted", "1");
+    if (requested === "gastos" && gastosView === "recurrentes") {
+      params.set("view", "recurrentes");
+    }
     // Server-side date window (defaults match filter drawer first load).
     if (requested === "turnos" || requested === "recibos") {
       const range =
@@ -648,6 +673,7 @@ export default function DatosSettingsPage() {
     filters.showDeleted,
     filters.dateFrom,
     filters.dateTo,
+    gastosView,
   ]);
 
   useEffect(() => {
@@ -703,35 +729,52 @@ export default function DatosSettingsPage() {
     setRows([]);
     setRowsResource(null);
     setExpanded({});
+    setGastosView("movimientos");
   }, [resource]);
+
+  useEffect(() => {
+    if (resource !== "gastos") return;
+    colsOwnerRef.current = null;
+    setVisibleCols([]);
+    setPage(1);
+    setQuery("");
+  }, [gastosView, resource]);
 
   // Hydrate column visibility from per-resource localStorage once rows match tab.
   useEffect(() => {
     if (rowsResource !== resource) return;
     if (!allColumns.length) return;
-    if (colsOwnerRef.current === resource) {
+    const owner =
+      resource === "gastos" ? `${resource}:${gastosView}` : resource;
+    const suffix = resource === "gastos" ? gastosView : undefined;
+    if (colsOwnerRef.current === owner) {
       // Same tab already hydrated — prune keys that vanished; don't clobber prefs.
       setVisibleCols((prev) => {
         const kept = prev.filter((c) => allColumns.includes(c));
-        return kept.length ? kept : readVisibleCols(resource, allColumns);
+        return kept.length
+          ? kept
+          : readVisibleCols(resource, allColumns, suffix);
       });
       return;
     }
-    const next = readVisibleCols(resource, allColumns);
-    colsOwnerRef.current = resource;
+    const next = readVisibleCols(resource, allColumns, suffix);
+    colsOwnerRef.current = owner;
     setVisibleCols(next);
-  }, [resource, rowsResource, allColumns]);
+  }, [resource, rowsResource, allColumns, gastosView]);
 
   // Persist only when in-memory prefs belong to the active table.
   useEffect(() => {
-    if (colsOwnerRef.current !== resource) return;
+    const owner =
+      resource === "gastos" ? `${resource}:${gastosView}` : resource;
+    const suffix = resource === "gastos" ? gastosView : undefined;
+    if (colsOwnerRef.current !== owner) return;
     if (rowsResource !== resource) return;
     if (!allColumns.length || !visibleCols.length) return;
     // Only store keys that exist on this table.
     const scoped = visibleCols.filter((c) => allColumns.includes(c));
     if (!scoped.length) return;
-    persistVisibleCols(resource, scoped);
-  }, [resource, rowsResource, visibleCols, allColumns]);
+    persistVisibleCols(resource, scoped, suffix);
+  }, [resource, rowsResource, visibleCols, allColumns, gastosView]);
 
   const displayColumns = useMemo(() => {
     if (!visibleCols.length) return allColumns;
@@ -834,7 +877,9 @@ export default function DatosSettingsPage() {
   }
 
   function toggleColumn(col: string) {
-    if (colsOwnerRef.current !== resource) return;
+    const owner =
+      resource === "gastos" ? `${resource}:${gastosView}` : resource;
+    if (colsOwnerRef.current !== owner) return;
     setVisibleCols((prev) => {
       const base = prev.length ? prev : allColumns;
       if (base.includes(col)) {
@@ -884,6 +929,22 @@ export default function DatosSettingsPage() {
     setColsOpen(false);
     setFilterOpen(false);
     if (isExpenseResource) {
+      if (gastosView === "recurrentes") {
+        setDrawerMode("recurring");
+        setEditingRow({
+          __isNew: true,
+          categoria: "general",
+          concepto: "",
+          metodoPago: "efectivo",
+          frecuencia: "mensual",
+          intervalo: 1,
+          fechaInicio: ymdCaracas(),
+          activo: true,
+          monto: "",
+        });
+        setDrawerOpen(true);
+        return;
+      }
       setDrawerMode("expense");
       setEditingRow({
         __isNew: true,
@@ -996,6 +1057,12 @@ export default function DatosSettingsPage() {
       return;
     }
     if (isExpenseResource) {
+      if (gastosView === "recurrentes") {
+        setDrawerMode("recurring");
+        setEditingRow(row);
+        setDrawerOpen(true);
+        return;
+      }
       setDrawerMode("expense");
       setEditingRow(row);
       setDrawerOpen(true);
@@ -1050,6 +1117,66 @@ export default function DatosSettingsPage() {
     setDeleteRow(null);
   }
 
+  async function markProjectedPaid(row: Record<string, unknown>) {
+    setSaving(true);
+    setError(null);
+    try {
+      const res = await fetch("/api/settings/datos/gastos", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          id: String(row.id ?? ""),
+          materialize: true,
+          esProyectado: true,
+          recurrenteId: row.recurrenteId,
+          occurrenceDate: row.occurrenceDate,
+          expenseDate: row.occurrenceDate ?? row.fecha,
+          category: row.categoria,
+          concept: row.concepto,
+          description: row.descripcion === "—" ? "" : row.descripcion,
+          payee: row.proveedor === "—" ? "" : row.proveedor,
+          paymentMethod: row.metodoPago,
+          amount: row.monto,
+          status: "pagado",
+          notes: row.notas === "—" ? "" : row.notas,
+        }),
+      });
+      const data = (await res.json()) as { error?: string };
+      if (!res.ok) throw new Error(data.error ?? "No se pudo registrar");
+      setMessage("Gasto marcado como pagado (Solo Local). La plantilla no cambia.");
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Error al registrar");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  async function toggleRecurringActive(row: Record<string, unknown>) {
+    setSaving(true);
+    setError(null);
+    try {
+      const next = !(row.activo !== false && row.active !== false);
+      const res = await fetch("/api/settings/datos/gastos-recurrentes", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: String(row.id ?? ""), activo: next }),
+      });
+      const data = (await res.json()) as { error?: string };
+      if (!res.ok) throw new Error(data.error ?? "No se pudo actualizar");
+      setMessage(
+        next
+          ? "Plantilla activada (Solo Local)."
+          : "Plantilla pausada (Solo Local). Deja de proyectar.",
+      );
+      await load();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Error al actualizar");
+    } finally {
+      setSaving(false);
+    }
+  }
+
   async function confirmDeleteLocal() {
     const writable = writableResource ?? writableForResource(resource);
     if (!writable || !deleteRow) return;
@@ -1059,6 +1186,9 @@ export default function DatosSettingsPage() {
       if (writable === "gastos") {
         const id = String(deleteRow.id ?? "");
         if (!id) throw new Error("id requerido");
+        if (deleteRow.esProyectado) {
+          throw new Error("Un gasto programado no se elimina; pausa la plantilla.");
+        }
         const res = await fetch(
           `/api/settings/datos/gastos?id=${encodeURIComponent(id)}`,
           { method: "DELETE" },
@@ -1066,6 +1196,22 @@ export default function DatosSettingsPage() {
         const data = (await res.json()) as { error?: string };
         if (!res.ok) throw new Error(data.error ?? "No se pudo eliminar");
         setMessage("Gasto oculto (soft-delete local). Loyverse no aplica.");
+        setDeleteRow(null);
+        await load();
+        return;
+      }
+      if (writable === "gastos_recurrentes") {
+        const id = String(deleteRow.id ?? "");
+        if (!id) throw new Error("id requerido");
+        const res = await fetch(
+          `/api/settings/datos/gastos-recurrentes?id=${encodeURIComponent(id)}`,
+          { method: "DELETE" },
+        );
+        const data = (await res.json()) as { error?: string };
+        if (!res.ok) throw new Error(data.error ?? "No se pudo eliminar");
+        setMessage(
+          "Plantilla oculta (soft-delete local). Los pagos ya registrados se conservan.",
+        );
         setDeleteRow(null);
         await load();
         return;
@@ -1133,6 +1279,7 @@ export default function DatosSettingsPage() {
       writable === "inventory_counts" ||
       writable === "employees" ||
       writable === "gastos" ||
+      writable === "gastos_recurrentes" ||
       writable === "socios" ||
       writable === "nomina"
     ) {
@@ -1272,6 +1419,34 @@ export default function DatosSettingsPage() {
               </div>
             ) : null}
           </div>
+          {isExpenseResource ? (
+            <div className="inline-flex h-10 overflow-hidden rounded-md border border-[var(--border)]">
+              <button
+                type="button"
+                className={cn(
+                  "px-2.5 text-xs font-medium sm:px-3 sm:text-sm",
+                  gastosView === "movimientos"
+                    ? "bg-[var(--foreground)] text-[var(--background)]"
+                    : "bg-transparent text-[var(--muted-foreground)] hover:bg-[var(--muted)]/50",
+                )}
+                onClick={() => setGastosView("movimientos")}
+              >
+                Movimientos
+              </button>
+              <button
+                type="button"
+                className={cn(
+                  "border-l border-[var(--border)] px-2.5 text-xs font-medium sm:px-3 sm:text-sm",
+                  gastosView === "recurrentes"
+                    ? "bg-[var(--foreground)] text-[var(--background)]"
+                    : "bg-transparent text-[var(--muted-foreground)] hover:bg-[var(--muted)]/50",
+                )}
+                onClick={() => setGastosView("recurrentes")}
+              >
+                Recurrentes
+              </button>
+            </div>
+          ) : null}
           {canCreate ? (
             <Button
               type="button"
@@ -1359,6 +1534,16 @@ export default function DatosSettingsPage() {
                       }
                       onEdit={() => openEdit(row)}
                       onDeleteMirror={() => openDeleteDialog(row)}
+                      onMarkPaid={
+                        row.esProyectado
+                          ? () => void markProjectedPaid(row)
+                          : undefined
+                      }
+                      onToggleActive={
+                        gastosView === "recurrentes" && resource === "gastos"
+                          ? () => void toggleRecurringActive(row)
+                          : undefined
+                      }
                     />
                   );
                 })}
@@ -1561,6 +1746,20 @@ export default function DatosSettingsPage() {
         />
       ) : null}
 
+      {drawerOpen && drawerMode === "recurring" && editingRow ? (
+        <DatosRecurringDrawer
+          open
+          row={editingRow}
+          onClose={closeDrawer}
+          onSaved={(msg) => {
+            setMessage(msg);
+            setError(null);
+            void load();
+          }}
+          onError={(msg) => setError(msg)}
+        />
+      ) : null}
+
       {drawerOpen && drawerMode === "expense" && editingRow ? (
         <DatosExpenseDrawer
           open
@@ -1653,6 +1852,8 @@ function FragmentRow(props: {
   onToggle: () => void;
   onEdit: () => void;
   onDeleteMirror: () => void;
+  onMarkPaid?: () => void;
+  onToggleActive?: () => void;
 }) {
   const {
     row,
@@ -1666,7 +1867,10 @@ function FragmentRow(props: {
     onToggle,
     onEdit,
     onDeleteMirror,
+    onMarkPaid,
+    onToggleActive,
   } = props;
+  const isProjected = Boolean(row.esProyectado);
   const variants = Array.isArray(row.variants) ? row.variants : [];
   const hasRealVariants = Boolean(row.hasRealVariants) && variants.length > 0;
   const showActions = canEdit || canView || Boolean(writableResource);
@@ -1718,6 +1922,8 @@ function FragmentRow(props: {
               : formatCell(c, row[c]);
           const showDeletedBadge =
             isDeleted && (c === "name" || colIndex === 0);
+          const showProjectedBadge =
+            isProjected && (c === "concepto" || colIndex === 0);
           return (
             <td
               key={c}
@@ -1730,6 +1936,11 @@ function FragmentRow(props: {
               {showDeletedBadge ? (
                 <span className="mr-1.5 inline-flex shrink-0 items-center rounded border border-amber-600/40 bg-amber-100 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-amber-950 no-underline dark:border-amber-500/40 dark:bg-amber-900/50 dark:text-amber-50">
                   Eliminado
+                </span>
+              ) : null}
+              {showProjectedBadge ? (
+                <span className="mr-1.5 inline-flex shrink-0 items-center rounded border border-sky-600/40 bg-sky-50 px-1.5 py-0.5 text-[10px] font-medium uppercase tracking-wide text-sky-950 dark:border-sky-500/40 dark:bg-sky-950/40 dark:text-sky-50">
+                  Programado
                 </span>
               ) : null}
               <span className={cn(isDeleted && "line-through")}>{text}</span>
@@ -1762,7 +1973,29 @@ function FragmentRow(props: {
                     Editar
                   </button>
                 ) : null}
-                {writableResource ? (
+                {onMarkPaid ? (
+                  <button
+                    type="button"
+                    disabled={saving}
+                    className="mr-2 text-xs font-medium text-[var(--brand)] hover:underline disabled:opacity-50"
+                    onClick={onMarkPaid}
+                  >
+                    Marcar como pagado
+                  </button>
+                ) : null}
+                {onToggleActive ? (
+                  <button
+                    type="button"
+                    disabled={saving}
+                    className="mr-2 text-xs font-medium text-[var(--brand)] hover:underline disabled:opacity-50"
+                    onClick={onToggleActive}
+                  >
+                    {row.activo === false || row.active === false
+                      ? "Activar"
+                      : "Pausar"}
+                  </button>
+                ) : null}
+                {writableResource && !isProjected ? (
                   <button
                     type="button"
                     disabled={saving}

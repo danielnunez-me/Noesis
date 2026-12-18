@@ -33,6 +33,8 @@ export const expenses = pgTable(
     status: text("status").notNull().default("pagado"),
     receiptNumber: text("receipt_number"),
     notes: text("notes"),
+    /** Template that produced this row, if materialized from a recurrence. */
+    recurringId: text("recurring_id"),
     deletedAt: timestamp("deleted_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
@@ -45,5 +47,6 @@ export const expenses = pgTable(
     index("expenses_tenant_date_idx").on(t.tenantId, t.expenseDate),
     index("expenses_tenant_category_idx").on(t.tenantId, t.category),
     index("expenses_tenant_deleted_idx").on(t.tenantId, t.deletedAt),
+    index("expenses_tenant_recurring_idx").on(t.tenantId, t.recurringId),
   ],
 );

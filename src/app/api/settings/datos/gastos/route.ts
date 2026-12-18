@@ -7,8 +7,13 @@ import {
 } from "@/lib/auth/session";
 import { PERMISSIONS } from "@/modules/rbac/permissions";
 import { getDb } from "@/lib/db/client";
-import { expenses } from "@/lib/db/schema";
+import { expenses, recurringExpenses } from "@/lib/db/schema";
 import { resolveDataTenantId } from "@/lib/tenancy/data-tenant";
+import {
+  isRecurringFrequency,
+  parseProjectionId,
+  ymdFromUnknown,
+} from "@/modules/datos/recurring-occurrences";
 
 function asAmount(v: unknown): string | null {
   if (v == null || v === "") return null;
@@ -102,10 +107,69 @@ export async function POST(req: NextRequest) {
     String(body.status ?? body.estado ?? "pagado").trim() || "pagado";
   const now = new Date();
   const db = getDb();
-  const id = String(body.id ?? "").trim() || randomUUID();
+
+  const projected = parseProjectionId(String(body.id ?? ""));
+  const materialize =
+    Boolean(body.materialize) ||
+    Boolean(body.esProyectado) ||
+    Boolean(projected);
+  let recurringId =
+    String(body.recurringId ?? body.recurrenteId ?? projected?.templateId ?? "").trim() ||
+    null;
+  const occurrenceYmd =
+    ymdFromUnknown(body.occurrenceDate ?? body.fechaOcurrencia) ??
+    projected?.occurrenceYmd ??
+    ymdFromUnknown(expenseDate);
+
+  // Materialize a projected occurrence into a real expense row.
+  const id = materialize
+    ? randomUUID()
+    : String(body.id ?? "").trim() || randomUUID();
+
+  if (materialize && recurringId) {
+    const tmpl = await db.query.recurringExpenses.findFirst({
+      where: and(
+        eq(recurringExpenses.id, recurringId),
+        eq(recurringExpenses.tenantId, tenantId),
+      ),
+    });
+    if (!tmpl || tmpl.deletedAt) {
+      return NextResponse.json(
+        { error: "Plantilla recurrente no encontrada" },
+        { status: 404 },
+      );
+    }
+    // Avoid duplicate real rows for the same template + occurrence day.
+    const day = occurrenceYmd;
+    if (day) {
+      const siblings = await db
+        .select()
+        .from(expenses)
+        .where(
+          and(
+            eq(expenses.tenantId, tenantId),
+            eq(expenses.recurringId, recurringId),
+            isNull(expenses.deletedAt),
+          ),
+        );
+      const clash = siblings.find(
+        (r) => ymdFromUnknown(r.expenseDate) === day,
+      );
+      if (clash) {
+        return NextResponse.json({
+          ok: true,
+          id: clash.id,
+          created: false,
+          alreadyMaterialized: true,
+        });
+      }
+    }
+  }
 
   const values = {
-    expenseDate,
+    expenseDate: occurrenceYmd
+      ? new Date(`${occurrenceYmd}T12:00:00.000Z`)
+      : expenseDate,
     category,
     concept,
     description:
@@ -113,26 +177,34 @@ export async function POST(req: NextRequest) {
     payee: String(body.payee ?? body.proveedor ?? body.beneficiario ?? "").trim() || null,
     paymentMethod,
     amount,
-    status,
+    status: materialize && status === "programado" ? "pagado" : status,
     receiptNumber:
       String(body.receiptNumber ?? body.comprobante ?? "").trim() || null,
     notes: String(body.notes ?? body.notas ?? "").trim() || null,
+    recurringId,
     updatedAt: now,
   };
 
-  const existing = await db.query.expenses.findFirst({
-    where: and(eq(expenses.id, id), eq(expenses.tenantId, tenantId)),
-  });
-
-  if (existing) {
-    if (existing.deletedAt) {
-      return NextResponse.json(
-        { error: "Registro eliminado (soft-delete). No se puede editar." },
-        { status: 409 },
-      );
+  if (!materialize) {
+    const existing = await db.query.expenses.findFirst({
+      where: and(eq(expenses.id, id), eq(expenses.tenantId, tenantId)),
+    });
+    if (existing) {
+      if (existing.deletedAt) {
+        return NextResponse.json(
+          { error: "Registro eliminado (soft-delete). No se puede editar." },
+          { status: 409 },
+        );
+      }
+      await db
+        .update(expenses)
+        .set({
+          ...values,
+          recurringId: existing.recurringId ?? recurringId,
+        })
+        .where(eq(expenses.id, existing.id));
+      return NextResponse.json({ ok: true, id: existing.id, created: false });
     }
-    await db.update(expenses).set(values).where(eq(expenses.id, existing.id));
-    return NextResponse.json({ ok: true, id: existing.id, created: false });
   }
 
   await db.insert(expenses).values({
@@ -142,7 +214,69 @@ export async function POST(req: NextRequest) {
     ...values,
     createdAt: now,
   });
-  return NextResponse.json({ ok: true, id, created: true });
+
+  if (recurringId) {
+    await db
+      .update(recurringExpenses)
+      .set({ lastGeneratedAt: values.expenseDate, updatedAt: now })
+      .where(
+        and(
+          eq(recurringExpenses.id, recurringId),
+          eq(recurringExpenses.tenantId, tenantId),
+        ),
+      );
+  }
+
+  // Optional: also create a template from Nuevo → Hacer recurrente.
+  let createdTemplateId: string | null = null;
+  const makeRecurring = body.makeRecurring ?? body.hacerRecurrente;
+  if (!materialize && makeRecurring && typeof makeRecurring === "object") {
+    const rec = makeRecurring as Record<string, unknown>;
+    const frequency = String(rec.frequency ?? rec.frecuencia ?? "mensual")
+      .trim()
+      .toLowerCase();
+    if (isRecurringFrequency(frequency)) {
+      createdTemplateId = randomUUID();
+      const intervalRaw = rec.interval ?? rec.intervalo ?? 1;
+      const interval = Math.max(1, Math.floor(Number(intervalRaw) || 1));
+      const execRaw = rec.executionDay ?? rec.diaEjecucion;
+      await db.insert(recurringExpenses).values({
+        id: createdTemplateId,
+        tenantId,
+        createdByUserId: session.userId,
+        category,
+        concept,
+        description: values.description,
+        payee: values.payee,
+        paymentMethod,
+        amount,
+        frequency,
+        interval,
+        executionDay:
+          execRaw == null || execRaw === ""
+            ? null
+            : Math.floor(Number(execRaw)),
+        startDate: values.expenseDate,
+        endDate: asDate(rec.endDate ?? rec.fechaFin),
+        active: true,
+        lastGeneratedAt: values.expenseDate,
+        notes: values.notes,
+        createdAt: now,
+        updatedAt: now,
+      });
+      await db
+        .update(expenses)
+        .set({ recurringId: createdTemplateId, updatedAt: now })
+        .where(eq(expenses.id, id));
+    }
+  }
+
+  return NextResponse.json({
+    ok: true,
+    id,
+    created: true,
+    recurringId: createdTemplateId ?? recurringId,
+  });
 }
 
 /** Optional list endpoint (Datos page also loads via /api/settings/datos?resource=gastos). */

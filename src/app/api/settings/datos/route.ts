@@ -7,9 +7,9 @@ import {
 import { PERMISSIONS } from "@/modules/rbac/permissions";
 import { getDb } from "@/lib/db/client";
 import {
-  expenses,
   partners,
   payrollRuns,
+  recurringExpenses,
   mirroredCategories,
   mirroredCustomers,
   mirroredDiscounts,
@@ -32,6 +32,10 @@ import {
   isRealVariantSet,
   isSoleDefaultVariantSet,
 } from "@/modules/sync/loyverse-item-shape";
+import {
+  loadGastosWithProjections,
+  mapRecurringTemplate,
+} from "@/modules/datos/project-expenses";
 import {
   isBoDatosResource,
   loadBoDatosRows,
@@ -515,50 +519,53 @@ export async function GET(req: NextRequest) {
   }
 
   if (resource === "gastos") {
-    const rows = await db
-      .select()
-      .from(expenses)
-      .where(
-        and(
-          eq(expenses.tenantId, tenantId),
-          includeDeleted
-            ? undefined
-            : sql`${expenses.deletedAt} is null`,
-          dateFromAt ? gte(expenses.expenseDate, dateFromAt) : undefined,
-          dateToAt ? lte(expenses.expenseDate, dateToAt) : undefined,
-          needle
-            ? sql`(
-                lower(${expenses.concept}) like ${needle}
-                or lower(coalesce(${expenses.description}, '')) like ${needle}
-                or lower(coalesce(${expenses.payee}, '')) like ${needle}
-                or lower(coalesce(${expenses.receiptNumber}, '')) like ${needle}
-              )`
-            : undefined,
-        ),
-      )
-      .orderBy(desc(expenses.expenseDate))
-      .limit(limit);
+    const view = req.nextUrl.searchParams.get("view")?.trim() ?? "";
+    if (view === "recurrentes") {
+      const templates = await db
+        .select()
+        .from(recurringExpenses)
+        .where(
+          and(
+            eq(recurringExpenses.tenantId, tenantId),
+            includeDeleted
+              ? undefined
+              : sql`${recurringExpenses.deletedAt} is null`,
+            needle
+              ? sql`(
+                  lower(${recurringExpenses.concept}) like ${needle}
+                  or lower(coalesce(${recurringExpenses.description}, '')) like ${needle}
+                  or lower(coalesce(${recurringExpenses.payee}, '')) like ${needle}
+                )`
+              : undefined,
+          ),
+        )
+        .orderBy(desc(recurringExpenses.updatedAt))
+        .limit(limit);
+      return NextResponse.json({
+        tenantId,
+        resource,
+        editable: false,
+        writableResource: "gastos_recurrentes",
+        viewOnly: false,
+        rows: templates.map(mapRecurringTemplate),
+      });
+    }
+
+    const rows = await loadGastosWithProjections({
+      tenantId,
+      includeDeleted,
+      dateFrom,
+      dateTo,
+      needle: needle ?? null,
+      limit,
+    });
     return NextResponse.json({
       tenantId,
       resource,
       editable: false,
       writableResource: "gastos",
       viewOnly: false,
-      rows: rows.map((r) => ({
-        id: r.id,
-        fecha: r.expenseDate,
-        categoria: r.category,
-        concepto: r.concept,
-        descripcion: r.description ?? "—",
-        proveedor: r.payee ?? "—",
-        metodoPago: r.paymentMethod,
-        monto: r.amount,
-        estado: r.status,
-        comprobante: r.receiptNumber ?? "—",
-        notas: r.notes ?? "—",
-        deletedAt: r.deletedAt,
-        updatedAt: r.updatedAt,
-      })),
+      rows,
     });
   }
 

@@ -7,6 +7,7 @@ export * from "./backoffice";
 export * from "./chat";
 export * from "./manual";
 export * from "./expenses";
+export * from "./recurring-expenses";
 export * from "./partners";
 export * from "./payroll";
 export * from "./presets";

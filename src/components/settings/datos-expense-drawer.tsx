@@ -55,7 +55,8 @@ function ymd(v: unknown): string {
  */
 export function DatosExpenseDrawer(props: Props) {
   const { open, row, onClose, onSaved, onError } = props;
-  const isCreate = Boolean(row?.__isNew) || !row?.id;
+  const isProjected = Boolean(row?.esProyectado);
+  const isCreate = Boolean(row?.__isNew) || (!row?.id && !isProjected);
   const [fecha, setFecha] = useState("");
   const [categoria, setCategoria] = useState("general");
   const [concepto, setConcepto] = useState("");
@@ -66,27 +67,48 @@ export function DatosExpenseDrawer(props: Props) {
   const [estado, setEstado] = useState("pagado");
   const [comprobante, setComprobante] = useState("");
   const [notas, setNotas] = useState("");
+  const [hacerRecurrente, setHacerRecurrente] = useState(false);
+  const [frecuencia, setFrecuencia] = useState("mensual");
+  const [intervalo, setIntervalo] = useState("1");
+  const [diaEjecucion, setDiaEjecucion] = useState("");
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     if (!open || !row) return;
-    setFecha(ymd(row.fecha ?? row.expenseDate) || ymdCaracas());
+    setFecha(
+      ymd(row.occurrenceDate ?? row.fecha ?? row.expenseDate) || ymdCaracas(),
+    );
     setCategoria(String(row.categoria ?? row.category ?? "general"));
     setConcepto(String(row.concepto ?? row.concept ?? ""));
-    setDescripcion(String(row.descripcion ?? row.description ?? ""));
-    setPayee(String(row.proveedor ?? row.beneficiario ?? row.payee ?? ""));
+    setDescripcion(
+      String(row.descripcion ?? row.description ?? "").replace(/^—$/, ""),
+    );
+    setPayee(
+      String(row.proveedor ?? row.beneficiario ?? row.payee ?? "").replace(
+        /^—$/,
+        "",
+      ),
+    );
     setMetodoPago(String(row.metodoPago ?? row.paymentMethod ?? "efectivo"));
     setMonto(
       row.monto != null || row.amount != null
         ? String(row.monto ?? row.amount)
         : "",
     );
-    setEstado(String(row.estado ?? row.status ?? "pagado"));
-    setComprobante(String(row.comprobante ?? row.receiptNumber ?? ""));
-    setNotas(String(row.notas ?? row.notes ?? ""));
+    const st = String(row.estado ?? row.status ?? "pagado");
+    setEstado(st === "programado" ? "pagado" : st);
+    setComprobante(
+      String(row.comprobante ?? row.receiptNumber ?? "").replace(/^—$/, ""),
+    );
+    setNotas(String(row.notas ?? row.notes ?? "").replace(/^—$/, ""));
+    setHacerRecurrente(false);
+    setFrecuencia("mensual");
+    setIntervalo("1");
+    setDiaEjecucion("");
   }, [open, row]);
 
   if (!open || !row) return null;
+  const current = row;
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
@@ -96,7 +118,7 @@ export function DatosExpenseDrawer(props: Props) {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          id: isCreate ? undefined : String(row.id),
+          id: isCreate ? undefined : String(current.id),
           expenseDate: fecha,
           category: categoria,
           concept: concepto,
@@ -107,14 +129,34 @@ export function DatosExpenseDrawer(props: Props) {
           status: estado,
           receiptNumber: comprobante,
           notes: notas,
+          materialize: isProjected || undefined,
+          esProyectado: isProjected || undefined,
+          recurrenteId: isProjected
+            ? String(current.recurrenteId ?? "")
+            : undefined,
+          occurrenceDate: isProjected
+            ? String(current.occurrenceDate ?? fecha)
+            : undefined,
+          hacerRecurrente:
+            isCreate && hacerRecurrente
+              ? {
+                  frecuencia,
+                  intervalo,
+                  diaEjecucion: diaEjecucion || undefined,
+                }
+              : undefined,
         }),
       });
       const data = (await res.json()) as { error?: string; created?: boolean };
       if (!res.ok) throw new Error(data.error ?? "No se pudo guardar");
       onSaved(
-        data.created
-          ? "Gasto creado (Solo Local)."
-          : "Gasto actualizado (Solo Local).",
+        isProjected
+          ? "Gasto recurrente registrado (Solo Local)."
+          : data.created
+            ? hacerRecurrente
+              ? "Gasto y plantilla recurrente creados (Solo Local)."
+              : "Gasto creado (Solo Local)."
+            : "Gasto actualizado (Solo Local).",
       );
       onClose();
     } catch (err) {
@@ -136,10 +178,16 @@ export function DatosExpenseDrawer(props: Props) {
         <div className="flex items-center justify-between border-b border-[var(--border)] px-4 py-3">
           <div>
             <h2 className="font-[family-name:var(--font-display)] text-lg">
-              {isCreate ? "Nuevo · Gastos / Egresos" : "Editar gasto"}
+              {isProjected
+                ? "Registrar gasto programado"
+                : isCreate
+                  ? "Nuevo · Gastos / Egresos"
+                  : "Editar gasto"}
             </h2>
             <p className="text-xs text-[var(--muted-foreground)]">
-              Solo Local · nunca se escribe a Loyverse
+              {isProjected
+                ? "Crea el movimiento real de este período · no cambia la plantilla"
+                : "Solo Local · nunca se escribe a Loyverse"}
             </p>
           </div>
           <button
@@ -266,6 +314,58 @@ export function DatosExpenseDrawer(props: Props) {
                 className="mt-1 w-full rounded-md border border-[var(--border)] bg-transparent px-3 py-2"
               />
             </label>
+            {isCreate && !isProjected ? (
+              <div className="space-y-3 rounded-md border border-[var(--border)] px-3 py-3">
+                <label className="flex cursor-pointer items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={hacerRecurrente}
+                    onChange={(e) => setHacerRecurrente(e.target.checked)}
+                  />
+                  Hacer recurrente
+                </label>
+                {hacerRecurrente ? (
+                  <>
+                    <label className="block">
+                      Frecuencia
+                      <select
+                        value={frecuencia}
+                        onChange={(e) => setFrecuencia(e.target.value)}
+                        className="mt-1 w-full rounded-md border border-[var(--border)] bg-[var(--background)] px-3 py-2"
+                      >
+                        <option value="diario">Diario</option>
+                        <option value="semanal">Semanal</option>
+                        <option value="quincenal">Quincenal</option>
+                        <option value="mensual">Mensual</option>
+                        <option value="anual">Anual</option>
+                      </select>
+                    </label>
+                    <label className="block">
+                      Intervalo
+                      <input
+                        type="number"
+                        min="1"
+                        value={intervalo}
+                        onChange={(e) => setIntervalo(e.target.value)}
+                        className="mt-1 w-full rounded-md border border-[var(--border)] bg-transparent px-3 py-2"
+                      />
+                    </label>
+                    <label className="block">
+                      Día de ejecución
+                      <input
+                        type="number"
+                        min="0"
+                        max="31"
+                        value={diaEjecucion}
+                        onChange={(e) => setDiaEjecucion(e.target.value)}
+                        placeholder="31 = último día en meses cortos"
+                        className="mt-1 w-full rounded-md border border-[var(--border)] bg-transparent px-3 py-2"
+                      />
+                    </label>
+                  </>
+                ) : null}
+              </div>
+            ) : null}
           </div>
           <div className="flex flex-wrap gap-2 border-t border-[var(--border)] px-4 py-3">
             <Button type="submit" disabled={saving}>
