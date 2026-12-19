@@ -103,12 +103,25 @@ const EGRESOS_SUBS = [
   { id: "recurrentes", label: "Recurrentes" },
 ] as const;
 
-const ARTICULOS_SUB_IDS = new Set<string>(ARTICULOS_SUBS.map((s) => s.id));
+const INVENTARIO_SUBS = [
+  { id: "ordenes_compra", label: "Órdenes de compra" },
+  { id: "recuentos", label: "Recuentos de inventario" },
+  { id: "ajustes_stock", label: "Ajustes de stock" },
+  { id: "proveedores", label: "Proveedores" },
+] as const;
 
-/** Top tabs: Artículos replaces the four catalog tables; other tabs stay. */
+type InventarioSubId = (typeof INVENTARIO_SUBS)[number]["id"];
+
+const ARTICULOS_SUB_IDS = new Set<string>(ARTICULOS_SUBS.map((s) => s.id));
+const INVENTARIO_SUB_IDS = new Set<string>(INVENTARIO_SUBS.map((s) => s.id));
+
+/** Top tabs: grouped catalog and inventory tables; other tabs stay. */
 const TOP_TABS = [
   { id: "articulos", label: "Artículos" },
-  ...RESOURCES.filter((r) => !ARTICULOS_SUB_IDS.has(r.id)).map((r) => ({
+  { id: "inventario", label: "Administración de inventario" },
+  ...RESOURCES.filter(
+    (r) => !ARTICULOS_SUB_IDS.has(r.id) && !INVENTARIO_SUB_IDS.has(r.id),
+  ).map((r) => ({
     id: r.id,
     label: r.label,
   })),
@@ -118,11 +131,17 @@ function isArticulosSub(value: string | null | undefined): value is ArticulosSub
   return Boolean(value && ARTICULOS_SUB_IDS.has(value));
 }
 
+function isInventarioSub(
+  value: string | null | undefined,
+): value is InventarioSubId {
+  return Boolean(value && INVENTARIO_SUB_IDS.has(value));
+}
+
 function isResourceId(value: string | null | undefined): value is ResourceId {
   return Boolean(value && RESOURCES.some((r) => r.id === value));
 }
 
-/** URL `tab` + `sub` → the table resource. Artículos defaults to Productos. */
+/** URL `tab` + `sub` → the table resource. Groups default to their first sub. */
 function resourceFromSearch(params: {
   get(name: string): string | null;
 }): ResourceId {
@@ -133,7 +152,18 @@ function resourceFromSearch(params: {
     if (isArticulosSub(tab)) return tab;
     return "productos";
   }
-  if (isResourceId(tab) && !isArticulosSub(tab)) return tab;
+  if (tab === "inventario" || isInventarioSub(tab)) {
+    if (isInventarioSub(sub)) return sub;
+    if (isInventarioSub(tab)) return tab;
+    return "ordenes_compra";
+  }
+  if (
+    isResourceId(tab) &&
+    !isArticulosSub(tab) &&
+    !isInventarioSub(tab)
+  ) {
+    return tab;
+  }
   return "productos";
 }
 
@@ -144,7 +174,16 @@ function searchForResource(resource: ResourceId): {
   if (isArticulosSub(resource)) {
     return { tab: "articulos", sub: resource };
   }
+  if (isInventarioSub(resource)) {
+    return { tab: "inventario", sub: resource };
+  }
   return { tab: resource, sub: null };
+}
+
+function topTabForResource(resource: ResourceId): string {
+  if (isArticulosSub(resource)) return "articulos";
+  if (isInventarioSub(resource)) return "inventario";
+  return resource;
 }
 
 type ProductRow = Record<string, unknown> & {
@@ -1031,6 +1070,7 @@ function DatosSettingsView() {
     resource === "ponche_horas";
   const isExpenseResource = resource === "gastos";
   const isArticulosResource = isArticulosSub(resource);
+  const isInventarioResource = isInventarioSub(resource);
   const isPartnerResource = resource === "socios";
   const isPayrollResource = resource === "nomina";
   const isEmployeeResource = resource === "empleados";
@@ -1538,10 +1578,12 @@ function DatosSettingsView() {
         <SettingsTabStrip
           aria-label="Recursos de datos"
           items={TOP_TABS}
-          value={isArticulosResource ? "articulos" : resource}
+          value={topTabForResource(resource)}
           onChange={(id) => {
             if (id === "articulos") {
               if (!isArticulosSub(resource)) setResource("productos");
+            } else if (id === "inventario") {
+              if (!isInventarioSub(resource)) setResource("ordenes_compra");
             } else if (isResourceId(id)) {
               setResource(id);
             }
@@ -1557,6 +1599,20 @@ function DatosSettingsView() {
             value={resource}
             onChange={(id) => {
               if (!isArticulosSub(id) || id === resource) return;
+              setResource(id);
+              setExpanded({});
+              closeDrawer();
+              setMessage(null);
+            }}
+          />
+        ) : null}
+        {isInventarioResource ? (
+          <DatosSubnav
+            aria-label="Vistas de Administración de inventario"
+            items={INVENTARIO_SUBS}
+            value={resource}
+            onChange={(id) => {
+              if (!isInventarioSub(id) || id === resource) return;
               setResource(id);
               setExpanded({});
               closeDrawer();

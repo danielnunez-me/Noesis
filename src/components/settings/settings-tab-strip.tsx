@@ -139,19 +139,18 @@ export function SettingsTabStrip({
     return () => ro.disconnect();
   }, [refreshWidths, pageTo]);
 
-  // Selection change only — bring active tab into view if it left the window.
+  // Bring the active tab into view after measure, selection, or a resize
+  // that would otherwise leave it outside the window.
   useLayoutEffect(() => {
-    const tabWidths = widthsRef.current;
-    if (!tabWidths.length) return;
-    const list = itemsRef.current;
-    const activeIdx = list.findIndex((i) => i.id === value);
+    if (!widths.length) return;
+    const activeIdx = items.findIndex((i) => i.id === value);
     if (activeIdx < 0) return;
     const available = availableWidth();
     const start = startRef.current;
-    const count = countFitting(start, available, tabWidths);
+    const count = countFitting(start, available, widths);
     if (activeIdx >= start && activeIdx < start + count) return;
-    pageTo(activeIdx, tabWidths, available);
-  }, [value, pageTo, availableWidth]);
+    pageTo(activeIdx, widths, available);
+  }, [value, widths, items, pageTo, availableWidth]);
 
   const endIndex = Math.min(items.length, startIndex + visibleCount);
   const canLeft = startIndex > 0;
