@@ -1,13 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import { generateText, stepCountIs } from "ai";
 import { google } from "@ai-sdk/google";
-import {
-  isGeminiConfigured,
-  isLoyversePatConfigured,
-} from "@/lib/env";
+import { isGeminiConfigured } from "@/lib/env";
 import { getAppSession } from "@/lib/auth/session";
 import { createTenantTools } from "@/modules/ai/tools";
-import { LOCAL_TENANT_ID } from "@/modules/sync/ensure-local-connection";
+import { resolveDataTenantId } from "@/lib/tenancy/data-tenant";
 
 /**
  * Conversational AI (Spanish) with tool-calling over Postgres mirrors.
@@ -39,11 +36,11 @@ export async function POST(req: NextRequest) {
   );
   const agent = body?.agent?.trim() || "general";
 
-  // PAT local smoke stores mirrors under LOCAL_TENANT_ID; prefer that for tool reads.
-  // OAuth / multi-tenant production uses the session membership tenant.
+  // PAT demo mirrors under LOCAL_TENANT_ID; OAuth uses session tenant.
   const tenantId =
-    body?.tenantId ??
-    (isLoyversePatConfigured() ? LOCAL_TENANT_ID : session.tenantId);
+    body?.tenantId?.trim() ||
+    resolveDataTenantId(session.tenantId) ||
+    session.tenantId;
 
   if (!isGeminiConfigured()) {
     return NextResponse.json({
@@ -65,8 +62,17 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  const { getTenantSetting, TENANT_SETTING_KEYS } = await import(
+    "@/modules/settings/tenant-settings"
+  );
+  const storedModel = await getTenantSetting(
+    tenantId,
+    TENANT_SETTING_KEYS.AI_GEMINI_MODEL,
+  );
   const modelId =
-    process.env.GEMINI_MODEL?.trim() || "gemini-3.1-pro-preview";
+    (typeof storedModel === "string" && storedModel.trim()) ||
+    process.env.GEMINI_MODEL?.trim() ||
+    "gemini-3.1-pro-preview";
 
   try {
     const result = await generateText({

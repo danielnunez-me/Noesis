@@ -16,6 +16,7 @@ import { posConnections } from "./pos";
  * Chat tools read these tables; never call Loyverse in the hot path.
  */
 
+/** Official GET/POST /receipts (+ refund). Datos UI is read-only detail. */
 export const mirroredReceipts = pgTable(
   "mirrored_receipts",
   {
@@ -28,9 +29,35 @@ export const mirroredReceipts = pgTable(
       .references(() => posConnections.id, { onDelete: "cascade" }),
     externalId: text("external_id").notNull(),
     receiptNumber: text("receipt_number"),
+    note: text("note"),
+    receiptType: text("receipt_type"),
+    refundFor: text("refund_for"),
+    orderName: text("order_name"),
     storeExternalId: text("store_external_id"),
+    customerExternalId: text("customer_external_id"),
+    employeeExternalId: text("employee_external_id"),
+    posDeviceExternalId: text("pos_device_external_id"),
+    source: text("source"),
+    diningOption: text("dining_option"),
     totalMoney: numeric("total_money", { precision: 18, scale: 4 }),
+    totalTax: numeric("total_tax", { precision: 18, scale: 4 }),
+    totalDiscount: numeric("total_discount", { precision: 18, scale: 4 }),
+    tip: numeric("tip", { precision: 18, scale: 4 }),
+    surcharge: numeric("surcharge", { precision: 18, scale: 4 }),
+    pointsEarned: numeric("points_earned", { precision: 18, scale: 4 }),
+    pointsDeducted: numeric("points_deducted", { precision: 18, scale: 4 }),
+    pointsBalance: numeric("points_balance", { precision: 18, scale: 4 }),
     receiptDate: timestamp("receipt_date", { withTimezone: true }),
+    cancelledAt: timestamp("cancelled_at", { withTimezone: true }),
+    payments: jsonb("payments")
+      .$type<Array<Record<string, unknown>>>()
+      .default([]),
+    totalDiscounts: jsonb("total_discounts")
+      .$type<Array<Record<string, unknown>>>()
+      .default([]),
+    totalTaxes: jsonb("total_taxes")
+      .$type<Array<Record<string, unknown>>>()
+      .default([]),
     raw: jsonb("raw").$type<Record<string, unknown>>(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
@@ -101,6 +128,16 @@ export const mirroredItems = pgTable(
     description: text("description"),
     categoryExternalId: text("category_external_id"),
     trackStock: boolean("track_stock"),
+    /** Promoted from sole default Loyverse variant (not a real sub-SKU). */
+    sku: text("sku"),
+    barcode: text("barcode"),
+    price: numeric("price", { precision: 18, scale: 4 }),
+    cost: numeric("cost", { precision: 18, scale: 4 }),
+    option1Name: text("option1_name"),
+    option2Name: text("option2_name"),
+    option3Name: text("option3_name"),
+    taxExternalIds: jsonb("tax_external_ids").$type<string[]>(),
+    modifierExternalIds: jsonb("modifier_external_ids").$type<string[]>(),
     deletedAt: timestamp("deleted_at", { withTimezone: true }),
     raw: jsonb("raw").$type<Record<string, unknown>>(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -123,6 +160,8 @@ export const mirroredVariants = pgTable(
       .references(() => posConnections.id, { onDelete: "cascade" }),
     externalId: text("external_id").notNull(),
     itemExternalId: text("item_external_id"),
+    /** Display name: option values joined, else SKU / item name. */
+    name: text("name"),
     sku: text("sku"),
     barcode: text("barcode"),
     price: numeric("price", { precision: 18, scale: 4 }),
@@ -184,6 +223,8 @@ export const mirroredEmployees = pgTable(
     email: text("email"),
     phoneNumber: text("phone_number"),
     isOwner: boolean("is_owner"),
+    /** Local-only Noesis field — never written to Loyverse. */
+    role: text("role"),
     storeExternalIds: jsonb("store_external_ids").$type<string[]>().default([]),
     deletedAt: timestamp("deleted_at", { withTimezone: true }),
     raw: jsonb("raw").$type<Record<string, unknown>>(),
@@ -212,11 +253,22 @@ export const mirroredCustomers = pgTable(
     name: text("name"),
     email: text("email"),
     phoneNumber: text("phone_number"),
+    address: text("address"),
+    city: text("city"),
+    region: text("region"),
+    postalCode: text("postal_code"),
+    countryCode: text("country_code"),
     customerCode: text("customer_code"),
+    note: text("note"),
+    firstVisit: timestamp("first_visit", { withTimezone: true }),
+    lastVisit: timestamp("last_visit", { withTimezone: true }),
     totalVisits: integer("total_visits"),
     totalSpent: numeric("total_spent", { precision: 18, scale: 4 }),
     totalPoints: numeric("total_points", { precision: 18, scale: 4 }),
     deletedAt: timestamp("deleted_at", { withTimezone: true }),
+    permanentDeletionAt: timestamp("permanent_deletion_at", {
+      withTimezone: true,
+    }),
     raw: jsonb("raw").$type<Record<string, unknown>>(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
@@ -244,6 +296,14 @@ export const mirroredSuppliers = pgTable(
     contact: text("contact"),
     email: text("email"),
     phoneNumber: text("phone_number"),
+    website: text("website"),
+    address1: text("address_1"),
+    address2: text("address_2"),
+    city: text("city"),
+    region: text("region"),
+    postalCode: text("postal_code"),
+    countryCode: text("country_code"),
+    note: text("note"),
     deletedAt: timestamp("deleted_at", { withTimezone: true }),
     raw: jsonb("raw").$type<Record<string, unknown>>(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
@@ -307,6 +367,7 @@ export const mirroredTaxes = pgTable(
   ],
 );
 
+/** Official GET /shifts (read-only; no POST/DELETE in Loyverse OpenAPI). */
 export const mirroredShifts = pgTable(
   "mirrored_shifts",
   {
@@ -319,14 +380,125 @@ export const mirroredShifts = pgTable(
       .references(() => posConnections.id, { onDelete: "cascade" }),
     externalId: text("external_id").notNull(),
     storeExternalId: text("store_external_id"),
+    posDeviceExternalId: text("pos_device_external_id"),
+    /** @deprecated prefer openedByEmployeeExternalId (legacy column). */
     employeeExternalId: text("employee_external_id"),
+    openedByEmployeeExternalId: text("opened_by_employee_external_id"),
+    closedByEmployeeExternalId: text("closed_by_employee_external_id"),
     openedAt: timestamp("opened_at", { withTimezone: true }),
     closedAt: timestamp("closed_at", { withTimezone: true }),
+    startingCash: numeric("starting_cash", { precision: 18, scale: 4 }),
+    cashPayments: numeric("cash_payments", { precision: 18, scale: 4 }),
+    cashRefunds: numeric("cash_refunds", { precision: 18, scale: 4 }),
+    paidIn: numeric("paid_in", { precision: 18, scale: 4 }),
+    paidOut: numeric("paid_out", { precision: 18, scale: 4 }),
+    expectedCash: numeric("expected_cash", { precision: 18, scale: 4 }),
+    actualCash: numeric("actual_cash", { precision: 18, scale: 4 }),
+    grossSales: numeric("gross_sales", { precision: 18, scale: 4 }),
+    refunds: numeric("refunds", { precision: 18, scale: 4 }),
+    discounts: numeric("discounts", { precision: 18, scale: 4 }),
+    netSales: numeric("net_sales", { precision: 18, scale: 4 }),
+    tip: numeric("tip", { precision: 18, scale: 4 }),
+    surcharge: numeric("surcharge", { precision: 18, scale: 4 }),
+    /** Official nested arrays kept for detail drawer. */
+    taxes: jsonb("taxes").$type<Array<Record<string, unknown>>>().default([]),
+    payments: jsonb("payments")
+      .$type<Array<Record<string, unknown>>>()
+      .default([]),
+    cashMovements: jsonb("cash_movements")
+      .$type<Array<Record<string, unknown>>>()
+      .default([]),
     raw: jsonb("raw").$type<Record<string, unknown>>(),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (t) => [
     uniqueIndex("mirrored_shifts_tenant_ext_uidx").on(t.tenantId, t.externalId),
+  ],
+);
+
+/** Official GET/POST /discounts — nested under catalog conceptually. */
+export const mirroredDiscounts = pgTable(
+  "mirrored_discounts",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    connectionId: text("connection_id")
+      .notNull()
+      .references(() => posConnections.id, { onDelete: "cascade" }),
+    externalId: text("external_id").notNull(),
+    name: text("name"),
+    type: text("type"),
+    discountAmount: numeric("discount_amount", { precision: 18, scale: 4 }),
+    discountPercent: numeric("discount_percent", { precision: 10, scale: 4 }),
+    restrictedAccess: boolean("restricted_access"),
+    storeExternalIds: jsonb("store_external_ids").$type<string[]>().default([]),
+    deletedAt: timestamp("deleted_at", { withTimezone: true }),
+    raw: jsonb("raw").$type<Record<string, unknown>>(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("mirrored_discounts_tenant_ext_uidx").on(
+      t.tenantId,
+      t.externalId,
+    ),
+  ],
+);
+
+/** Official GET/POST /modifiers (+ nested modifier_options in raw). */
+export const mirroredModifiers = pgTable(
+  "mirrored_modifiers",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    connectionId: text("connection_id")
+      .notNull()
+      .references(() => posConnections.id, { onDelete: "cascade" }),
+    externalId: text("external_id").notNull(),
+    name: text("name"),
+    position: integer("position"),
+    storeExternalIds: jsonb("store_external_ids").$type<string[]>().default([]),
+    deletedAt: timestamp("deleted_at", { withTimezone: true }),
+    raw: jsonb("raw").$type<Record<string, unknown>>(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("mirrored_modifiers_tenant_ext_uidx").on(
+      t.tenantId,
+      t.externalId,
+    ),
+  ],
+);
+
+/** Official GET/POST /pos_devices */
+export const mirroredPosDevices = pgTable(
+  "mirrored_pos_devices",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    connectionId: text("connection_id")
+      .notNull()
+      .references(() => posConnections.id, { onDelete: "cascade" }),
+    externalId: text("external_id").notNull(),
+    name: text("name"),
+    storeExternalId: text("store_external_id"),
+    deletedAt: timestamp("deleted_at", { withTimezone: true }),
+    raw: jsonb("raw").$type<Record<string, unknown>>(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("mirrored_pos_devices_tenant_ext_uidx").on(
+      t.tenantId,
+      t.externalId,
+    ),
   ],
 );

@@ -1,0 +1,21 @@
+-- Loyverse Receipts enrichment (official GET /receipts fields).
+ALTER TABLE "mirrored_receipts" ADD COLUMN IF NOT EXISTS "note" text;
+ALTER TABLE "mirrored_receipts" ADD COLUMN IF NOT EXISTS "receipt_type" text;
+ALTER TABLE "mirrored_receipts" ADD COLUMN IF NOT EXISTS "refund_for" text;
+ALTER TABLE "mirrored_receipts" ADD COLUMN IF NOT EXISTS "order_name" text;
+ALTER TABLE "mirrored_receipts" ADD COLUMN IF NOT EXISTS "customer_external_id" text;
+ALTER TABLE "mirrored_receipts" ADD COLUMN IF NOT EXISTS "employee_external_id" text;
+ALTER TABLE "mirrored_receipts" ADD COLUMN IF NOT EXISTS "pos_device_external_id" text;
+ALTER TABLE "mirrored_receipts" ADD COLUMN IF NOT EXISTS "source" text;
+ALTER TABLE "mirrored_receipts" ADD COLUMN IF NOT EXISTS "dining_option" text;
+ALTER TABLE "mirrored_receipts" ADD COLUMN IF NOT EXISTS "total_tax" numeric(18, 4);
+ALTER TABLE "mirrored_receipts" ADD COLUMN IF NOT EXISTS "total_discount" numeric(18, 4);
+ALTER TABLE "mirrored_receipts" ADD COLUMN IF NOT EXISTS "tip" numeric(18, 4);
+ALTER TABLE "mirrored_receipts" ADD COLUMN IF NOT EXISTS "surcharge" numeric(18, 4);
+ALTER TABLE "mirrored_receipts" ADD COLUMN IF NOT EXISTS "points_earned" numeric(18, 4);
+ALTER TABLE "mirrored_receipts" ADD COLUMN IF NOT EXISTS "points_deducted" numeric(18, 4);
+ALTER TABLE "mirrored_receipts" ADD COLUMN IF NOT EXISTS "points_balance" numeric(18, 4);
+ALTER TABLE "mirrored_receipts" ADD COLUMN IF NOT EXISTS "cancelled_at" timestamp with time zone;
+ALTER TABLE "mirrored_receipts" ADD COLUMN IF NOT EXISTS "payments" jsonb DEFAULT '[]'::jsonb;
+ALTER TABLE "mirrored_receipts" ADD COLUMN IF NOT EXISTS "total_discounts" jsonb DEFAULT '[]'::jsonb;
+ALTER TABLE "mirrored_receipts" ADD COLUMN IF NOT EXISTS "total_taxes" jsonb DEFAULT '[]'::jsonb;

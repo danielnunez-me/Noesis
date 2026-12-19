@@ -4,10 +4,13 @@ import { getDb } from "@/lib/db/client";
 import {
   mirroredCategories,
   mirroredCustomers,
+  mirroredDiscounts,
   mirroredEmployees,
   mirroredInventoryLevels,
   mirroredItems,
+  mirroredModifiers,
   mirroredPaymentTypes,
+  mirroredPosDevices,
   mirroredReceiptLines,
   mirroredReceipts,
   mirroredShifts,
@@ -25,6 +28,11 @@ import {
   loyverseConnector,
 } from "@/modules/integrations/loyverse";
 import { LOCAL_BUSINESS_ID } from "./ensure-local-connection";
+import {
+  asStringIdList,
+  composeVariantName,
+  isSoleDefaultVariantSet,
+} from "./loyverse-item-shape";
 
 function stableId(...parts: string[]): string {
   return createHash("sha256").update(parts.join("|")).digest("hex").slice(0, 32);
@@ -129,6 +137,61 @@ function maxUpdated(
 }
 
 /**
+ * Loyverse `show_deleted=true` can return multiple rows for the same id:
+ * the live object (deleted_at null) plus historical tombstones. Last-write
+ * without dedupe incorrectly soft-deletes live POS discounts/etc.
+ * Prefer non-deleted; if all deleted, keep the newest updated_at.
+ */
+function pickCanonicalByExternalId(
+  rows: Record<string, unknown>[],
+): Record<string, unknown>[] {
+  const best = new Map<string, Record<string, unknown>>();
+  for (const row of rows) {
+    const id = asString(row.id);
+    if (!id) continue;
+    const prev = best.get(id);
+    if (!prev) {
+      best.set(id, row);
+      continue;
+    }
+    const prevDel = asDate(prev.deleted_at);
+    const rowDel = asDate(row.deleted_at);
+    if (prevDel && !rowDel) {
+      best.set(id, row);
+      continue;
+    }
+    if (!prevDel && rowDel) continue;
+    const prevUp =
+      asDate(prev.updated_at)?.getTime() ??
+      asDate(prev.created_at)?.getTime() ??
+      0;
+    const rowUp =
+      asDate(row.updated_at)?.getTime() ??
+      asDate(row.created_at)?.getTime() ??
+      0;
+    if (rowUp >= prevUp) best.set(id, row);
+  }
+  return Array.from(best.values());
+}
+
+/** Skip older tombstones so they cannot overwrite an active mirror row. */
+function shouldApplyRemoteVersion(params: {
+  existingDeletedAt: Date | null | undefined;
+  existingRawUpdatedAt: unknown;
+  incoming: Record<string, unknown>;
+}): boolean {
+  const incomingDel = asDate(params.incoming.deleted_at);
+  if (!incomingDel) return true;
+  if (params.existingDeletedAt) return true;
+  const existingUp = asDate(params.existingRawUpdatedAt);
+  const incomingUp = asDate(params.incoming.updated_at);
+  if (existingUp && incomingUp && incomingUp.getTime() < existingUp.getTime()) {
+    return false;
+  }
+  return true;
+}
+
+/**
  * Pull official Loyverse resources into Postgres mirrors.
  * AI chat tools must read mirrors only — never call Loyverse in the hot path.
  * Endpoints: stores, categories, items(+variants), inventory, receipts,
@@ -178,6 +241,9 @@ export async function pullLoyverseIntoMirrors(params: {
     paymentTypes: 0,
     taxes: 0,
     shifts: 0,
+    discounts: 0,
+    modifiers: 0,
+    posDevices: 0,
   };
 
   try {
@@ -197,7 +263,7 @@ export async function pullLoyverseIntoMirrors(params: {
 
     // --- stores ---
     {
-      const storeRows = await loyverseConnector.listAllPages(
+      const { rows: storeRows, nextCursor: storeCursor } = await loyverseConnector.listAllPages(
         accessToken,
         LOYVERSE_PATHS.stores,
         "stores",
@@ -233,7 +299,7 @@ export async function pullLoyverseIntoMirrors(params: {
         tenantId: params.tenantId,
         connectionId: params.connectionId,
         resource: "stores",
-        cursor: null,
+        cursor: storeCursor,
         watermarkAt: new Date(),
         status: "idle",
       });
@@ -241,7 +307,7 @@ export async function pullLoyverseIntoMirrors(params: {
 
     // --- categories (official list: limit/cursor/show_deleted — no updated_at_min) ---
     {
-      const rows = await loyverseConnector.listAllPages(
+      const { rows: rows, nextCursor: cursor } = await loyverseConnector.listAllPages(
         accessToken,
         LOYVERSE_PATHS.categories,
         "categories",
@@ -282,7 +348,7 @@ export async function pullLoyverseIntoMirrors(params: {
         tenantId: params.tenantId,
         connectionId: params.connectionId,
         resource: "categories",
-        cursor: null,
+        cursor: cursor,
         watermarkAt: maxUpdated(rows, null),
         status: "idle",
       });
@@ -295,17 +361,34 @@ export async function pullLoyverseIntoMirrors(params: {
         "items",
         kind,
       );
-      const itemRows = await loyverseConnector.listAllPages(
+      const { rows: itemRows, nextCursor: itemCursor } = await loyverseConnector.listAllPages(
         accessToken,
         LOYVERSE_PATHS.items,
         "items",
         updatedAtMin ? { updated_at_min: updatedAtMin } : undefined,
+        { maxPages: 80 },
       );
       for (const item of itemRows) {
         const ext = asString(item.id);
         if (!ext) continue;
         const id = stableId("item", params.tenantId, ext);
         const name = asString(item.item_name) ?? asString(item.name);
+        const variants = Array.isArray(item.variants)
+          ? (item.variants as Record<string, unknown>[])
+          : [];
+        const shapedVariants = variants.map((v) => ({
+          option1Value: asString(v.option1_value),
+          option2Value: asString(v.option2_value),
+          option3Value: asString(v.option3_value),
+          sku: asString(v.sku),
+          barcode: asString(v.barcode),
+          price: asNumberString(v.default_price) ?? asNumberString(v.price),
+          cost: asNumberString(v.cost),
+          raw: v,
+        }));
+        const soleDefault = isSoleDefaultVariantSet(shapedVariants);
+        const sole = soleDefault ? shapedVariants[0] : null;
+
         const payload = {
           tenantId: params.tenantId,
           connectionId: params.connectionId,
@@ -314,6 +397,16 @@ export async function pullLoyverseIntoMirrors(params: {
           description: asString(item.description) ?? undefined,
           categoryExternalId: asString(item.category_id) ?? undefined,
           trackStock: asBool(item.track_stock) ?? undefined,
+          // Promote sole default variant onto the item (not a real sub-variant).
+          sku: sole?.sku ?? null,
+          barcode: sole?.barcode ?? null,
+          price: sole?.price ?? null,
+          cost: sole?.cost ?? null,
+          option1Name: asString(item.option1_name) ?? null,
+          option2Name: asString(item.option2_name) ?? null,
+          option3Name: asString(item.option3_name) ?? null,
+          taxExternalIds: asStringIdList(item.tax_ids),
+          modifierExternalIds: asStringIdList(item.modifier_ids),
           deletedAt: asDate(item.deleted_at),
           raw: item,
           updatedAt: new Date(),
@@ -336,25 +429,34 @@ export async function pullLoyverseIntoMirrors(params: {
         }
         stats.items += 1;
 
-        const variants = Array.isArray(item.variants)
-          ? (item.variants as Record<string, unknown>[])
-          : [];
+        // Always mirror variants for inventory FK; sole defaults are collapsed
+        // at read/UI time and promoted onto the item row above.
         for (const v of variants) {
           const vExt = asString(v.variant_id) ?? asString(v.id);
           if (!vExt) continue;
           const vid = stableId("variant", params.tenantId, vExt);
+          const option1Value = asString(v.option1_value) ?? undefined;
+          const option2Value = asString(v.option2_value) ?? undefined;
+          const option3Value = asString(v.option3_value) ?? undefined;
+          const sku = asString(v.sku) ?? undefined;
           const vPayload = {
             tenantId: params.tenantId,
             connectionId: params.connectionId,
             externalId: vExt,
             itemExternalId: asString(v.item_id) ?? ext,
-            sku: asString(v.sku) ?? undefined,
+            name: composeVariantName(name, {
+              option1Value,
+              option2Value,
+              option3Value,
+              sku,
+            }),
+            sku,
             barcode: asString(v.barcode) ?? undefined,
             price: asNumberString(v.default_price) ?? asNumberString(v.price),
             cost: asNumberString(v.cost),
-            option1Value: asString(v.option1_value) ?? undefined,
-            option2Value: asString(v.option2_value) ?? undefined,
-            option3Value: asString(v.option3_value) ?? undefined,
+            option1Value,
+            option2Value,
+            option3Value,
             deletedAt: asDate(v.deleted_at),
             raw: v,
             updatedAt: new Date(),
@@ -382,7 +484,7 @@ export async function pullLoyverseIntoMirrors(params: {
         tenantId: params.tenantId,
         connectionId: params.connectionId,
         resource: "items",
-        cursor: null,
+        cursor: itemCursor,
         watermarkAt: maxUpdated(itemRows, null),
         status: "idle",
       });
@@ -395,7 +497,7 @@ export async function pullLoyverseIntoMirrors(params: {
         "variants",
         kind,
       );
-      const rows = await loyverseConnector.listAllPages(
+      const { rows: rows, nextCursor: cursor } = await loyverseConnector.listAllPages(
         accessToken,
         LOYVERSE_PATHS.variants,
         "variants",
@@ -405,18 +507,28 @@ export async function pullLoyverseIntoMirrors(params: {
         const vExt = asString(v.variant_id) ?? asString(v.id);
         if (!vExt) continue;
         const vid = stableId("variant", params.tenantId, vExt);
+        const option1Value = asString(v.option1_value) ?? undefined;
+        const option2Value = asString(v.option2_value) ?? undefined;
+        const option3Value = asString(v.option3_value) ?? undefined;
+        const sku = asString(v.sku) ?? undefined;
         const vPayload = {
           tenantId: params.tenantId,
           connectionId: params.connectionId,
           externalId: vExt,
           itemExternalId: asString(v.item_id) ?? undefined,
-          sku: asString(v.sku) ?? undefined,
+          name: composeVariantName(null, {
+            option1Value,
+            option2Value,
+            option3Value,
+            sku,
+          }),
+          sku,
           barcode: asString(v.barcode) ?? undefined,
           price: asNumberString(v.default_price) ?? asNumberString(v.price),
           cost: asNumberString(v.cost),
-          option1Value: asString(v.option1_value) ?? undefined,
-          option2Value: asString(v.option2_value) ?? undefined,
-          option3Value: asString(v.option3_value) ?? undefined,
+          option1Value,
+          option2Value,
+          option3Value,
           deletedAt: asDate(v.deleted_at),
           raw: v,
           updatedAt: new Date(),
@@ -444,7 +556,7 @@ export async function pullLoyverseIntoMirrors(params: {
         tenantId: params.tenantId,
         connectionId: params.connectionId,
         resource: "variants",
-        cursor: null,
+        cursor: cursor,
         watermarkAt: maxUpdated(rows, null),
         status: "idle",
       });
@@ -457,11 +569,12 @@ export async function pullLoyverseIntoMirrors(params: {
         "inventory",
         kind,
       );
-      const invRows = await loyverseConnector.listAllPages(
+      const { rows: invRows, nextCursor: invCursor } = await loyverseConnector.listAllPages(
         accessToken,
         LOYVERSE_PATHS.inventory,
         "inventory_levels",
         updatedAtMin ? { updated_at_min: updatedAtMin } : undefined,
+        { maxPages: 40 },
       );
       for (const lvl of invRows) {
         const variantId = asString(lvl.variant_id);
@@ -500,7 +613,7 @@ export async function pullLoyverseIntoMirrors(params: {
         tenantId: params.tenantId,
         connectionId: params.connectionId,
         resource: "inventory",
-        cursor: null,
+        cursor: invCursor,
         watermarkAt: maxUpdated(invRows, null),
         status: "idle",
       });
@@ -513,7 +626,7 @@ export async function pullLoyverseIntoMirrors(params: {
         "employees",
         kind,
       );
-      const rows = await loyverseConnector.listAllPages(
+      const { rows: rows, nextCursor: cursor } = await loyverseConnector.listAllPages(
         accessToken,
         LOYVERSE_PATHS.employees,
         "employees",
@@ -563,7 +676,7 @@ export async function pullLoyverseIntoMirrors(params: {
         tenantId: params.tenantId,
         connectionId: params.connectionId,
         resource: "employees",
-        cursor: null,
+        cursor: cursor,
         watermarkAt: maxUpdated(rows, null),
         status: "idle",
       });
@@ -576,7 +689,7 @@ export async function pullLoyverseIntoMirrors(params: {
         "customers",
         kind,
       );
-      const rows = await loyverseConnector.listAllPages(
+      const { rows: rows, nextCursor: cursor } = await loyverseConnector.listAllPages(
         accessToken,
         LOYVERSE_PATHS.customers,
         "customers",
@@ -594,11 +707,20 @@ export async function pullLoyverseIntoMirrors(params: {
           name: asString(row.name) ?? undefined,
           email: asString(row.email) ?? undefined,
           phoneNumber: asString(row.phone_number) ?? undefined,
+          address: asString(row.address) ?? undefined,
+          city: asString(row.city) ?? undefined,
+          region: asString(row.region) ?? undefined,
+          postalCode: asString(row.postal_code) ?? undefined,
+          countryCode: asString(row.country_code) ?? undefined,
           customerCode: asString(row.customer_code) ?? undefined,
+          note: asString(row.note) ?? undefined,
+          firstVisit: asDate(row.first_visit),
+          lastVisit: asDate(row.last_visit),
           totalVisits: asInt(row.total_visits),
           totalSpent: asNumberString(row.total_spent) ?? undefined,
           totalPoints: asNumberString(row.total_points) ?? undefined,
           deletedAt: asDate(row.deleted_at),
+          permanentDeletionAt: asDate(row.permanent_deletion_at),
           raw: row,
           updatedAt: new Date(),
         };
@@ -624,7 +746,7 @@ export async function pullLoyverseIntoMirrors(params: {
         tenantId: params.tenantId,
         connectionId: params.connectionId,
         resource: "customers",
-        cursor: null,
+        cursor: cursor,
         watermarkAt: maxUpdated(rows, null),
         status: "idle",
       });
@@ -637,7 +759,7 @@ export async function pullLoyverseIntoMirrors(params: {
         "suppliers",
         kind,
       );
-      const rows = await loyverseConnector.listAllPages(
+      const { rows: rows, nextCursor: cursor } = await loyverseConnector.listAllPages(
         accessToken,
         LOYVERSE_PATHS.suppliers,
         "suppliers",
@@ -655,6 +777,14 @@ export async function pullLoyverseIntoMirrors(params: {
           contact: asString(row.contact) ?? undefined,
           email: asString(row.email) ?? undefined,
           phoneNumber: asString(row.phone_number) ?? undefined,
+          website: asString(row.website) ?? undefined,
+          address1: asString(row.address_1) ?? undefined,
+          address2: asString(row.address_2) ?? undefined,
+          city: asString(row.city) ?? undefined,
+          region: asString(row.region) ?? undefined,
+          postalCode: asString(row.postal_code) ?? undefined,
+          countryCode: asString(row.country_code) ?? undefined,
+          note: asString(row.note) ?? undefined,
           deletedAt: asDate(row.deleted_at),
           raw: row,
           updatedAt: new Date(),
@@ -681,7 +811,7 @@ export async function pullLoyverseIntoMirrors(params: {
         tenantId: params.tenantId,
         connectionId: params.connectionId,
         resource: "suppliers",
-        cursor: null,
+        cursor: cursor,
         watermarkAt: maxUpdated(rows, null),
         status: "idle",
       });
@@ -694,7 +824,7 @@ export async function pullLoyverseIntoMirrors(params: {
         "payment_types",
         kind,
       );
-      const rows = await loyverseConnector.listAllPages(
+      const { rows: rows, nextCursor: cursor } = await loyverseConnector.listAllPages(
         accessToken,
         LOYVERSE_PATHS.paymentTypes,
         "payment_types",
@@ -736,7 +866,7 @@ export async function pullLoyverseIntoMirrors(params: {
         tenantId: params.tenantId,
         connectionId: params.connectionId,
         resource: "payment_types",
-        cursor: null,
+        cursor: cursor,
         watermarkAt: maxUpdated(rows, null),
         status: "idle",
       });
@@ -749,7 +879,7 @@ export async function pullLoyverseIntoMirrors(params: {
         "taxes",
         kind,
       );
-      const rows = await loyverseConnector.listAllPages(
+      const { rows: rows, nextCursor: cursor } = await loyverseConnector.listAllPages(
         accessToken,
         LOYVERSE_PATHS.taxes,
         "taxes",
@@ -792,20 +922,24 @@ export async function pullLoyverseIntoMirrors(params: {
         tenantId: params.tenantId,
         connectionId: params.connectionId,
         resource: "taxes",
-        cursor: null,
+        cursor: cursor,
         watermarkAt: maxUpdated(rows, null),
         status: "idle",
       });
     }
 
-    // --- shifts ---
+    // --- shifts (always resume from watermark when present — avoid re-pull) ---
     {
-      const updatedAtMin = await resourceWatermark(
-        params.connectionId,
-        "shifts",
-        kind,
-      );
-      const rows = await loyverseConnector.listAllPages(
+      const cursorRow = await db.query.syncCursors.findFirst({
+        where: and(
+          eq(syncCursors.connectionId, params.connectionId),
+          eq(syncCursors.resource, "shifts"),
+        ),
+      });
+      const updatedAtMin =
+        cursorRow?.watermarkAt?.toISOString() ??
+        (await resourceWatermark(params.connectionId, "shifts", kind));
+      const { rows: rows, nextCursor: cursor } = await loyverseConnector.listAllPages(
         accessToken,
         LOYVERSE_PATHS.shifts,
         "shifts",
@@ -816,20 +950,49 @@ export async function pullLoyverseIntoMirrors(params: {
                 Date.now() - 30 * 24 * 60 * 60 * 1000,
               ).toISOString(),
             },
-        { maxPages: 8 },
+        { maxPages: updatedAtMin ? 40 : 8 },
       );
       for (const row of rows) {
         const ext = asString(row.id);
         if (!ext) continue;
         const id = stableId("shift", params.tenantId, ext);
+        const openedBy =
+          asString(row.opened_by_employee) ?? asString(row.employee_id);
+        const asJsonArray = (v: unknown): Record<string, unknown>[] =>
+          Array.isArray(v)
+            ? (v as unknown[]).filter(
+                (x): x is Record<string, unknown> =>
+                  Boolean(x) && typeof x === "object" && !Array.isArray(x),
+              )
+            : [];
         const payload = {
           tenantId: params.tenantId,
           connectionId: params.connectionId,
           externalId: ext,
           storeExternalId: asString(row.store_id) ?? undefined,
-          employeeExternalId: asString(row.employee_id) ?? undefined,
+          posDeviceExternalId: asString(row.pos_device_id) ?? undefined,
+          employeeExternalId: openedBy ?? undefined,
+          openedByEmployeeExternalId: openedBy ?? undefined,
+          closedByEmployeeExternalId:
+            asString(row.closed_by_employee) ?? undefined,
           openedAt: asDate(row.opened_at) ?? asDate(row.created_at),
           closedAt: asDate(row.closed_at),
+          startingCash: asNumberString(row.starting_cash) ?? undefined,
+          cashPayments: asNumberString(row.cash_payments) ?? undefined,
+          cashRefunds: asNumberString(row.cash_refunds) ?? undefined,
+          paidIn: asNumberString(row.paid_in) ?? undefined,
+          paidOut: asNumberString(row.paid_out) ?? undefined,
+          expectedCash: asNumberString(row.expected_cash) ?? undefined,
+          actualCash: asNumberString(row.actual_cash) ?? undefined,
+          grossSales: asNumberString(row.gross_sales) ?? undefined,
+          refunds: asNumberString(row.refunds) ?? undefined,
+          discounts: asNumberString(row.discounts) ?? undefined,
+          netSales: asNumberString(row.net_sales) ?? undefined,
+          tip: asNumberString(row.tip) ?? undefined,
+          surcharge: asNumberString(row.surcharge) ?? undefined,
+          taxes: asJsonArray(row.taxes),
+          payments: asJsonArray(row.payments),
+          cashMovements: asJsonArray(row.cash_movements),
           raw: row,
           updatedAt: new Date(),
         };
@@ -855,25 +1018,216 @@ export async function pullLoyverseIntoMirrors(params: {
         tenantId: params.tenantId,
         connectionId: params.connectionId,
         resource: "shifts",
-        cursor: null,
+        cursor: cursor,
         watermarkAt: maxUpdated(rows, null),
         status: "idle",
       });
     }
 
-    // --- receipts ---
+    // --- discounts (official /discounts) ---
     {
-      const receiptCursor = await db.query.syncCursors.findFirst({
+      const updatedAtMin = await resourceWatermark(
+        params.connectionId,
+        "discounts",
+        kind,
+      );
+      const { rows, nextCursor: cursor } = await loyverseConnector.listAllPages(
+        accessToken,
+        LOYVERSE_PATHS.discounts,
+        "discounts",
+        updatedAtMin
+          ? { updated_at_min: updatedAtMin, show_deleted: "true" }
+          : { show_deleted: "true" },
+      );
+      const canonicalDiscounts = pickCanonicalByExternalId(rows);
+      for (const row of canonicalDiscounts) {
+        const ext = asString(row.id);
+        if (!ext) continue;
+        const id = stableId("discount", params.tenantId, ext);
+        const existing = await db.query.mirroredDiscounts.findFirst({
+          where: and(
+            eq(mirroredDiscounts.tenantId, params.tenantId),
+            eq(mirroredDiscounts.externalId, ext),
+          ),
+        });
+        if (
+          existing &&
+          !shouldApplyRemoteVersion({
+            existingDeletedAt: existing.deletedAt,
+            existingRawUpdatedAt:
+              existing.raw &&
+              typeof existing.raw === "object" &&
+              !Array.isArray(existing.raw)
+                ? (existing.raw as Record<string, unknown>).updated_at
+                : null,
+            incoming: row,
+          })
+        ) {
+          continue;
+        }
+        const payload = {
+          tenantId: params.tenantId,
+          connectionId: params.connectionId,
+          externalId: ext,
+          name: asString(row.name) ?? undefined,
+          type: asString(row.type) ?? undefined,
+          discountAmount: asNumberString(row.discount_amount) ?? undefined,
+          discountPercent: asNumberString(row.discount_percent) ?? undefined,
+          restrictedAccess: asBool(row.restricted_access) ?? undefined,
+          storeExternalIds: Array.isArray(row.stores)
+            ? (row.stores as string[])
+            : [],
+          deletedAt: asDate(row.deleted_at),
+          raw: row,
+          updatedAt: new Date(),
+        };
+        if (!existing) {
+          await db
+            .insert(mirroredDiscounts)
+            .values({ id, ...payload, createdAt: new Date() });
+        } else {
+          await db
+            .update(mirroredDiscounts)
+            .set(payload)
+            .where(eq(mirroredDiscounts.id, existing.id));
+        }
+        stats.discounts += 1;
+      }
+      await upsertCursor({
+        tenantId: params.tenantId,
+        connectionId: params.connectionId,
+        resource: "discounts",
+        cursor,
+        watermarkAt: maxUpdated(rows, null),
+        status: "idle",
+      });
+    }
+
+    // --- modifiers (official /modifiers) ---
+    {
+      const updatedAtMin = await resourceWatermark(
+        params.connectionId,
+        "modifiers",
+        kind,
+      );
+      const { rows, nextCursor: cursor } = await loyverseConnector.listAllPages(
+        accessToken,
+        LOYVERSE_PATHS.modifiers,
+        "modifiers",
+        updatedAtMin
+          ? { updated_at_min: updatedAtMin, show_deleted: "true" }
+          : { show_deleted: "true" },
+      );
+      const canonicalModifiers = pickCanonicalByExternalId(rows);
+      for (const row of canonicalModifiers) {
+        const ext = asString(row.id);
+        if (!ext) continue;
+        const id = stableId("mod", params.tenantId, ext);
+        const payload = {
+          tenantId: params.tenantId,
+          connectionId: params.connectionId,
+          externalId: ext,
+          name: asString(row.name) ?? undefined,
+          position: asInt(row.position) ?? undefined,
+          storeExternalIds: Array.isArray(row.stores)
+            ? (row.stores as string[])
+            : [],
+          deletedAt: asDate(row.deleted_at),
+          raw: row,
+          updatedAt: new Date(),
+        };
+        const existing = await db.query.mirroredModifiers.findFirst({
+          where: and(
+            eq(mirroredModifiers.tenantId, params.tenantId),
+            eq(mirroredModifiers.externalId, ext),
+          ),
+        });
+        if (!existing) {
+          await db
+            .insert(mirroredModifiers)
+            .values({ id, ...payload, createdAt: new Date() });
+        } else {
+          await db
+            .update(mirroredModifiers)
+            .set(payload)
+            .where(eq(mirroredModifiers.id, existing.id));
+        }
+        stats.modifiers += 1;
+      }
+      await upsertCursor({
+        tenantId: params.tenantId,
+        connectionId: params.connectionId,
+        resource: "modifiers",
+        cursor,
+        watermarkAt: maxUpdated(rows, null),
+        status: "idle",
+      });
+    }
+
+    // --- POS devices (official /pos_devices) ---
+    {
+      const { rows, nextCursor: cursor } = await loyverseConnector.listAllPages(
+        accessToken,
+        LOYVERSE_PATHS.posDevices,
+        "pos_devices",
+        { show_deleted: "true" },
+      );
+      const canonicalPosDevices = pickCanonicalByExternalId(rows);
+      for (const row of canonicalPosDevices) {
+        const ext = asString(row.id);
+        if (!ext) continue;
+        const id = stableId("posdev", params.tenantId, ext);
+        const payload = {
+          tenantId: params.tenantId,
+          connectionId: params.connectionId,
+          externalId: ext,
+          name: asString(row.name) ?? undefined,
+          storeExternalId: asString(row.store_id) ?? undefined,
+          deletedAt: asDate(row.deleted_at),
+          raw: row,
+          updatedAt: new Date(),
+        };
+        const existing = await db.query.mirroredPosDevices.findFirst({
+          where: and(
+            eq(mirroredPosDevices.tenantId, params.tenantId),
+            eq(mirroredPosDevices.externalId, ext),
+          ),
+        });
+        if (!existing) {
+          await db
+            .insert(mirroredPosDevices)
+            .values({ id, ...payload, createdAt: new Date() });
+        } else {
+          await db
+            .update(mirroredPosDevices)
+            .set(payload)
+            .where(eq(mirroredPosDevices.id, existing.id));
+        }
+        stats.posDevices += 1;
+      }
+      await upsertCursor({
+        tenantId: params.tenantId,
+        connectionId: params.connectionId,
+        resource: "pos_devices",
+        cursor,
+        watermarkAt: maxUpdated(rows, null),
+        status: "idle",
+      });
+    }
+
+    // --- receipts (always resume from watermark when present) ---
+    {
+      const receiptCursorRow = await db.query.syncCursors.findFirst({
         where: and(
           eq(syncCursors.connectionId, params.connectionId),
           eq(syncCursors.resource, "receipts"),
         ),
       });
-      const updatedAtMin =
-        kind === "incremental" && receiptCursor?.watermarkAt
-          ? receiptCursor.watermarkAt.toISOString()
-          : undefined;
-      let maxReceiptUpdated: Date | null = receiptCursor?.watermarkAt ?? null;
+      const updatedAtMin = receiptCursorRow?.watermarkAt
+        ? receiptCursorRow.watermarkAt.toISOString()
+        : undefined;
+      let maxReceiptUpdated: Date | null =
+        receiptCursorRow?.watermarkAt ?? null;
       const receiptQuery: Record<string, string | undefined> = updatedAtMin
         ? { updated_at_min: updatedAtMin }
         : {
@@ -881,12 +1235,13 @@ export async function pullLoyverseIntoMirrors(params: {
               Date.now() - 30 * 24 * 60 * 60 * 1000,
             ).toISOString(),
           };
-      const receiptRows = await loyverseConnector.listAllPages(
+      const { rows: receiptRows, nextCursor: receiptNextCursor } =
+        await loyverseConnector.listAllPages(
         accessToken,
         LOYVERSE_PATHS.receipts,
         "receipts",
         receiptQuery,
-        { maxPages: 8 },
+        { maxPages: updatedAtMin ? 80 : 40 },
       );
       for (const receipt of receiptRows) {
         const ext =
@@ -904,15 +1259,42 @@ export async function pullLoyverseIntoMirrors(params: {
           asNumberString(
             (receipt.total_money as { amount?: unknown } | undefined)?.amount,
           ) ?? asNumberString(receipt.total_money);
+        const asJsonArray = (v: unknown): Record<string, unknown>[] =>
+          Array.isArray(v)
+            ? (v as unknown[]).filter(
+                (x): x is Record<string, unknown> =>
+                  Boolean(x) && typeof x === "object" && !Array.isArray(x),
+              )
+            : [];
         const payload = {
           tenantId: params.tenantId,
           connectionId: params.connectionId,
           externalId: ext,
           receiptNumber: asString(receipt.receipt_number) ?? ext,
+          note: asString(receipt.note) ?? undefined,
+          receiptType: asString(receipt.receipt_type) ?? undefined,
+          refundFor: asString(receipt.refund_for) ?? undefined,
+          orderName: asString(receipt.order) ?? undefined,
           storeExternalId: asString(receipt.store_id) ?? undefined,
+          customerExternalId: asString(receipt.customer_id) ?? undefined,
+          employeeExternalId: asString(receipt.employee_id) ?? undefined,
+          posDeviceExternalId: asString(receipt.pos_device_id) ?? undefined,
+          source: asString(receipt.source) ?? undefined,
+          diningOption: asString(receipt.dining_option) ?? undefined,
           totalMoney: total ?? undefined,
+          totalTax: asNumberString(receipt.total_tax) ?? undefined,
+          totalDiscount: asNumberString(receipt.total_discount) ?? undefined,
+          tip: asNumberString(receipt.tip) ?? undefined,
+          surcharge: asNumberString(receipt.surcharge) ?? undefined,
+          pointsEarned: asNumberString(receipt.points_earned) ?? undefined,
+          pointsDeducted: asNumberString(receipt.points_deducted) ?? undefined,
+          pointsBalance: asNumberString(receipt.points_balance) ?? undefined,
           receiptDate:
             asDate(receipt.receipt_date) ?? asDate(receipt.created_at),
+          cancelledAt: asDate(receipt.cancelled_at),
+          payments: asJsonArray(receipt.payments),
+          totalDiscounts: asJsonArray(receipt.total_discounts),
+          totalTaxes: asJsonArray(receipt.total_taxes),
           raw: receipt,
           updatedAt: new Date(),
         };
@@ -922,6 +1304,20 @@ export async function pullLoyverseIntoMirrors(params: {
             eq(mirroredReceipts.externalId, ext),
           ),
         });
+        const remoteStamp =
+          asString(receipt.updated_at) ?? asString(receipt.created_at);
+        const existingStamp =
+          existing?.raw &&
+          typeof existing.raw === "object" &&
+          !Array.isArray(existing.raw)
+            ? asString(
+                (existing.raw as Record<string, unknown>).updated_at,
+              ) ??
+              asString((existing.raw as Record<string, unknown>).created_at)
+            : null;
+        if (existing && remoteStamp && existingStamp === remoteStamp) {
+          continue;
+        }
         if (!existing) {
           await db
             .insert(mirroredReceipts)
@@ -966,7 +1362,7 @@ export async function pullLoyverseIntoMirrors(params: {
         tenantId: params.tenantId,
         connectionId: params.connectionId,
         resource: "receipts",
-        cursor: null,
+        cursor: receiptNextCursor,
         watermarkAt: maxReceiptUpdated ?? new Date(),
         status: "idle",
       });

@@ -12,7 +12,9 @@
     "db:migrate": "drizzle-kit migrate",
     "db:push": "drizzle-kit push",
     "db:studio": "drizzle-kit studio",
-    "bootstrap:owner": "tsx scripts/bootstrap-owner.ts"
+    "bootstrap:owner": "tsx scripts/bootstrap-owner.ts",
+    "sync:history": "tsx scripts/loyverse-history.ts",
+    "sync:backoffice": "tsx scripts/loyverse-backoffice.ts"
   },
   "dependencies": {
     "@ai-sdk/google": "^4.0.132",

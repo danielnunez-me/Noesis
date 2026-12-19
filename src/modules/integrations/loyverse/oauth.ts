@@ -82,7 +82,8 @@ export class LoyverseConnector implements PosConnector {
   /**
    * Official cursor pagination helper (limit ≤ 250).
    * Calls only documented paths; does not invent endpoints.
-   * `maxPages` caps work for large histories (default 20 ≈ 5k rows).
+   * `maxPages` caps work for large histories (default 40).
+   * Prefer `forEachPage` for large histories to avoid holding all rows in RAM.
    */
   async listAllPages(
     accessToken: string,
@@ -90,11 +91,55 @@ export class LoyverseConnector implements PosConnector {
     collectionKey: string,
     query?: Record<string, string | undefined>,
     opts?: { maxPages?: number },
-  ): Promise<Record<string, unknown>[]> {
+  ): Promise<{
+    rows: Record<string, unknown>[];
+    nextCursor: string | null;
+    pages: number;
+  }> {
     const items: Record<string, unknown>[] = [];
+    let nextCursor: string | null = null;
+    let pages = 0;
+    await this.forEachPage(
+      accessToken,
+      path,
+      collectionKey,
+      query,
+      {
+        maxPages: opts?.maxPages ?? 40,
+        onPage: async (batch, meta) => {
+          items.push(...batch);
+          nextCursor = meta.nextCursor;
+          pages = meta.page;
+        },
+      },
+    );
+    return { rows: items, nextCursor, pages };
+  }
+
+  /**
+   * Stream official cursor pages (limit=250) without buffering the full history.
+   * Invokes `onPage` after each GET so callers can upsert and discard.
+   */
+  async forEachPage(
+    accessToken: string,
+    path: string,
+    collectionKey: string,
+    query: Record<string, string | undefined> | undefined,
+    opts: {
+      maxPages?: number;
+      /** Pause between pages to stay under official 300 req / 300s. */
+      pageDelayMs?: number;
+      onPage: (
+        rows: Record<string, unknown>[],
+        meta: { page: number; nextCursor: string | null },
+      ) => Promise<void> | void;
+    },
+  ): Promise<{ pages: number; nextCursor: string | null }> {
     let cursor: string | undefined;
-    const maxPages = opts?.maxPages ?? 20;
+    const maxPages = opts.maxPages ?? 500;
+    const pageDelayMs = opts.pageDelayMs ?? 250;
     let pageCount = 0;
+    let nextCursor: string | null = null;
     do {
       pageCount += 1;
       const page = (await this.apiGet(path, accessToken, {
@@ -102,11 +147,12 @@ export class LoyverseConnector implements PosConnector {
         limit: "250",
         cursor,
       })) as Record<string, unknown>;
-      const batch = page[collectionKey];
-      if (Array.isArray(batch)) {
-        for (const row of batch) {
+      const batchRaw = page[collectionKey];
+      const batch: Record<string, unknown>[] = [];
+      if (Array.isArray(batchRaw)) {
+        for (const row of batchRaw) {
           if (row && typeof row === "object") {
-            items.push(row as Record<string, unknown>);
+            batch.push(row as Record<string, unknown>);
           }
         }
       }
@@ -114,8 +160,13 @@ export class LoyverseConnector implements PosConnector {
         typeof page.cursor === "string" && page.cursor.length > 0
           ? page.cursor
           : undefined;
+      nextCursor = cursor ?? null;
+      await opts.onPage(batch, { page: pageCount, nextCursor });
+      if (cursor && pageCount < maxPages && pageDelayMs > 0) {
+        await sleep(pageDelayMs);
+      }
     } while (cursor && pageCount < maxPages);
-    return items;
+    return { pages: pageCount, nextCursor };
   }
 
   /**
@@ -178,6 +229,23 @@ export class LoyverseConnector implements PosConnector {
     };
   }
 
+  /**
+   * Official write: POST to collection path creates or updates when `id` is set.
+   * Never invent bodies — callers must send documented fields only.
+   */
+  async apiPost(
+    path: string,
+    accessToken: string,
+    body: Record<string, unknown>,
+  ): Promise<unknown> {
+    return this.apiWrite("POST", path, accessToken, body);
+  }
+
+  /** Official soft-delete: DELETE /{resource}/{id}. */
+  async apiDelete(path: string, accessToken: string): Promise<unknown> {
+    return this.apiWrite("DELETE", path, accessToken);
+  }
+
   private async apiGet(
     path: string,
     accessToken: string,
@@ -189,18 +257,73 @@ export class LoyverseConnector implements PosConnector {
         if (v) url.searchParams.set(k, v);
       }
     }
+    const maxAttempts = 6;
+    for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 45_000);
+      try {
+        const res = await fetch(url, {
+          headers: { Authorization: `Bearer ${accessToken}` },
+          signal: controller.signal,
+        });
+        if (res.status === 429) {
+          const retryAfterHeader = res.headers.get("retry-after");
+          const retryAfterSec = Number(retryAfterHeader);
+          const waitMs = Number.isFinite(retryAfterSec) && retryAfterSec > 0
+            ? retryAfterSec * 1000
+            : Math.min(60_000, 1000 * 2 ** (attempt - 1));
+          await res.text().catch(() => "");
+          if (attempt >= maxAttempts) {
+            throw new Error(
+              `Loyverse API ${path} 429: rate limit after ${maxAttempts} retries`,
+            );
+          }
+          await sleep(waitMs);
+          continue;
+        }
+        if (!res.ok) {
+          const text = await res.text();
+          throw new Error(`Loyverse API ${path} ${res.status}: ${text}`);
+        }
+        return res.json();
+      } finally {
+        clearTimeout(timer);
+      }
+    }
+    throw new Error(`Loyverse API ${path}: exhausted retries`);
+  }
+
+  private async apiWrite(
+    method: "POST" | "DELETE",
+    path: string,
+    accessToken: string,
+    body?: Record<string, unknown>,
+  ): Promise<unknown> {
+    const url = `${LOYVERSE_API_BASE}${path}`;
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), 25_000);
     try {
       const res = await fetch(url, {
-        headers: { Authorization: `Bearer ${accessToken}` },
+        method,
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          ...(body ? { "Content-Type": "application/json" } : {}),
+        },
+        body: body ? JSON.stringify(body) : undefined,
         signal: controller.signal,
       });
       if (!res.ok) {
         const text = await res.text();
-        throw new Error(`Loyverse API ${path} ${res.status}: ${text}`);
+        throw new Error(`Loyverse API ${method} ${path} ${res.status}: ${text}`);
       }
-      return res.json();
+      if (res.status === 204) return { ok: true };
+      const text = await res.text();
+      if (!text) return { ok: true };
+      try {
+        return JSON.parse(text) as unknown;
+      } catch {
+        return { ok: true, raw: text };
+      }
     } finally {
       clearTimeout(timer);
     }
@@ -208,6 +331,10 @@ export class LoyverseConnector implements PosConnector {
 }
 
 export const loyverseConnector = new LoyverseConnector();
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 function assertConfigured() {
   if (!isLoyverseConfigured()) {
