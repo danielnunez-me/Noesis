@@ -137,18 +137,30 @@ type PersonalSubId = (typeof PERSONAL_SUBS)[number]["id"];
 
 const PERSONAL_SUB_IDS = new Set<string>(PERSONAL_SUBS.map((s) => s.id));
 
-/** Top tabs: store setup first, then catalog, inventory, and personal groups. */
+const INFORMES_SUBS = [
+  { id: "turnos", label: "Turnos" },
+  { id: "recibos", label: "Recibos" },
+  { id: "gastos", label: "Egresos" },
+] as const;
+
+type InformesSubId = (typeof INFORMES_SUBS)[number]["id"];
+
+const INFORMES_SUB_IDS = new Set<string>(INFORMES_SUBS.map((s) => s.id));
+
+/** Top tabs: store setup, catalog, inventory, personal, and reports. */
 const TOP_TABS = [
   { id: "tiendas", label: "Configuración de tienda" },
   { id: "articulos", label: "Artículos" },
   { id: "inventario", label: "Administración de inventario" },
   { id: "personal", label: "Personal" },
+  { id: "informes", label: "Informes" },
   ...RESOURCES.filter(
     (r) =>
       !ARTICULOS_SUB_IDS.has(r.id) &&
       !INVENTARIO_SUB_IDS.has(r.id) &&
       !TIENDAS_SUB_IDS.has(r.id) &&
-      !PERSONAL_SUB_IDS.has(r.id),
+      !PERSONAL_SUB_IDS.has(r.id) &&
+      !INFORMES_SUB_IDS.has(r.id),
   ).map((r) => ({
     id: r.id,
     label: r.label,
@@ -173,6 +185,18 @@ function isPersonalSub(
   value: string | null | undefined,
 ): value is PersonalSubId {
   return Boolean(value && PERSONAL_SUB_IDS.has(value));
+}
+
+function isInformesSub(
+  value: string | null | undefined,
+): value is InformesSubId {
+  return Boolean(value && INFORMES_SUB_IDS.has(value));
+}
+
+function gastosViewFromSearch(params: {
+  get(name: string): string | null;
+}): "movimientos" | "recurrentes" {
+  return params.get("view") === "recurrentes" ? "recurrentes" : "movimientos";
 }
 
 function isResourceId(value: string | null | undefined): value is ResourceId {
@@ -205,12 +229,18 @@ function resourceFromSearch(params: {
     if (isPersonalSub(tab)) return tab;
     return "empleados";
   }
+  if (tab === "informes" || isInformesSub(tab)) {
+    if (isInformesSub(sub)) return sub;
+    if (isInformesSub(tab)) return tab;
+    return "turnos";
+  }
   if (
     isResourceId(tab) &&
     !isArticulosSub(tab) &&
     !isInventarioSub(tab) &&
     !isTiendasSub(tab) &&
-    !isPersonalSub(tab)
+    !isPersonalSub(tab) &&
+    !isInformesSub(tab)
   ) {
     return tab;
   }
@@ -233,6 +263,9 @@ function searchForResource(resource: ResourceId): {
   if (isPersonalSub(resource)) {
     return { tab: "personal", sub: resource };
   }
+  if (isInformesSub(resource)) {
+    return { tab: "informes", sub: resource };
+  }
   return { tab: resource, sub: null };
 }
 
@@ -241,6 +274,7 @@ function topTabForResource(resource: ResourceId): string {
   if (isArticulosSub(resource)) return "articulos";
   if (isInventarioSub(resource)) return "inventario";
   if (isPersonalSub(resource)) return "personal";
+  if (isInformesSub(resource)) return "informes";
   return resource;
 }
 
@@ -840,7 +874,10 @@ function DatosSettingsView() {
     | "recurring"
   >("mirror");
   const [gastosView, setGastosView] = useState<"movimientos" | "recurrentes">(
-    "movimientos",
+    () =>
+      resourceFromSearch(searchParams) === "gastos"
+        ? gastosViewFromSearch(searchParams)
+        : "movimientos",
   );
   /** Egresos Ver opens the same drawer with fields locked. */
   const [drawerReadOnly, setDrawerReadOnly] = useState(false);
@@ -859,15 +896,20 @@ function DatosSettingsView() {
     const next = searchForResource(resource);
     const tab = searchParams.get("tab");
     const sub = searchParams.get("sub");
+    const view = searchParams.get("view");
     const subMatches = next.sub ? sub === next.sub : !sub;
-    if (tab === next.tab && subMatches) return;
+    const viewMatches =
+      resource === "gastos" ? view === gastosView : !view;
+    if (tab === next.tab && subMatches && viewMatches) return;
     const params = new URLSearchParams(searchParams.toString());
     params.set("tab", next.tab);
     if (next.sub) params.set("sub", next.sub);
     else params.delete("sub");
+    if (resource === "gastos") params.set("view", gastosView);
+    else params.delete("view");
     const qs = params.toString();
     router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
-  }, [resource, pathname, router, searchParams]);
+  }, [resource, gastosView, pathname, router, searchParams]);
 
   const load = useCallback(async () => {
     const requested = resource;
@@ -1006,8 +1048,14 @@ function DatosSettingsView() {
     setRowsResource(null);
     setRowsGastosView(null);
     setExpanded({});
-    setGastosView("movimientos");
+    setGastosView(
+      resource === "gastos"
+        ? gastosViewFromSearch(searchParams)
+        : "movimientos",
+    );
     setDrawerReadOnly(false);
+    // searchParams is read only when the table resource changes.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [resource]);
 
   useEffect(() => {
@@ -1131,6 +1179,7 @@ function DatosSettingsView() {
   const isInventarioResource = isInventarioSub(resource);
   const isTiendasResource = isTiendasSub(resource);
   const isPersonalResource = isPersonalSub(resource);
+  const isInformesResource = isInformesSub(resource);
   const isPartnerResource = resource === "socios";
   const isPayrollResource = resource === "nomina";
   const isEmployeeResource = resource === "empleados";
@@ -1192,6 +1241,10 @@ function DatosSettingsView() {
 
   useEffect(() => {
     const next = resourceFromSearch(searchParams);
+    const nextView = gastosViewFromSearch(searchParams);
+    if (next === "gastos" && nextView !== gastosViewRef.current) {
+      setGastosView(nextView);
+    }
     if (next === resourceRef.current) return;
     setResource(next);
     setExpanded({});
@@ -1648,6 +1701,8 @@ function DatosSettingsView() {
               if (!isTiendasSub(resource)) setResource("tiendas");
             } else if (id === "personal") {
               if (!isPersonalSub(resource)) setResource("empleados");
+            } else if (id === "informes") {
+              if (!isInformesSub(resource)) setResource("turnos");
             } else if (isResourceId(id)) {
               setResource(id);
             }
@@ -1712,11 +1767,27 @@ function DatosSettingsView() {
             }}
           />
         ) : null}
+        {isInformesResource ? (
+          <DatosSubnav
+            aria-label="Vistas de Informes"
+            items={INFORMES_SUBS}
+            value={resource}
+            onChange={(id) => {
+              if (!isInformesSub(id) || id === resource) return;
+              setResource(id);
+              setExpanded({});
+              closeDrawer();
+              setMessage(null);
+            }}
+          />
+        ) : null}
         {isExpenseResource ? (
           <DatosSubnav
             aria-label="Vistas de Egresos"
             items={EGRESOS_SUBS}
             value={gastosView}
+            compact
+            scroll
             onChange={(id) => {
               if (id === "movimientos" || id === "recurrentes") {
                 setGastosView(id);
