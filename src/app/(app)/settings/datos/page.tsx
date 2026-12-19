@@ -112,15 +112,30 @@ const INVENTARIO_SUBS = [
 
 type InventarioSubId = (typeof INVENTARIO_SUBS)[number]["id"];
 
+const TIENDAS_SUBS = [
+  { id: "tiendas", label: "Tiendas" },
+  { id: "dispositivos_pos", label: "Dispositivos POS" },
+  { id: "tipos_pago", label: "Tipos de pagos" },
+  { id: "impuestos", label: "Impuestos" },
+  { id: "socios", label: "Socios" },
+] as const;
+
+type TiendasSubId = (typeof TIENDAS_SUBS)[number]["id"];
+
 const ARTICULOS_SUB_IDS = new Set<string>(ARTICULOS_SUBS.map((s) => s.id));
 const INVENTARIO_SUB_IDS = new Set<string>(INVENTARIO_SUBS.map((s) => s.id));
+const TIENDAS_SUB_IDS = new Set<string>(TIENDAS_SUBS.map((s) => s.id));
 
-/** Top tabs: grouped catalog and inventory tables; other tabs stay. */
+/** Top tabs: Tiendas first, then catalog and inventory groups; other tabs stay. */
 const TOP_TABS = [
+  { id: "tiendas", label: "Tiendas" },
   { id: "articulos", label: "Artículos" },
   { id: "inventario", label: "Administración de inventario" },
   ...RESOURCES.filter(
-    (r) => !ARTICULOS_SUB_IDS.has(r.id) && !INVENTARIO_SUB_IDS.has(r.id),
+    (r) =>
+      !ARTICULOS_SUB_IDS.has(r.id) &&
+      !INVENTARIO_SUB_IDS.has(r.id) &&
+      !TIENDAS_SUB_IDS.has(r.id),
   ).map((r) => ({
     id: r.id,
     label: r.label,
@@ -135,6 +150,10 @@ function isInventarioSub(
   value: string | null | undefined,
 ): value is InventarioSubId {
   return Boolean(value && INVENTARIO_SUB_IDS.has(value));
+}
+
+function isTiendasSub(value: string | null | undefined): value is TiendasSubId {
+  return Boolean(value && TIENDAS_SUB_IDS.has(value));
 }
 
 function isResourceId(value: string | null | undefined): value is ResourceId {
@@ -157,10 +176,16 @@ function resourceFromSearch(params: {
     if (isInventarioSub(tab)) return tab;
     return "ordenes_compra";
   }
+  if (tab === "tiendas" || isTiendasSub(tab)) {
+    if (isTiendasSub(sub)) return sub;
+    if (isTiendasSub(tab) && tab !== "tiendas") return tab;
+    return "tiendas";
+  }
   if (
     isResourceId(tab) &&
     !isArticulosSub(tab) &&
-    !isInventarioSub(tab)
+    !isInventarioSub(tab) &&
+    !isTiendasSub(tab)
   ) {
     return tab;
   }
@@ -177,10 +202,14 @@ function searchForResource(resource: ResourceId): {
   if (isInventarioSub(resource)) {
     return { tab: "inventario", sub: resource };
   }
+  if (isTiendasSub(resource)) {
+    return { tab: "tiendas", sub: resource };
+  }
   return { tab: resource, sub: null };
 }
 
 function topTabForResource(resource: ResourceId): string {
+  if (isTiendasSub(resource)) return "tiendas";
   if (isArticulosSub(resource)) return "articulos";
   if (isInventarioSub(resource)) return "inventario";
   return resource;
@@ -1071,6 +1100,7 @@ function DatosSettingsView() {
   const isExpenseResource = resource === "gastos";
   const isArticulosResource = isArticulosSub(resource);
   const isInventarioResource = isInventarioSub(resource);
+  const isTiendasResource = isTiendasSub(resource);
   const isPartnerResource = resource === "socios";
   const isPayrollResource = resource === "nomina";
   const isEmployeeResource = resource === "empleados";
@@ -1584,6 +1614,8 @@ function DatosSettingsView() {
               if (!isArticulosSub(resource)) setResource("productos");
             } else if (id === "inventario") {
               if (!isInventarioSub(resource)) setResource("ordenes_compra");
+            } else if (id === "tiendas") {
+              if (!isTiendasSub(resource)) setResource("tiendas");
             } else if (isResourceId(id)) {
               setResource(id);
             }
@@ -1613,6 +1645,20 @@ function DatosSettingsView() {
             value={resource}
             onChange={(id) => {
               if (!isInventarioSub(id) || id === resource) return;
+              setResource(id);
+              setExpanded({});
+              closeDrawer();
+              setMessage(null);
+            }}
+          />
+        ) : null}
+        {isTiendasResource ? (
+          <DatosSubnav
+            aria-label="Vistas de Tiendas"
+            items={TIENDAS_SUBS}
+            value={resource}
+            onChange={(id) => {
+              if (!isTiendasSub(id) || id === resource) return;
               setResource(id);
               setExpanded({});
               closeDrawer();
