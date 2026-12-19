@@ -126,9 +126,9 @@ const ARTICULOS_SUB_IDS = new Set<string>(ARTICULOS_SUBS.map((s) => s.id));
 const INVENTARIO_SUB_IDS = new Set<string>(INVENTARIO_SUBS.map((s) => s.id));
 const TIENDAS_SUB_IDS = new Set<string>(TIENDAS_SUBS.map((s) => s.id));
 
-/** Top tabs: Tiendas first, then catalog and inventory groups; other tabs stay. */
+/** Top tabs: store setup first, then catalog and inventory groups; other tabs stay. */
 const TOP_TABS = [
-  { id: "tiendas", label: "Tiendas" },
+  { id: "tiendas", label: "Configuración de tienda" },
   { id: "articulos", label: "Artículos" },
   { id: "inventario", label: "Administración de inventario" },
   ...RESOURCES.filter(
