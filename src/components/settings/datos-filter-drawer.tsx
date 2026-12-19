@@ -188,6 +188,21 @@ export function currentMonthDateRange(now: Date = new Date()): {
   return { dateFrom, dateTo };
 }
 
+/** Full current month in America/Caracas (1st → last calendar day). */
+export function currentMonthFullDateRange(now: Date = new Date()): {
+  dateFrom: string;
+  dateTo: string;
+} {
+  const today = ymdCaracas(now);
+  const [year, month] = today.split("-").map(Number);
+  const lastDay = new Date(Date.UTC(year, month, 0)).getUTCDate();
+  const mm = String(month).padStart(2, "0");
+  return {
+    dateFrom: `${year}-${mm}-01`,
+    dateTo: `${year}-${mm}-${String(lastDay).padStart(2, "0")}`,
+  };
+}
+
 /**
  * Defaults for first view / Limpiar.
  * Turnos + Recibos: rolling ~30 days.
@@ -200,12 +215,15 @@ export function defaultDatosFiltersForResource(
     const { dateFrom, dateTo } = lastMonthDateRange();
     return { ...EMPTY_DATOS_FILTERS, dateFrom, dateTo };
   }
+  if (resource === "gastos") {
+    const { dateFrom, dateTo } = currentMonthFullDateRange();
+    return { ...EMPTY_DATOS_FILTERS, dateFrom, dateTo };
+  }
   if (
     resource === "ordenes_compra" ||
     resource === "ajustes_stock" ||
     resource === "recuentos" ||
     resource === "ponche_horas" ||
-    resource === "gastos" ||
     resource === "nomina"
   ) {
     const { dateFrom, dateTo } = currentMonthDateRange();
@@ -528,9 +546,19 @@ export function collectBoFilterOptions(
 export function countActiveDatosFilters(
   filters: DatosFilters,
   resource: ResourceId,
+  opts?: { gastosView?: "movimientos" | "recurrentes" },
 ): number {
   let n = 0;
-  const relevant = relevantKeys(resource);
+  const relevant = relevantKeys(resource).filter((key) => {
+    if (
+      resource === "gastos" &&
+      opts?.gastosView === "recurrentes" &&
+      (key === "dateFrom" || key === "dateTo")
+    ) {
+      return false;
+    }
+    return true;
+  });
   for (const key of relevant) {
     const empty = EMPTY_DATOS_FILTERS[key];
     if (filters[key] !== empty) n += 1;
@@ -1258,6 +1286,8 @@ export function DatosFilterDrawer(props: {
   onClear: () => void;
   onClose: () => void;
   filterOptions?: DatosFilterOptions;
+  /** Egresos Recurrentes hides the movement date range. */
+  gastosView?: "movimientos" | "recurrentes";
 }) {
   const {
     open,
@@ -1269,6 +1299,7 @@ export function DatosFilterDrawer(props: {
     onClear,
     onClose,
     filterOptions,
+    gastosView,
   } = props;
   if (!open) return null;
 
@@ -1834,18 +1865,20 @@ export function DatosFilterDrawer(props: {
 
           {resource === "gastos" && (
             <Section title="Egresos">
-              <div className="grid grid-cols-2 gap-3">
-                <DateField
-                  label="Desde"
-                  value={draft.dateFrom}
-                  onChange={(v) => set("dateFrom", v)}
-                />
-                <DateField
-                  label="Hasta"
-                  value={draft.dateTo}
-                  onChange={(v) => set("dateTo", v)}
-                />
-              </div>
+              {gastosView !== "recurrentes" ? (
+                <div className="grid grid-cols-2 gap-3">
+                  <DateField
+                    label="Desde"
+                    value={draft.dateFrom}
+                    onChange={(v) => set("dateFrom", v)}
+                  />
+                  <DateField
+                    label="Hasta"
+                    value={draft.dateTo}
+                    onChange={(v) => set("dateTo", v)}
+                  />
+                </div>
+              ) : null}
               <SelectField
                 label="Categoría"
                 value={draft.expenseCategory}

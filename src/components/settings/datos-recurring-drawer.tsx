@@ -37,6 +37,7 @@ const FREQUENCIES = [
 type Props = {
   open: boolean;
   row: Record<string, unknown> | null;
+  readOnly?: boolean;
   onClose: () => void;
   onSaved: (message: string) => void;
   onError: (message: string) => void;
@@ -54,7 +55,7 @@ function ymd(v: unknown): string {
 
 /** Solo Local recurring template drawer — never Loyverse. */
 export function DatosRecurringDrawer(props: Props) {
-  const { open, row, onClose, onSaved, onError } = props;
+  const { open, row, readOnly = false, onClose, onSaved, onError } = props;
   const isCreate = Boolean(row?.__isNew) || !row?.id;
   const [categoria, setCategoria] = useState("general");
   const [concepto, setConcepto] = useState("");
@@ -102,6 +103,7 @@ export function DatosRecurringDrawer(props: Props) {
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
+    if (readOnly) return;
     setSaving(true);
     try {
       const res = await fetch("/api/settings/datos/gastos-recurrentes", {
@@ -151,10 +153,16 @@ export function DatosRecurringDrawer(props: Props) {
         <div className="flex items-center justify-between border-b border-[var(--border)] px-4 py-3">
           <div>
             <h2 className="font-[family-name:var(--font-display)] text-lg">
-              {isCreate ? "Nuevo · Recurrente" : "Editar recurrente"}
+              {readOnly
+                ? "Ver recurrente"
+                : isCreate
+                  ? "Nuevo · Recurrente"
+                  : "Editar recurrente"}
             </h2>
             <p className="text-xs text-[var(--muted-foreground)]">
-              Plantilla Solo Local · no genera pagos hasta materializar
+              {readOnly
+                ? "Solo lectura · Solo Local"
+                : "Plantilla Solo Local · no genera pagos hasta materializar"}
             </p>
           </div>
           <button
@@ -170,7 +178,10 @@ export function DatosRecurringDrawer(props: Props) {
           onSubmit={(e) => void onSubmit(e)}
           className="flex min-h-0 flex-1 flex-col"
         >
-          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-4 text-sm">
+          <fieldset
+            disabled={readOnly}
+            className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-4 text-sm"
+          >
             <label className="block">
               Concepto *
               <input
@@ -313,14 +324,22 @@ export function DatosRecurringDrawer(props: Props) {
                 className="mt-1 w-full rounded-md border border-[var(--border)] bg-transparent px-3 py-2"
               />
             </label>
-          </div>
+          </fieldset>
           <div className="flex flex-wrap gap-2 border-t border-[var(--border)] px-4 py-3">
-            <Button type="submit" disabled={saving}>
-              {saving ? "Guardando…" : "Guardar local"}
-            </Button>
-            <Button type="button" variant="outline" onClick={onClose}>
-              Cancelar
-            </Button>
+            {readOnly ? (
+              <Button type="button" variant="outline" onClick={onClose}>
+                Cerrar
+              </Button>
+            ) : (
+              <>
+                <Button type="submit" disabled={saving}>
+                  {saving ? "Guardando…" : "Guardar local"}
+                </Button>
+                <Button type="button" variant="outline" onClick={onClose}>
+                  Cancelar
+                </Button>
+              </>
+            )}
           </div>
         </form>
       </aside>

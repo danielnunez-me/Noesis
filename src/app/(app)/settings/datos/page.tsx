@@ -35,6 +35,7 @@ import {
   collectTurnosFilterOptions,
   countActiveDatosFilters,
   currentMonthDateRange,
+  currentMonthFullDateRange,
   DatosFilterDrawer,
   defaultDatosFiltersForResource,
   EMPTY_DATOS_FILTERS,
@@ -664,6 +665,8 @@ export default function DatosSettingsPage() {
   const [gastosView, setGastosView] = useState<"movimientos" | "recurrentes">(
     "movimientos",
   );
+  /** Egresos: browse without create, edit, pay, pause, or delete. */
+  const [egresosReadOnly, setEgresosReadOnly] = useState(false);
   const gastosViewRef = useRef(gastosView);
   gastosViewRef.current = gastosView;
   const [editingRow, setEditingRow] = useState<Record<string, unknown> | null>(
@@ -695,12 +698,18 @@ export default function DatosSettingsPage() {
           : lastMonthDateRange();
       if (range.dateFrom) params.set("dateFrom", range.dateFrom);
       if (range.dateTo) params.set("dateTo", range.dateTo);
+    } else if (requested === "gastos" && gastosView === "movimientos") {
+      const range =
+        filters.dateFrom || filters.dateTo
+          ? { dateFrom: filters.dateFrom, dateTo: filters.dateTo }
+          : currentMonthFullDateRange();
+      if (range.dateFrom) params.set("dateFrom", range.dateFrom);
+      if (range.dateTo) params.set("dateTo", range.dateTo);
     } else if (
       requested === "ordenes_compra" ||
       requested === "ajustes_stock" ||
       requested === "recuentos" ||
       requested === "ponche_horas" ||
-      requested === "gastos" ||
       requested === "nomina"
     ) {
       const range =
@@ -807,6 +816,7 @@ export default function DatosSettingsPage() {
     setRowsGastosView(null);
     setExpanded({});
     setGastosView("movimientos");
+    setEgresosReadOnly(false);
   }, [resource]);
 
   useEffect(() => {
@@ -865,7 +875,9 @@ export default function DatosSettingsPage() {
     return visibleCols.filter((c) => allColumns.includes(c));
   }, [visibleCols, allColumns]);
 
-  const activeFilterCount = countActiveDatosFilters(filters, resource);
+  const activeFilterCount = countActiveDatosFilters(filters, resource, {
+    gastosView,
+  });
 
   const productosFilterOptions = useMemo(
     () =>
@@ -927,15 +939,16 @@ export default function DatosSettingsPage() {
   const isPartnerResource = resource === "socios";
   const isPayrollResource = resource === "nomina";
   const isEmployeeResource = resource === "empleados";
-  const canEditRow = Boolean(
-    writableResource ||
-      writableForResource(resource) ||
-      isBoResource ||
-      isExpenseResource ||
-      isPartnerResource ||
-      isPayrollResource ||
-      isEmployeeResource,
-  );
+  const canEditRow =
+    Boolean(
+      writableResource ||
+        writableForResource(resource) ||
+        isBoResource ||
+        isExpenseResource ||
+        isPartnerResource ||
+        isPayrollResource ||
+        isEmployeeResource,
+    ) && !(isExpenseResource && egresosReadOnly);
   const otherOwnershipPercent = useMemo(() => {
     if (!isPartnerResource || !editingRow) return totalOwnershipPercent;
     if (editingRow.__isNew || !editingRow.id) return totalOwnershipPercent;
@@ -943,13 +956,16 @@ export default function DatosSettingsPage() {
     const ownN = Number.isFinite(own) ? own : 0;
     return Math.max(0, totalOwnershipPercent - ownN);
   }, [isPartnerResource, editingRow, totalOwnershipPercent]);
-  const canCreate = canCreateForResource(resource);
+  const canCreate =
+    canCreateForResource(resource) &&
+    !(isExpenseResource && egresosReadOnly);
   const originLabel = dataOriginLabel(resource);
   const canViewRow =
     resource === "turnos" ||
     resource === "recibos" ||
     isBoResource ||
-    isEmployeeResource;
+    isEmployeeResource ||
+    (isExpenseResource && egresosReadOnly);
 
   function toggleSort(col: string) {
     if (sortKey !== col) {
@@ -1007,7 +1023,7 @@ export default function DatosSettingsPage() {
   }
 
   function openCreate() {
-    if (!canCreate) return;
+    if (!canCreate || (isExpenseResource && egresosReadOnly)) return;
     setMessage(null);
     setError(null);
     setColsOpen(false);
@@ -1423,7 +1439,7 @@ export default function DatosSettingsPage() {
           <div
             role="tablist"
             aria-label="Vistas de Egresos"
-            className="mt-2 flex gap-1"
+            className="mt-2 flex flex-wrap items-center gap-1"
           >
             <button
               type="button"
@@ -1453,6 +1469,14 @@ export default function DatosSettingsPage() {
             >
               Recurrentes
             </button>
+            <label className="ml-2 inline-flex cursor-pointer items-center gap-2 px-1 text-sm text-[var(--muted-foreground)]">
+              <input
+                type="checkbox"
+                checked={egresosReadOnly}
+                onChange={(e) => setEgresosReadOnly(e.target.checked)}
+              />
+              Solo lectura
+            </label>
           </div>
         ) : null}
       </header>
@@ -1627,12 +1651,14 @@ export default function DatosSettingsPage() {
                       onEdit={() => openEdit(row)}
                       onDeleteMirror={() => openDeleteDialog(row)}
                       onMarkPaid={
-                        row.esProyectado
+                        row.esProyectado && !egresosReadOnly
                           ? () => void markProjectedPaid(row)
                           : undefined
                       }
                       onToggleActive={
-                        gastosView === "recurrentes" && resource === "gastos"
+                        gastosView === "recurrentes" &&
+                        resource === "gastos" &&
+                        !egresosReadOnly
                           ? () => void toggleRecurringActive(row)
                           : undefined
                       }
@@ -1744,6 +1770,7 @@ export default function DatosSettingsPage() {
         onApply={applyFilterDrawer}
         onClear={clearFilterDrawer}
         onClose={closeFilterDrawer}
+        gastosView={resource === "gastos" ? gastosView : undefined}
         filterOptions={
           resource === "productos" ||
           resource === "descuentos" ||
@@ -1842,6 +1869,7 @@ export default function DatosSettingsPage() {
         <DatosRecurringDrawer
           open
           row={editingRow}
+          readOnly={egresosReadOnly}
           onClose={closeDrawer}
           onSaved={(msg) => {
             setMessage(msg);
@@ -1856,6 +1884,7 @@ export default function DatosSettingsPage() {
         <DatosExpenseDrawer
           open
           row={editingRow}
+          readOnly={egresosReadOnly}
           onClose={closeDrawer}
           onSaved={(msg) => {
             setMessage(msg);
@@ -2087,7 +2116,7 @@ function FragmentRow(props: {
                       : "Pausar"}
                   </button>
                 ) : null}
-                {writableResource && !isProjected ? (
+                {canEdit && writableResource && !isProjected ? (
                   <button
                     type="button"
                     disabled={saving}

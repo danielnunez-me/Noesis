@@ -35,6 +35,7 @@ const STATUSES = [
 type Props = {
   open: boolean;
   row: Record<string, unknown> | null;
+  readOnly?: boolean;
   onClose: () => void;
   onSaved: (message: string) => void;
   onError: (message: string) => void;
@@ -54,7 +55,7 @@ function ymd(v: unknown): string {
  * Solo Local Gastos/Egresos drawer — Postgres only, never Loyverse.
  */
 export function DatosExpenseDrawer(props: Props) {
-  const { open, row, onClose, onSaved, onError } = props;
+  const { open, row, readOnly = false, onClose, onSaved, onError } = props;
   const isProjected = Boolean(row?.esProyectado);
   const isCreate = Boolean(row?.__isNew) || (!row?.id && !isProjected);
   const [fecha, setFecha] = useState("");
@@ -96,7 +97,7 @@ export function DatosExpenseDrawer(props: Props) {
         : "",
     );
     const st = String(row.estado ?? row.status ?? "pagado");
-    setEstado(st === "programado" ? "pagado" : st);
+    setEstado(!readOnly && st === "programado" ? "pagado" : st);
     setComprobante(
       String(row.comprobante ?? row.receiptNumber ?? "").replace(/^—$/, ""),
     );
@@ -105,13 +106,14 @@ export function DatosExpenseDrawer(props: Props) {
     setFrecuencia("mensual");
     setIntervalo("1");
     setDiaEjecucion("");
-  }, [open, row]);
+  }, [open, row, readOnly]);
 
   if (!open || !row) return null;
   const current = row;
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
+    if (readOnly) return;
     setSaving(true);
     try {
       const res = await fetch("/api/settings/datos/gastos", {
@@ -178,16 +180,20 @@ export function DatosExpenseDrawer(props: Props) {
         <div className="flex items-center justify-between border-b border-[var(--border)] px-4 py-3">
           <div>
             <h2 className="font-[family-name:var(--font-display)] text-lg">
-              {isProjected
-                ? "Registrar gasto programado"
-                : isCreate
-                  ? "Nuevo · Egresos"
-                  : "Editar gasto"}
+              {readOnly
+                ? "Ver gasto"
+                : isProjected
+                  ? "Registrar gasto programado"
+                  : isCreate
+                    ? "Nuevo · Egresos"
+                    : "Editar gasto"}
             </h2>
             <p className="text-xs text-[var(--muted-foreground)]">
-              {isProjected
-                ? "Crea el movimiento real de este período · no cambia la plantilla"
-                : "Solo Local · nunca se escribe a Loyverse"}
+              {readOnly
+                ? "Solo lectura · Solo Local"
+                : isProjected
+                  ? "Crea el movimiento real de este período · no cambia la plantilla"
+                  : "Solo Local · nunca se escribe a Loyverse"}
             </p>
           </div>
           <button
@@ -203,7 +209,10 @@ export function DatosExpenseDrawer(props: Props) {
           onSubmit={(e) => void onSubmit(e)}
           className="flex min-h-0 flex-1 flex-col"
         >
-          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-4 text-sm">
+          <fieldset
+            disabled={readOnly}
+            className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-4 text-sm"
+          >
             <label className="block">
               Fecha *
               <input
@@ -289,6 +298,9 @@ export function DatosExpenseDrawer(props: Props) {
                 onChange={(e) => setEstado(e.target.value)}
                 className="mt-1 w-full rounded-md border border-[var(--border)] bg-[var(--background)] px-3 py-2"
               >
+                {readOnly && estado === "programado" ? (
+                  <option value="programado">Programado</option>
+                ) : null}
                 {STATUSES.map((c) => (
                   <option key={c.value} value={c.value}>
                     {c.label}
@@ -366,14 +378,22 @@ export function DatosExpenseDrawer(props: Props) {
                 ) : null}
               </div>
             ) : null}
-          </div>
+          </fieldset>
           <div className="flex flex-wrap gap-2 border-t border-[var(--border)] px-4 py-3">
-            <Button type="submit" disabled={saving}>
-              {saving ? "Guardando…" : "Guardar local"}
-            </Button>
-            <Button type="button" variant="outline" onClick={onClose}>
-              Cancelar
-            </Button>
+            {readOnly ? (
+              <Button type="button" variant="outline" onClick={onClose}>
+                Cerrar
+              </Button>
+            ) : (
+              <>
+                <Button type="submit" disabled={saving}>
+                  {saving ? "Guardando…" : "Guardar local"}
+                </Button>
+                <Button type="button" variant="outline" onClick={onClose}>
+                  Cancelar
+                </Button>
+              </>
+            )}
           </div>
         </form>
       </aside>
