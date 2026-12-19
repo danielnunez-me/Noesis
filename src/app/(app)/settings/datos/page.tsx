@@ -1,12 +1,14 @@
 "use client";
 
 import {
+  Suspense,
   useCallback,
   useEffect,
   useMemo,
   useRef,
   useState,
 } from "react";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import {
   ArrowDown,
   ArrowUp,
@@ -53,6 +55,7 @@ import { DatosPartnerDrawer } from "@/components/settings/datos-partner-drawer";
 import { DatosPayrollDrawer } from "@/components/settings/datos-payroll-drawer";
 import { DatosReceiptDrawer } from "@/components/settings/datos-receipt-drawer";
 import { DatosShiftDrawer } from "@/components/settings/datos-shift-drawer";
+import { DatosSubnav } from "@/components/settings/datos-subnav";
 import { SettingsTabStrip } from "@/components/settings/settings-tab-strip";
 import { cn } from "@/lib/utils";
 import {
@@ -85,6 +88,64 @@ const RESOURCES = [
 ] as const;
 
 type ResourceId = (typeof RESOURCES)[number]["id"];
+
+const ARTICULOS_SUBS = [
+  { id: "productos", label: "Productos" },
+  { id: "categorias", label: "Categorías" },
+  { id: "descuentos", label: "Descuentos" },
+  { id: "modificadores", label: "Modificadores" },
+] as const;
+
+type ArticulosSubId = (typeof ARTICULOS_SUBS)[number]["id"];
+
+const EGRESOS_SUBS = [
+  { id: "movimientos", label: "Movimientos" },
+  { id: "recurrentes", label: "Recurrentes" },
+] as const;
+
+const ARTICULOS_SUB_IDS = new Set<string>(ARTICULOS_SUBS.map((s) => s.id));
+
+/** Top tabs: Artículos replaces the four catalog tables; other tabs stay. */
+const TOP_TABS = [
+  { id: "articulos", label: "Artículos" },
+  ...RESOURCES.filter((r) => !ARTICULOS_SUB_IDS.has(r.id)).map((r) => ({
+    id: r.id,
+    label: r.label,
+  })),
+];
+
+function isArticulosSub(value: string | null | undefined): value is ArticulosSubId {
+  return Boolean(value && ARTICULOS_SUB_IDS.has(value));
+}
+
+function isResourceId(value: string | null | undefined): value is ResourceId {
+  return Boolean(value && RESOURCES.some((r) => r.id === value));
+}
+
+/** URL `tab` + `sub` → the table resource. Artículos defaults to Productos. */
+function resourceFromSearch(params: {
+  get(name: string): string | null;
+}): ResourceId {
+  const tab = params.get("tab");
+  const sub = params.get("sub");
+  if (tab === "articulos" || isArticulosSub(tab)) {
+    if (isArticulosSub(sub)) return sub;
+    if (isArticulosSub(tab)) return tab;
+    return "productos";
+  }
+  if (isResourceId(tab) && !isArticulosSub(tab)) return tab;
+  return "productos";
+}
+
+function searchForResource(resource: ResourceId): {
+  tab: string;
+  sub: string | null;
+} {
+  if (isArticulosSub(resource)) {
+    return { tab: "articulos", sub: resource };
+  }
+  return { tab: resource, sub: null };
+}
 
 type ProductRow = Record<string, unknown> & {
   variants?: Array<
@@ -620,7 +681,26 @@ function persistVisibleCols(
 }
 
 export default function DatosSettingsPage() {
-  const [resource, setResource] = useState<ResourceId>("productos");
+  return (
+    <Suspense
+      fallback={
+        <div className="flex flex-1 items-center justify-center p-8 text-sm text-[var(--muted-foreground)]">
+          Cargando datos…
+        </div>
+      }
+    >
+      <DatosSettingsView />
+    </Suspense>
+  );
+}
+
+function DatosSettingsView() {
+  const router = useRouter();
+  const pathname = usePathname();
+  const searchParams = useSearchParams();
+  const [resource, setResource] = useState<ResourceId>(() =>
+    resourceFromSearch(searchParams),
+  );
   const [query, setQuery] = useState("");
   const [filters, setFilters] = useState<DatosFilters>(EMPTY_DATOS_FILTERS);
   const [filterDraft, setFilterDraft] =
@@ -677,6 +757,20 @@ export default function DatosSettingsPage() {
     null,
   );
   const [totalOwnershipPercent, setTotalOwnershipPercent] = useState(0);
+
+  useEffect(() => {
+    const next = searchForResource(resource);
+    const tab = searchParams.get("tab");
+    const sub = searchParams.get("sub");
+    const subMatches = next.sub ? sub === next.sub : !sub;
+    if (tab === next.tab && subMatches) return;
+    const params = new URLSearchParams(searchParams.toString());
+    params.set("tab", next.tab);
+    if (next.sub) params.set("sub", next.sub);
+    else params.delete("sub");
+    const qs = params.toString();
+    router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
+  }, [resource, pathname, router, searchParams]);
 
   const load = useCallback(async () => {
     const requested = resource;
@@ -936,6 +1030,7 @@ export default function DatosSettingsPage() {
     resource === "recuentos" ||
     resource === "ponche_horas";
   const isExpenseResource = resource === "gastos";
+  const isArticulosResource = isArticulosSub(resource);
   const isPartnerResource = resource === "socios";
   const isPayrollResource = resource === "nomina";
   const isEmployeeResource = resource === "empleados";
@@ -994,6 +1089,17 @@ export default function DatosSettingsPage() {
     setEditingRow(null);
     setDrawerReadOnly(false);
   }
+
+  useEffect(() => {
+    const next = resourceFromSearch(searchParams);
+    if (next === resourceRef.current) return;
+    setResource(next);
+    setExpanded({});
+    closeDrawer();
+    setMessage(null);
+    // searchParams is the navigation source; closeDrawer is stable enough for this page.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [searchParams]);
 
   function openFilterDrawer() {
     setFilterDraft(filters);
@@ -1431,50 +1537,44 @@ export default function DatosSettingsPage() {
         </p>
         <SettingsTabStrip
           aria-label="Recursos de datos"
-          items={RESOURCES.map((r) => ({ id: r.id, label: r.label }))}
-          value={resource}
+          items={TOP_TABS}
+          value={isArticulosResource ? "articulos" : resource}
           onChange={(id) => {
-            setResource(id as ResourceId);
+            if (id === "articulos") {
+              if (!isArticulosSub(resource)) setResource("productos");
+            } else if (isResourceId(id)) {
+              setResource(id);
+            }
             setExpanded({});
             closeDrawer();
             setMessage(null);
           }}
         />
+        {isArticulosResource ? (
+          <DatosSubnav
+            aria-label="Vistas de Artículos"
+            items={ARTICULOS_SUBS}
+            value={resource}
+            onChange={(id) => {
+              if (!isArticulosSub(id) || id === resource) return;
+              setResource(id);
+              setExpanded({});
+              closeDrawer();
+              setMessage(null);
+            }}
+          />
+        ) : null}
         {isExpenseResource ? (
-          <div
-            role="tablist"
+          <DatosSubnav
             aria-label="Vistas de Egresos"
-            className="mt-2 flex flex-wrap items-center gap-1"
-          >
-            <button
-              type="button"
-              role="tab"
-              aria-selected={gastosView === "movimientos"}
-              className={cn(
-                "rounded-md px-3 py-1.5 text-sm transition-colors",
-                gastosView === "movimientos"
-                  ? "bg-[var(--sidebar-active)] text-[var(--foreground)]"
-                  : "text-[var(--muted-foreground)] hover:bg-[var(--muted)]/60",
-              )}
-              onClick={() => setGastosView("movimientos")}
-            >
-              Movimientos
-            </button>
-            <button
-              type="button"
-              role="tab"
-              aria-selected={gastosView === "recurrentes"}
-              className={cn(
-                "rounded-md px-3 py-1.5 text-sm transition-colors",
-                gastosView === "recurrentes"
-                  ? "bg-[var(--sidebar-active)] text-[var(--foreground)]"
-                  : "text-[var(--muted-foreground)] hover:bg-[var(--muted)]/60",
-              )}
-              onClick={() => setGastosView("recurrentes")}
-            >
-              Recurrentes
-            </button>
-          </div>
+            items={EGRESOS_SUBS}
+            value={gastosView}
+            onChange={(id) => {
+              if (id === "movimientos" || id === "recurrentes") {
+                setGastosView(id);
+              }
+            }}
+          />
         ) : null}
       </header>
 
