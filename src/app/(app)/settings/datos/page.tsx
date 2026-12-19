@@ -118,6 +118,7 @@ const TIENDAS_SUBS = [
   { id: "tipos_pago", label: "Tipos de pagos" },
   { id: "impuestos", label: "Impuestos" },
   { id: "socios", label: "Socios" },
+  { id: "clientes", label: "Clientes" },
 ] as const;
 
 type TiendasSubId = (typeof TIENDAS_SUBS)[number]["id"];
