@@ -665,8 +665,8 @@ export default function DatosSettingsPage() {
   const [gastosView, setGastosView] = useState<"movimientos" | "recurrentes">(
     "movimientos",
   );
-  /** Egresos: browse without create, edit, pay, pause, or delete. */
-  const [egresosReadOnly, setEgresosReadOnly] = useState(false);
+  /** Egresos Ver opens the same drawer with fields locked. */
+  const [drawerReadOnly, setDrawerReadOnly] = useState(false);
   const gastosViewRef = useRef(gastosView);
   gastosViewRef.current = gastosView;
   const [editingRow, setEditingRow] = useState<Record<string, unknown> | null>(
@@ -816,7 +816,7 @@ export default function DatosSettingsPage() {
     setRowsGastosView(null);
     setExpanded({});
     setGastosView("movimientos");
-    setEgresosReadOnly(false);
+    setDrawerReadOnly(false);
   }, [resource]);
 
   useEffect(() => {
@@ -939,16 +939,15 @@ export default function DatosSettingsPage() {
   const isPartnerResource = resource === "socios";
   const isPayrollResource = resource === "nomina";
   const isEmployeeResource = resource === "empleados";
-  const canEditRow =
-    Boolean(
-      writableResource ||
-        writableForResource(resource) ||
-        isBoResource ||
-        isExpenseResource ||
-        isPartnerResource ||
-        isPayrollResource ||
-        isEmployeeResource,
-    ) && !(isExpenseResource && egresosReadOnly);
+  const canEditRow = Boolean(
+    writableResource ||
+      writableForResource(resource) ||
+      isBoResource ||
+      isExpenseResource ||
+      isPartnerResource ||
+      isPayrollResource ||
+      isEmployeeResource,
+  );
   const otherOwnershipPercent = useMemo(() => {
     if (!isPartnerResource || !editingRow) return totalOwnershipPercent;
     if (editingRow.__isNew || !editingRow.id) return totalOwnershipPercent;
@@ -956,16 +955,14 @@ export default function DatosSettingsPage() {
     const ownN = Number.isFinite(own) ? own : 0;
     return Math.max(0, totalOwnershipPercent - ownN);
   }, [isPartnerResource, editingRow, totalOwnershipPercent]);
-  const canCreate =
-    canCreateForResource(resource) &&
-    !(isExpenseResource && egresosReadOnly);
+  const canCreate = canCreateForResource(resource);
   const originLabel = dataOriginLabel(resource);
   const canViewRow =
     resource === "turnos" ||
     resource === "recibos" ||
     isBoResource ||
     isEmployeeResource ||
-    (isExpenseResource && egresosReadOnly);
+    isExpenseResource;
 
   function toggleSort(col: string) {
     if (sortKey !== col) {
@@ -995,6 +992,7 @@ export default function DatosSettingsPage() {
   function closeDrawer() {
     setDrawerOpen(false);
     setEditingRow(null);
+    setDrawerReadOnly(false);
   }
 
   function openFilterDrawer() {
@@ -1023,7 +1021,8 @@ export default function DatosSettingsPage() {
   }
 
   function openCreate() {
-    if (!canCreate || (isExpenseResource && egresosReadOnly)) return;
+    if (!canCreate) return;
+    setDrawerReadOnly(false);
     setMessage(null);
     setError(null);
     setColsOpen(false);
@@ -1140,6 +1139,7 @@ export default function DatosSettingsPage() {
   }
 
   function openEdit(row: Record<string, unknown>) {
+    setDrawerReadOnly(false);
     setMessage(null);
     setError(null);
     setColsOpen(false);
@@ -1191,6 +1191,11 @@ export default function DatosSettingsPage() {
     setDrawerMode("mirror");
     setEditingRow(row);
     setDrawerOpen(true);
+  }
+
+  function openView(row: Record<string, unknown>) {
+    openEdit(row);
+    setDrawerReadOnly(true);
   }
 
   useEffect(() => {
@@ -1469,14 +1474,6 @@ export default function DatosSettingsPage() {
             >
               Recurrentes
             </button>
-            <label className="ml-2 inline-flex cursor-pointer items-center gap-2 px-1 text-sm text-[var(--muted-foreground)]">
-              <input
-                type="checkbox"
-                checked={egresosReadOnly}
-                onChange={(e) => setEgresosReadOnly(e.target.checked)}
-              />
-              Solo lectura
-            </label>
           </div>
         ) : null}
       </header>
@@ -1649,16 +1646,17 @@ export default function DatosSettingsPage() {
                         setExpanded((prev) => ({ ...prev, [key]: !open }))
                       }
                       onEdit={() => openEdit(row)}
+                      onView={
+                        resource === "gastos" ? () => openView(row) : undefined
+                      }
                       onDeleteMirror={() => openDeleteDialog(row)}
                       onMarkPaid={
-                        row.esProyectado && !egresosReadOnly
+                        row.esProyectado
                           ? () => void markProjectedPaid(row)
                           : undefined
                       }
                       onToggleActive={
-                        gastosView === "recurrentes" &&
-                        resource === "gastos" &&
-                        !egresosReadOnly
+                        gastosView === "recurrentes" && resource === "gastos"
                           ? () => void toggleRecurringActive(row)
                           : undefined
                       }
@@ -1869,7 +1867,7 @@ export default function DatosSettingsPage() {
         <DatosRecurringDrawer
           open
           row={editingRow}
-          readOnly={egresosReadOnly}
+          readOnly={drawerReadOnly}
           onClose={closeDrawer}
           onSaved={(msg) => {
             setMessage(msg);
@@ -1884,7 +1882,7 @@ export default function DatosSettingsPage() {
         <DatosExpenseDrawer
           open
           row={editingRow}
-          readOnly={egresosReadOnly}
+          readOnly={drawerReadOnly}
           onClose={closeDrawer}
           onSaved={(msg) => {
             setMessage(msg);
@@ -1972,6 +1970,7 @@ function FragmentRow(props: {
   saving: boolean;
   onToggle: () => void;
   onEdit: () => void;
+  onView?: () => void;
   onDeleteMirror: () => void;
   onMarkPaid?: () => void;
   onToggleActive?: () => void;
@@ -1987,6 +1986,7 @@ function FragmentRow(props: {
     saving,
     onToggle,
     onEdit,
+    onView,
     onDeleteMirror,
     onMarkPaid,
     onToggleActive,
@@ -2071,16 +2071,26 @@ function FragmentRow(props: {
         {showActions ? (
           <td className="whitespace-nowrap px-3 py-2 text-right no-underline">
             {isDeleted ? (
-              <span className="text-[11px] text-[var(--muted-foreground)]">
-                Solo lectura
-              </span>
+              onView ? (
+                <button
+                  type="button"
+                  className="text-xs font-medium text-[var(--brand)] hover:underline"
+                  onClick={onView}
+                >
+                  Ver
+                </button>
+              ) : (
+                <span className="text-[11px] text-[var(--muted-foreground)]">
+                  Solo lectura
+                </span>
+              )
             ) : (
               <>
                 {canView ? (
                   <button
                     type="button"
                     className="mr-2 text-xs font-medium text-[var(--brand)] hover:underline"
-                    onClick={onEdit}
+                    onClick={onView ?? onEdit}
                   >
                     Ver
                   </button>
