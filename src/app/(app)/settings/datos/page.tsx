@@ -127,16 +127,28 @@ const ARTICULOS_SUB_IDS = new Set<string>(ARTICULOS_SUBS.map((s) => s.id));
 const INVENTARIO_SUB_IDS = new Set<string>(INVENTARIO_SUBS.map((s) => s.id));
 const TIENDAS_SUB_IDS = new Set<string>(TIENDAS_SUBS.map((s) => s.id));
 
-/** Top tabs: store setup first, then catalog and inventory groups; other tabs stay. */
+const PERSONAL_SUBS = [
+  { id: "empleados", label: "Empleados" },
+  { id: "nomina", label: "Nómina" },
+  { id: "ponche_horas", label: "Ponche / Horas" },
+] as const;
+
+type PersonalSubId = (typeof PERSONAL_SUBS)[number]["id"];
+
+const PERSONAL_SUB_IDS = new Set<string>(PERSONAL_SUBS.map((s) => s.id));
+
+/** Top tabs: store setup first, then catalog, inventory, and personal groups. */
 const TOP_TABS = [
   { id: "tiendas", label: "Configuración de tienda" },
   { id: "articulos", label: "Artículos" },
   { id: "inventario", label: "Administración de inventario" },
+  { id: "personal", label: "Personal" },
   ...RESOURCES.filter(
     (r) =>
       !ARTICULOS_SUB_IDS.has(r.id) &&
       !INVENTARIO_SUB_IDS.has(r.id) &&
-      !TIENDAS_SUB_IDS.has(r.id),
+      !TIENDAS_SUB_IDS.has(r.id) &&
+      !PERSONAL_SUB_IDS.has(r.id),
   ).map((r) => ({
     id: r.id,
     label: r.label,
@@ -155,6 +167,12 @@ function isInventarioSub(
 
 function isTiendasSub(value: string | null | undefined): value is TiendasSubId {
   return Boolean(value && TIENDAS_SUB_IDS.has(value));
+}
+
+function isPersonalSub(
+  value: string | null | undefined,
+): value is PersonalSubId {
+  return Boolean(value && PERSONAL_SUB_IDS.has(value));
 }
 
 function isResourceId(value: string | null | undefined): value is ResourceId {
@@ -182,11 +200,17 @@ function resourceFromSearch(params: {
     if (isTiendasSub(tab) && tab !== "tiendas") return tab;
     return "tiendas";
   }
+  if (tab === "personal" || isPersonalSub(tab)) {
+    if (isPersonalSub(sub)) return sub;
+    if (isPersonalSub(tab)) return tab;
+    return "empleados";
+  }
   if (
     isResourceId(tab) &&
     !isArticulosSub(tab) &&
     !isInventarioSub(tab) &&
-    !isTiendasSub(tab)
+    !isTiendasSub(tab) &&
+    !isPersonalSub(tab)
   ) {
     return tab;
   }
@@ -206,6 +230,9 @@ function searchForResource(resource: ResourceId): {
   if (isTiendasSub(resource)) {
     return { tab: "tiendas", sub: resource };
   }
+  if (isPersonalSub(resource)) {
+    return { tab: "personal", sub: resource };
+  }
   return { tab: resource, sub: null };
 }
 
@@ -213,6 +240,7 @@ function topTabForResource(resource: ResourceId): string {
   if (isTiendasSub(resource)) return "tiendas";
   if (isArticulosSub(resource)) return "articulos";
   if (isInventarioSub(resource)) return "inventario";
+  if (isPersonalSub(resource)) return "personal";
   return resource;
 }
 
@@ -1102,6 +1130,7 @@ function DatosSettingsView() {
   const isArticulosResource = isArticulosSub(resource);
   const isInventarioResource = isInventarioSub(resource);
   const isTiendasResource = isTiendasSub(resource);
+  const isPersonalResource = isPersonalSub(resource);
   const isPartnerResource = resource === "socios";
   const isPayrollResource = resource === "nomina";
   const isEmployeeResource = resource === "empleados";
@@ -1617,6 +1646,8 @@ function DatosSettingsView() {
               if (!isInventarioSub(resource)) setResource("ordenes_compra");
             } else if (id === "tiendas") {
               if (!isTiendasSub(resource)) setResource("tiendas");
+            } else if (id === "personal") {
+              if (!isPersonalSub(resource)) setResource("empleados");
             } else if (isResourceId(id)) {
               setResource(id);
             }
@@ -1660,6 +1691,20 @@ function DatosSettingsView() {
             value={resource}
             onChange={(id) => {
               if (!isTiendasSub(id) || id === resource) return;
+              setResource(id);
+              setExpanded({});
+              closeDrawer();
+              setMessage(null);
+            }}
+          />
+        ) : null}
+        {isPersonalResource ? (
+          <DatosSubnav
+            aria-label="Vistas de Personal"
+            items={PERSONAL_SUBS}
+            value={resource}
+            onChange={(id) => {
+              if (!isPersonalSub(id) || id === resource) return;
               setResource(id);
               setExpanded({});
               closeDrawer();
