@@ -16,6 +16,8 @@ import {
   expenses,
   partners,
   payrollRuns,
+  fixedPayroll,
+  staffExpenses,
   manualEntries,
   mirroredCategories,
   mirroredCustomers,
@@ -36,6 +38,20 @@ import {
   isRealVariantSet,
   isSoleDefaultVariantSet,
 } from "@/modules/sync/loyverse-item-shape";
+
+import {
+  FIXED_PAYROLL_FREQUENCIES,
+  GENERAL_STAFF_LABEL,
+  RECURRING_STATUSES,
+  STAFF_EXPENSE_CATEGORIES,
+  STAFF_EXPENSE_FREQUENCIES,
+  STAFF_EXPENSE_STATUSES,
+} from "@/modules/datos/payroll-plan";
+import {
+  fixedNextPayment,
+  staffNextPayment,
+} from "@/modules/datos/payroll-plan-store";
+import { ymdFromUnknown } from "@/modules/datos/recurring-occurrences";
 
 function likeNeedle(q: string) {
   return `%${q.trim().toLowerCase()}%`;
@@ -1009,7 +1025,7 @@ export function createTenantTools(tenantId: string | null) {
 
     query_payroll: tool({
       description:
-        "Consulta nómina Solo Local vinculada a empleados. Excluye soft-deleted. Nunca Loyverse.",
+        "Consulta movimientos y pagos de nómina Solo Local vinculados a empleados. Para sueldos fijos usa query_fixed_payroll y para gastos de personal query_staff_expenses. Excluye soft-deleted. Nunca Loyverse.",
       inputSchema: z.object({
         employeeName: z.string().optional(),
         status: z.enum(["pendiente", "pagado"]).optional(),
@@ -1086,6 +1102,185 @@ export function createTenantTools(tenantId: string | null) {
               err instanceof Error
                 ? err.message
                 : "Error consultando nómina",
+            source: "postgres_local",
+          };
+        }
+      },
+    }),
+
+    query_fixed_payroll: tool({
+      description:
+        "Consulta la nómina fija (recurrente) Solo Local: salario base por empleado, frecuencia de pago, método, estado y próximo pago. Úsala para sueldos fijos o próximos pagos de nómina. Son condiciones pactadas, no pagos realizados. Excluye soft-deleted. Nunca Loyverse.",
+      inputSchema: z.object({
+        employeeName: z.string().optional(),
+        status: z.enum(RECURRING_STATUSES).optional(),
+        frequency: z.enum(FIXED_PAYROLL_FREQUENCIES).optional(),
+        limit: z.number().int().min(1).max(50).optional(),
+      }),
+      execute: async ({ employeeName, status, frequency, limit }) => {
+        if (!tenantId) {
+          return {
+            status: "not_connected" as const,
+            message: "Sin contexto de tenant.",
+            source: "postgres_local",
+          };
+        }
+        try {
+          const db = getDb();
+          const conditions = [
+            eq(fixedPayroll.tenantId, tenantId),
+            isNull(fixedPayroll.deletedAt),
+          ];
+          if (status) conditions.push(eq(fixedPayroll.status, status));
+          if (frequency) conditions.push(eq(fixedPayroll.frequency, frequency));
+          if (employeeName?.trim()) {
+            conditions.push(
+              sql`lower(${fixedPayroll.employeeName}) like ${likeNeedle(employeeName)}`,
+            );
+          }
+          const rows = await db
+            .select()
+            .from(fixedPayroll)
+            .where(and(...conditions))
+            .orderBy(asc(fixedPayroll.employeeName))
+            .limit(limit ?? 40);
+          if (!rows.length) {
+            return {
+              status: "empty" as const,
+              message: "Sin nómina fija registrada.",
+              tenantId,
+              source: "postgres_local",
+            };
+          }
+          return {
+            status: "ok" as const,
+            tenantId,
+            source: "postgres_local",
+            fixedPayroll: rows.map((r) => ({
+              id: r.id,
+              employeeExternalId: r.employeeExternalId,
+              employeeName: r.employeeName,
+              baseSalary: r.baseSalary,
+              frequency: r.frequency,
+              paymentMethod: r.paymentMethod,
+              status: r.status,
+              nextPayment: fixedNextPayment(r),
+            })),
+          };
+        } catch (err) {
+          return {
+            status: "error" as const,
+            message:
+              err instanceof Error
+                ? err.message
+                : "Error consultando nómina fija",
+            source: "postgres_local",
+          };
+        }
+      },
+    }),
+
+    query_staff_expenses: tool({
+      description:
+        "Consulta gastos de personal Solo Local (seguro médico, seguro social, comida, transporte, bonos, beneficios fijos), por empleado o generales. frequency=unico es un gasto puntual en expenseDate; las demás frecuencias son recurrentes desde expenseDate con nextPayment. Excluye soft-deleted. Nunca Loyverse.",
+      inputSchema: z.object({
+        employeeName: z
+          .string()
+          .optional()
+          .describe("Nombre del empleado, o 'general' para gastos sin empleado"),
+        category: z
+          .string()
+          .optional()
+          .describe(
+            `Categoría: ${STAFF_EXPENSE_CATEGORIES.map((c) => c.value).join(", ")}`,
+          ),
+        status: z.enum(STAFF_EXPENSE_STATUSES).optional(),
+        frequency: z.enum(STAFF_EXPENSE_FREQUENCIES).optional(),
+        q: z.string().optional(),
+        limit: z.number().int().min(1).max(50).optional(),
+      }),
+      execute: async ({ employeeName, category, status, frequency, q, limit }) => {
+        if (!tenantId) {
+          return {
+            status: "not_connected" as const,
+            message: "Sin contexto de tenant.",
+            source: "postgres_local",
+          };
+        }
+        try {
+          const db = getDb();
+          const conditions = [
+            eq(staffExpenses.tenantId, tenantId),
+            isNull(staffExpenses.deletedAt),
+          ];
+          if (status) conditions.push(eq(staffExpenses.status, status));
+          if (frequency) {
+            conditions.push(eq(staffExpenses.frequency, frequency));
+          }
+          const employee = employeeName?.trim().toLowerCase();
+          if (employee === "general") {
+            conditions.push(isNull(staffExpenses.employeeExternalId));
+          } else if (employee) {
+            conditions.push(
+              sql`lower(coalesce(${staffExpenses.employeeName}, '')) like ${likeNeedle(employee)}`,
+            );
+          }
+          if (category?.trim()) {
+            const wanted = category
+              .trim()
+              .toLowerCase()
+              .normalize("NFD")
+              .replace(/[\u0300-\u036f]/g, "")
+              .replace(/\s+/g, "_");
+            conditions.push(
+              sql`lower(${staffExpenses.category}) like ${likeNeedle(wanted)}`,
+            );
+          }
+          if (q?.trim()) {
+            const needle = likeNeedle(q);
+            conditions.push(
+              sql`(lower(${staffExpenses.concept}) like ${needle} or lower(coalesce(${staffExpenses.employeeName}, '')) like ${needle} or lower(coalesce(${staffExpenses.notes}, '')) like ${needle})`,
+            );
+          }
+          const rows = await db
+            .select()
+            .from(staffExpenses)
+            .where(and(...conditions))
+            .orderBy(desc(staffExpenses.expenseDate))
+            .limit(limit ?? 40);
+          if (!rows.length) {
+            return {
+              status: "empty" as const,
+              message: "Sin gastos de personal registrados.",
+              tenantId,
+              source: "postgres_local",
+            };
+          }
+          return {
+            status: "ok" as const,
+            tenantId,
+            source: "postgres_local",
+            staffExpenses: rows.map((r) => ({
+              id: r.id,
+              employeeExternalId: r.employeeExternalId,
+              employeeName: r.employeeName ?? GENERAL_STAFF_LABEL,
+              category: r.category,
+              concept: r.concept,
+              amount: r.amount,
+              frequency: r.frequency,
+              expenseDate: ymdFromUnknown(r.expenseDate),
+              nextPayment: staffNextPayment(r),
+              status: r.status,
+              notes: r.notes,
+            })),
+          };
+        } catch (err) {
+          return {
+            status: "error" as const,
+            message:
+              err instanceof Error
+                ? err.message
+                : "Error consultando gastos de personal",
             source: "postgres_local",
           };
         }

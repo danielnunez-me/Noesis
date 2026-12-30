@@ -82,6 +82,8 @@ export function writableForResource(
     gastos: "gastos",
     socios: "socios",
     nomina: "nomina",
+    nomina_fija: "nomina_fija",
+    gastos_personal: "gastos_personal",
   };
   return map[resource] ?? null;
 }
@@ -91,7 +93,9 @@ export function canCreateForResource(resource: string): boolean {
   if (
     resource === "gastos" ||
     resource === "socios" ||
-    resource === "nomina"
+    resource === "nomina" ||
+    resource === "nomina_fija" ||
+    resource === "gastos_personal"
   ) {
     return true;
   }
@@ -121,7 +125,9 @@ export function dataOriginLabel(
   if (
     resource === "gastos" ||
     resource === "socios" ||
-    resource === "nomina"
+    resource === "nomina" ||
+    resource === "nomina_fija" ||
+    resource === "gastos_personal"
   ) {
     return "Solo Local";
   }

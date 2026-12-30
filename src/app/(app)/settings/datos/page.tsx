@@ -53,6 +53,8 @@ import { DatosExpenseDrawer } from "@/components/settings/datos-expense-drawer";
 import { DatosRecurringDrawer } from "@/components/settings/datos-recurring-drawer";
 import { DatosPartnerDrawer } from "@/components/settings/datos-partner-drawer";
 import { DatosPayrollDrawer } from "@/components/settings/datos-payroll-drawer";
+import { DatosPayrollPlanDrawer } from "@/components/settings/datos-payroll-plan-drawer";
+import { staffCategoryLabel } from "@/modules/datos/payroll-plan";
 import { DatosReceiptDrawer } from "@/components/settings/datos-receipt-drawer";
 import { DatosShiftDrawer } from "@/components/settings/datos-shift-drawer";
 import { DatosSubnav } from "@/components/settings/datos-subnav";
@@ -85,6 +87,8 @@ const RESOURCES = [
   { id: "gastos", label: "Egresos" },
   { id: "socios", label: "Socios" },
   { id: "nomina", label: "Nómina" },
+  { id: "nomina_fija", label: "Nómina Fija (Recurrente)" },
+  { id: "gastos_personal", label: "Gastos de Personal" },
 ] as const;
 
 type ResourceId = (typeof RESOURCES)[number]["id"];
@@ -102,6 +106,21 @@ const EGRESOS_SUBS = [
   { id: "movimientos", label: "Movimientos" },
   { id: "recurrentes", label: "Recurrentes" },
 ] as const;
+
+/** Nested Nómina views. Each has its own table resource. */
+const NOMINA_SUBS = [
+  { id: "movimientos", label: "Movimientos / Pagos", resource: "nomina" },
+  { id: "fija", label: "Nómina Fija (Recurrente)", resource: "nomina_fija" },
+  {
+    id: "gastos_personal",
+    label: "Gastos de Personal",
+    resource: "gastos_personal",
+  },
+] as const;
+
+function nominaSubFor(resource: string) {
+  return NOMINA_SUBS.find((s) => s.resource === resource);
+}
 
 const INVENTARIO_SUBS = [
   { id: "ordenes_compra", label: "Órdenes de compra" },
@@ -136,6 +155,9 @@ const PERSONAL_SUBS = [
 type PersonalSubId = (typeof PERSONAL_SUBS)[number]["id"];
 
 const PERSONAL_SUB_IDS = new Set<string>(PERSONAL_SUBS.map((s) => s.id));
+const NOMINA_RESOURCE_IDS = new Set<string>(
+  NOMINA_SUBS.map((s) => s.resource),
+);
 
 const INFORMES_SUBS = [
   { id: "turnos", label: "Turnos" },
@@ -160,6 +182,7 @@ const TOP_TABS = [
       !INVENTARIO_SUB_IDS.has(r.id) &&
       !TIENDAS_SUB_IDS.has(r.id) &&
       !PERSONAL_SUB_IDS.has(r.id) &&
+      !NOMINA_RESOURCE_IDS.has(r.id) &&
       !INFORMES_SUB_IDS.has(r.id),
   ).map((r) => ({
     id: r.id,
@@ -225,9 +248,14 @@ function resourceFromSearch(params: {
     return "tiendas";
   }
   if (tab === "personal" || isPersonalSub(tab)) {
-    if (isPersonalSub(sub)) return sub;
-    if (isPersonalSub(tab)) return tab;
-    return "empleados";
+    const picked = isPersonalSub(sub)
+      ? sub
+      : isPersonalSub(tab)
+        ? tab
+        : "empleados";
+    if (picked !== "nomina") return picked;
+    const view = params.get("view");
+    return NOMINA_SUBS.find((s) => s.id === view)?.resource ?? "nomina";
   }
   if (tab === "informes" || isInformesSub(tab)) {
     if (isInformesSub(sub)) return sub;
@@ -260,6 +288,9 @@ function searchForResource(resource: ResourceId): {
   if (isTiendasSub(resource)) {
     return { tab: "tiendas", sub: resource };
   }
+  if (nominaSubFor(resource)) {
+    return { tab: "personal", sub: "nomina" };
+  }
   if (isPersonalSub(resource)) {
     return { tab: "personal", sub: resource };
   }
@@ -273,7 +304,7 @@ function topTabForResource(resource: ResourceId): string {
   if (isTiendasSub(resource)) return "tiendas";
   if (isArticulosSub(resource)) return "articulos";
   if (isInventarioSub(resource)) return "inventario";
-  if (isPersonalSub(resource)) return "personal";
+  if (isPersonalSub(resource) || nominaSubFor(resource)) return "personal";
   if (isInformesSub(resource)) return "informes";
   return resource;
 }
@@ -334,6 +365,8 @@ const HIDDEN_KEYS = new Set([
   "esProyectado",
   "recurrenteId",
   "occurrenceDate",
+  // Nómina Fija schedule anchor; proximoPago is the visible date.
+  "fechaBase",
 ]);
 
 const PRODUCTOS_COL_ORDER = [
@@ -693,6 +726,25 @@ function formatCell(key: string, v: unknown): string {
   return raw;
 }
 
+/** Readable labels for the Nómina Fija / Gastos de Personal tables. */
+function formatRowCell(
+  resource: string,
+  key: string,
+  row: Record<string, unknown>,
+): string {
+  const v = row[key];
+  if (
+    (resource === "nomina_fija" || resource === "gastos_personal") &&
+    typeof v === "string"
+  ) {
+    if (key === "frecuencia") {
+      return v === "diario" ? "diaria" : v === "unico" ? "única" : v;
+    }
+    if (key === "categoria") return staffCategoryLabel(v);
+  }
+  return formatCell(key, v);
+}
+
 function compareValues(a: unknown, b: unknown): number {
   if (a == null && b == null) return 0;
   if (a == null) return 1;
@@ -720,6 +772,9 @@ function defaultVisibleCols(
         : GASTOS_MOV_COL_ORDER;
     const preferred = order.filter((k) => all.includes(k));
     return preferred.length ? preferred : all;
+  }
+  if (resource === "nomina_fija" || resource === "gastos_personal") {
+    return all.filter((k) => k !== "id" && k !== "updatedAt");
   }
   if (resource === "clientes") {
     const preferred = CLIENTES_DEFAULT_VISIBLE.filter((k) => all.includes(k));
@@ -871,6 +926,7 @@ function DatosSettingsView() {
     | "expense"
     | "partner"
     | "payroll"
+    | "payrollPlan"
     | "recurring"
   >("mirror");
   const [gastosView, setGastosView] = useState<"movimientos" | "recurrentes">(
@@ -898,14 +954,17 @@ function DatosSettingsView() {
     const sub = searchParams.get("sub");
     const view = searchParams.get("view");
     const subMatches = next.sub ? sub === next.sub : !sub;
-    const viewMatches =
-      resource === "gastos" ? view === gastosView : !view;
+    const nextView =
+      resource === "gastos"
+        ? gastosView
+        : (nominaSubFor(resource)?.id ?? null);
+    const viewMatches = nextView ? view === nextView : !view;
     if (tab === next.tab && subMatches && viewMatches) return;
     const params = new URLSearchParams(searchParams.toString());
     params.set("tab", next.tab);
     if (next.sub) params.set("sub", next.sub);
     else params.delete("sub");
-    if (resource === "gastos") params.set("view", gastosView);
+    if (nextView) params.set("view", nextView);
     else params.delete("view");
     const qs = params.toString();
     router.replace(qs ? `${pathname}?${qs}` : pathname, { scroll: false });
@@ -1132,7 +1191,7 @@ function DatosSettingsView() {
                   resource === "ajustes_stock" ||
                   resource === "recuentos" ||
                   resource === "ponche_horas" ||
-                  resource === "nomina"
+                  nominaSubFor(resource)
                 ? collectBoFilterOptions(rows as Record<string, unknown>[])
                 : { categories: [], stores: [] },
     [resource, rows],
@@ -1144,7 +1203,7 @@ function DatosSettingsView() {
     if (needle) {
       list = list.filter((row) =>
         displayColumns.some((c) =>
-          formatCell(c, row[c]).toLowerCase().includes(needle),
+          formatRowCell(resource, c, row).toLowerCase().includes(needle),
         ),
       );
     }
@@ -1178,10 +1237,15 @@ function DatosSettingsView() {
   const isArticulosResource = isArticulosSub(resource);
   const isInventarioResource = isInventarioSub(resource);
   const isTiendasResource = isTiendasSub(resource);
-  const isPersonalResource = isPersonalSub(resource);
+  const nominaSub = nominaSubFor(resource);
+  const isPersonalResource = isPersonalSub(resource) || Boolean(nominaSub);
   const isInformesResource = isInformesSub(resource);
   const isPartnerResource = resource === "socios";
   const isPayrollResource = resource === "nomina";
+  const payrollPlanKind =
+    resource === "nomina_fija" || resource === "gastos_personal"
+      ? resource
+      : null;
   const isEmployeeResource = resource === "empleados";
   const canEditRow = Boolean(
     writableResource ||
@@ -1206,7 +1270,8 @@ function DatosSettingsView() {
     resource === "recibos" ||
     isBoResource ||
     isEmployeeResource ||
-    isExpenseResource;
+    isExpenseResource ||
+    Boolean(nominaSub);
 
   function toggleSort(col: string) {
     if (sortKey !== col) {
@@ -1333,6 +1398,12 @@ function DatosSettingsView() {
       setDrawerOpen(true);
       return;
     }
+    if (payrollPlanKind) {
+      setDrawerMode("payrollPlan");
+      setEditingRow({ __isNew: true });
+      setDrawerOpen(true);
+      return;
+    }
     if (isPayrollResource) {
       setDrawerMode("payroll");
       setEditingRow({
@@ -1429,6 +1500,12 @@ function DatosSettingsView() {
     }
     if (isPartnerResource) {
       setDrawerMode("partner");
+      setEditingRow(row);
+      setDrawerOpen(true);
+      return;
+    }
+    if (payrollPlanKind) {
+      setDrawerMode("payrollPlan");
       setEditingRow(row);
       setDrawerOpen(true);
       return;
@@ -1594,6 +1671,26 @@ function DatosSettingsView() {
         await load();
         return;
       }
+      if (writable === "nomina_fija" || writable === "gastos_personal") {
+        const id = String(deleteRow.id ?? "");
+        if (!id) throw new Error("id requerido");
+        const fixed = writable === "nomina_fija";
+        const path = fixed ? "nomina-fija" : "gastos-personal";
+        const res = await fetch(
+          `/api/settings/datos/${path}?id=${encodeURIComponent(id)}`,
+          { method: "DELETE" },
+        );
+        const data = (await res.json()) as { error?: string };
+        if (!res.ok) throw new Error(data.error ?? "No se pudo eliminar");
+        setMessage(
+          fixed
+            ? "Nómina fija oculta (soft-delete local). Loyverse no aplica."
+            : "Gasto de personal oculto (soft-delete local). Loyverse no aplica.",
+        );
+        setDeleteRow(null);
+        await load();
+        return;
+      }
       if (writable === "nomina") {
         const id = String(deleteRow.id ?? "");
         if (!id) throw new Error("id requerido");
@@ -1645,7 +1742,9 @@ function DatosSettingsView() {
       writable === "gastos" ||
       writable === "gastos_recurrentes" ||
       writable === "socios" ||
-      writable === "nomina"
+      writable === "nomina" ||
+      writable === "nomina_fija" ||
+      writable === "gastos_personal"
     ) {
       setError(
         "Este recurso no se elimina en Loyverse desde Datos (solo local).",
@@ -1700,7 +1799,7 @@ function DatosSettingsView() {
             } else if (id === "tiendas") {
               if (!isTiendasSub(resource)) setResource("tiendas");
             } else if (id === "personal") {
-              if (!isPersonalSub(resource)) setResource("empleados");
+              if (!isPersonalResource) setResource("empleados");
             } else if (id === "informes") {
               if (!isInformesSub(resource)) setResource("turnos");
             } else if (isResourceId(id)) {
@@ -1757,9 +1856,10 @@ function DatosSettingsView() {
           <DatosSubnav
             aria-label="Vistas de Personal"
             items={PERSONAL_SUBS}
-            value={resource}
+            value={nominaSub ? "nomina" : resource}
             onChange={(id) => {
               if (!isPersonalSub(id) || id === resource) return;
+              if (id === "nomina" && nominaSub) return;
               setResource(id);
               setExpanded({});
               closeDrawer();
@@ -1775,6 +1875,22 @@ function DatosSettingsView() {
             onChange={(id) => {
               if (!isInformesSub(id) || id === resource) return;
               setResource(id);
+              setExpanded({});
+              closeDrawer();
+              setMessage(null);
+            }}
+          />
+        ) : null}
+        {nominaSub ? (
+          <DatosSubnav
+            aria-label="Vistas de Nómina"
+            items={NOMINA_SUBS}
+            value={nominaSub.id}
+            compact
+            onChange={(id) => {
+              const target = NOMINA_SUBS.find((s) => s.id === id);
+              if (!target || target.resource === resource) return;
+              setResource(target.resource);
               setExpanded({});
               closeDrawer();
               setMessage(null);
@@ -1966,7 +2082,9 @@ function DatosSettingsView() {
                       }
                       onEdit={() => openEdit(row)}
                       onView={
-                        resource === "gastos" ? () => openView(row) : undefined
+                        resource === "gastos" || nominaSub
+                          ? () => openView(row)
+                          : undefined
                       }
                       onDeleteMirror={() => openDeleteDialog(row)}
                       onMarkPaid={
@@ -2097,7 +2215,7 @@ function DatosSettingsView() {
           resource === "ajustes_stock" ||
           resource === "recuentos" ||
           resource === "ponche_horas" ||
-          resource === "nomina"
+          nominaSub
             ? productosFilterOptions
             : undefined
         }
@@ -2148,6 +2266,7 @@ function DatosSettingsView() {
       !isExpenseResource &&
       !isPartnerResource &&
       !isPayrollResource &&
+      !payrollPlanKind &&
       (writableResource ?? writableForResource(resource)) ? (
         <DatosEditDrawer
           open
@@ -2231,6 +2350,7 @@ function DatosSettingsView() {
         <DatosPayrollDrawer
           open
           row={editingRow}
+          readOnly={drawerReadOnly}
           onClose={closeDrawer}
           onSaved={(msg) => {
             setMessage(msg);
@@ -2238,6 +2358,23 @@ function DatosSettingsView() {
             void load();
           }}
           onError={(msg) => setError(msg)}
+        />
+      ) : null}
+
+      {drawerOpen &&
+      drawerMode === "payrollPlan" &&
+      editingRow &&
+      payrollPlanKind ? (
+        <DatosPayrollPlanDrawer
+          kind={payrollPlanKind}
+          row={editingRow}
+          readOnly={drawerReadOnly}
+          onClose={closeDrawer}
+          onSaved={(msg) => {
+            setMessage(msg);
+            setError(null);
+            void load();
+          }}
         />
       ) : null}
 
@@ -2260,6 +2397,7 @@ function DatosSettingsView() {
             (writableResource ?? writableForResource(resource)) as string
           }
           rowLabel={String(
+            (resource === "gastos_personal" ? deleteRow.concepto : null) ??
             deleteRow.nombreCompleto ??
               deleteRow.empleado ??
               deleteRow.name ??
@@ -2359,7 +2497,7 @@ function FragmentRow(props: {
                   if (!Number.isFinite(n)) return "—";
                   return String(n);
                 })()
-              : formatCell(c, row[c]);
+              : formatRowCell(resource, c, row);
           const showDeletedBadge =
             isDeleted && (c === "name" || colIndex === 0);
           const showProjectedBadge =

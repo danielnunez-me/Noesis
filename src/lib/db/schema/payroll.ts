@@ -74,3 +74,90 @@ export const payrollRuns = pgTable(
     index("payroll_runs_tenant_deleted_idx").on(t.tenantId, t.deletedAt),
   ],
 );
+
+/**
+ * Solo Local — Nómina Fija (recurring salary per employee; never Loyverse).
+ * Does not create payroll_runs rows.
+ */
+export const fixedPayroll = pgTable(
+  "fixed_payroll",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    createdByUserId: text("created_by_user_id").references(() => user.id, {
+      onDelete: "set null",
+    }),
+    employeeExternalId: text("employee_external_id").notNull(),
+    employeeName: text("employee_name").notNull(),
+    baseSalary: numeric("base_salary", { precision: 18, scale: 4 }).notNull(),
+    /** diario | semanal | quincenal | mensual */
+    frequency: text("frequency").notNull().default("mensual"),
+    paymentMethod: text("payment_method").notNull().default("transferencia"),
+    /** activo | inactivo */
+    status: text("status").notNull().default("activo"),
+    /** Schedule anchor; the next payment is derived from it on read. */
+    anchorDate: timestamp("anchor_date", { withTimezone: true }).notNull(),
+    deletedAt: timestamp("deleted_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    index("fixed_payroll_tenant_employee_idx").on(
+      t.tenantId,
+      t.employeeExternalId,
+    ),
+    index("fixed_payroll_tenant_status_idx").on(t.tenantId, t.status),
+    index("fixed_payroll_tenant_deleted_idx").on(t.tenantId, t.deletedAt),
+  ],
+);
+
+/**
+ * Solo Local — Gastos de Personal (insurance, meals, transport, benefits).
+ * A null employee means the expense applies to staff in general.
+ */
+export const staffExpenses = pgTable(
+  "staff_expenses",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    createdByUserId: text("created_by_user_id").references(() => user.id, {
+      onDelete: "set null",
+    }),
+    employeeExternalId: text("employee_external_id"),
+    employeeName: text("employee_name"),
+    category: text("category").notNull().default("otros"),
+    concept: text("concept").notNull(),
+    amount: numeric("amount", { precision: 18, scale: 4 }).notNull(),
+    /** unico | diario | semanal | quincenal | mensual | anual */
+    frequency: text("frequency").notNull().default("unico"),
+    /** Expense date when unico; schedule anchor otherwise. */
+    expenseDate: timestamp("expense_date", { withTimezone: true }).notNull(),
+    /** unico: pendiente | pagado. Recurring: activo | inactivo. */
+    status: text("status").notNull().default("pendiente"),
+    notes: text("notes"),
+    deletedAt: timestamp("deleted_at", { withTimezone: true }),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    index("staff_expenses_tenant_employee_idx").on(
+      t.tenantId,
+      t.employeeExternalId,
+    ),
+    index("staff_expenses_tenant_date_idx").on(t.tenantId, t.expenseDate),
+    index("staff_expenses_tenant_status_idx").on(t.tenantId, t.status),
+    index("staff_expenses_tenant_deleted_idx").on(t.tenantId, t.deletedAt),
+  ],
+);

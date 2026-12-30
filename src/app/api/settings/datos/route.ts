@@ -36,6 +36,7 @@ import {
   loadGastosWithProjections,
   mapRecurringTemplate,
 } from "@/modules/datos/project-expenses";
+import { loadPayrollPlanRows } from "@/modules/datos/payroll-plan-store";
 import {
   isBoDatosResource,
   loadBoDatosRows,
@@ -66,6 +67,8 @@ const RESOURCES = [
   "gastos",
   "socios",
   "nomina",
+  "nomina_fija",
+  "gastos_personal",
 ] as const;
 
 type Resource = (typeof RESOURCES)[number];
@@ -622,6 +625,24 @@ export async function GET(req: NextRequest) {
         deletedAt: r.deletedAt,
         updatedAt: r.updatedAt,
       })),
+    });
+  }
+
+  if (resource === "nomina_fija" || resource === "gastos_personal") {
+    const rows = await loadPayrollPlanRows({
+      resource,
+      tenantId,
+      includeDeleted,
+      q,
+      limit,
+    });
+    return NextResponse.json({
+      tenantId,
+      resource,
+      editable: false,
+      writableResource: resource,
+      viewOnly: false,
+      rows,
     });
   }
 

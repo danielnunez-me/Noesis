@@ -22,6 +22,7 @@ type EmployeeOpt = { externalId: string; name: string };
 type Props = {
   open: boolean;
   row: Record<string, unknown> | null;
+  readOnly?: boolean;
   onClose: () => void;
   onSaved: (message: string) => void;
   onError: (message: string) => void;
@@ -53,7 +54,7 @@ function fmt(n: number): string {
  * Solo Local Nómina drawer — linked to Empleados mirror; never Loyverse.
  */
 export function DatosPayrollDrawer(props: Props) {
-  const { open, row, onClose, onSaved, onError } = props;
+  const { open, row, readOnly = false, onClose, onSaved, onError } = props;
   const isCreate = Boolean(row?.__isNew) || !row?.id;
   const [employees, setEmployees] = useState<EmployeeOpt[]>([]);
   const [employeeExternalId, setEmployeeExternalId] = useState("");
@@ -142,7 +143,7 @@ export function DatosPayrollDrawer(props: Props) {
         ? "pagado"
         : "pendiente",
     );
-    setNotas(String(row.notas ?? row.notes ?? ""));
+    setNotas(String(row.notas ?? row.notes ?? "").replace(/^—$/, ""));
   }, [open, row]);
 
   const netTotal = useMemo(
@@ -171,6 +172,7 @@ export function DatosPayrollDrawer(props: Props) {
 
   async function onSubmit(e: FormEvent) {
     e.preventDefault();
+    if (readOnly) return;
     if (!employeeExternalId.trim()) {
       onError("Selecciona un empleado.");
       return;
@@ -235,10 +237,16 @@ export function DatosPayrollDrawer(props: Props) {
         <div className="flex items-center justify-between border-b border-[var(--border)] px-4 py-3">
           <div>
             <h2 className="font-[family-name:var(--font-display)] text-lg">
-              {isCreate ? "Nuevo · Nómina" : "Editar nómina"}
+              {readOnly
+                ? "Ver nómina"
+                : isCreate
+                  ? "Nuevo · Nómina"
+                  : "Editar nómina"}
             </h2>
             <p className="text-xs text-[var(--muted-foreground)]">
-              Solo Local · vinculada a Empleados · nunca Loyverse
+              {readOnly
+                ? "Solo lectura · Solo Local"
+                : "Solo Local · vinculada a Empleados · nunca Loyverse"}
             </p>
           </div>
           <button
@@ -254,7 +262,10 @@ export function DatosPayrollDrawer(props: Props) {
           onSubmit={(e) => void onSubmit(e)}
           className="flex min-h-0 flex-1 flex-col"
         >
-          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-4 text-sm">
+          <fieldset
+            disabled={readOnly}
+            className="min-h-0 flex-1 space-y-3 overflow-y-auto px-4 py-4 text-sm"
+          >
             <label className="block">
               Empleado *
               <select
@@ -401,14 +412,22 @@ export function DatosPayrollDrawer(props: Props) {
                 className="mt-1 w-full rounded-md border border-[var(--border)] bg-transparent px-3 py-2"
               />
             </label>
-          </div>
+          </fieldset>
           <div className="flex flex-wrap gap-2 border-t border-[var(--border)] px-4 py-3">
-            <Button type="submit" disabled={saving}>
-              {saving ? "Guardando…" : "Guardar local"}
-            </Button>
-            <Button type="button" variant="outline" onClick={onClose}>
-              Cancelar
-            </Button>
+            {readOnly ? (
+              <Button type="button" variant="outline" onClick={onClose}>
+                Cerrar
+              </Button>
+            ) : (
+              <>
+                <Button type="submit" disabled={saving}>
+                  {saving ? "Guardando…" : "Guardar local"}
+                </Button>
+                <Button type="button" variant="outline" onClick={onClose}>
+                  Cancelar
+                </Button>
+              </>
+            )}
           </div>
         </form>
       </aside>

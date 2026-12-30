@@ -4,6 +4,17 @@ import type { ReactNode } from "react";
 import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
+import {
+  FIXED_PAYROLL_FREQUENCIES,
+  frequencyOptions,
+  PAYROLL_PAYMENT_METHODS,
+  RECURRING_STATUSES,
+  STAFF_EXPENSE_CATEGORIES,
+  STAFF_EXPENSE_FREQUENCIES,
+  STAFF_EXPENSE_STATUSES,
+  staffExpenseInRange,
+  statusOptions,
+} from "@/modules/datos/payroll-plan";
 
 export type TriState = "any" | "yes" | "no";
 
@@ -88,6 +99,8 @@ export type DatosFilters = {
   payrollEmployeeName: string;
   /** Nómina: pendiente / pagado. */
   payrollStatus: string;
+  /** Nómina Fija / Gastos de Personal: frecuencia. */
+  payrollFrequency: string;
   /** When true, Datos API includes soft-deleted rows (visual cue in table). */
   showDeleted: boolean;
 };
@@ -154,6 +167,7 @@ export const EMPTY_DATOS_FILTERS: DatosFilters = {
   partnerStatus: "",
   payrollEmployeeName: "",
   payrollStatus: "",
+  payrollFrequency: "",
   showDeleted: false,
 };
 
@@ -247,7 +261,9 @@ export function resourceSupportsSoftDelete(resource: ResourceId): boolean {
     resource === "dispositivos_pos" ||
     resource === "gastos" ||
     resource === "socios" ||
-    resource === "nomina"
+    resource === "nomina" ||
+    resource === "nomina_fija" ||
+    resource === "gastos_personal"
   );
 }
 
@@ -284,7 +300,9 @@ type ResourceId =
   | "ponche_horas"
   | "gastos"
   | "socios"
-  | "nomina";
+  | "nomina"
+  | "nomina_fija"
+  | "gastos_personal";
 
 function stripHtml(input: string): string {
   return input
@@ -700,6 +718,28 @@ function relevantKeys(resource: ResourceId): (keyof DatosFilters)[] {
         "payrollEmployeeName",
         "payrollStatus",
       ];
+    case "nomina_fija":
+      return [
+        ...softDelete,
+        "payrollEmployeeName",
+        "payrollFrequency",
+        "expensePaymentMethod",
+        "payrollStatus",
+        "minTotal",
+        "maxTotal",
+      ];
+    case "gastos_personal":
+      return [
+        ...softDelete,
+        "dateFrom",
+        "dateTo",
+        "payrollEmployeeName",
+        "expenseCategory",
+        "payrollFrequency",
+        "payrollStatus",
+        "minTotal",
+        "maxTotal",
+      ];
     case "modificadores":
     case "tipos_pago":
     case "impuestos":
@@ -1108,6 +1148,35 @@ export function applyDatosFilters(
           return false;
         }
       }
+    }
+
+    if (resource === "nomina_fija" || resource === "gastos_personal") {
+      const fixed = resource === "nomina_fija";
+      const exact = (want: string, key: string) =>
+        !want || textOf(row, [key]).trim() === want;
+      if (!exact(filters.payrollEmployeeName, "empleado")) return false;
+      if (!exact(filters.payrollStatus, "estado")) return false;
+      if (!exact(filters.payrollFrequency, "frecuencia")) return false;
+      if (fixed) {
+        if (!exact(filters.expensePaymentMethod, "metodoPago")) return false;
+      } else {
+        if (!exact(filters.expenseCategory, "categoria")) return false;
+        if (
+          !staffExpenseInRange(
+            textOf(row, ["frecuencia"]),
+            row.fecha,
+            filters.dateFrom,
+            filters.dateTo,
+          )
+        ) {
+          return false;
+        }
+      }
+      const total = numOf(fixed ? row.salarioBase : row.monto);
+      const minTotal = numOf(filters.minTotal);
+      const maxTotal = numOf(filters.maxTotal);
+      if (minTotal != null && (total == null || total < minTotal)) return false;
+      if (maxTotal != null && (total == null || total > maxTotal)) return false;
     }
 
     if (resource === "turnos") {
@@ -2001,6 +2070,117 @@ export function DatosFilterDrawer(props: {
                   { value: "pagado", label: "Pagado" },
                 ]}
               />
+            </Section>
+          )}
+
+          {(resource === "nomina_fija" || resource === "gastos_personal") && (
+            <Section
+              title={
+                resource === "nomina_fija"
+                  ? "Nómina fija"
+                  : "Gastos de personal"
+              }
+            >
+              {resource === "gastos_personal" && (
+                <>
+                  <div className="grid grid-cols-2 gap-3">
+                    <DateField
+                      label="Desde"
+                      value={draft.dateFrom}
+                      onChange={(v) => set("dateFrom", v)}
+                    />
+                    <DateField
+                      label="Hasta"
+                      value={draft.dateTo}
+                      onChange={(v) => set("dateTo", v)}
+                    />
+                  </div>
+                  <p className="text-[11px] text-[var(--muted-foreground)]">
+                    Gastos únicos por su fecha; recurrentes si algún pago cae
+                    en el rango.
+                  </p>
+                </>
+              )}
+              <SelectField
+                label="Empleado"
+                value={draft.payrollEmployeeName}
+                onChange={(v) => set("payrollEmployeeName", v)}
+                options={[
+                  { value: "", label: "Cualquiera" },
+                  ...(filterOptions?.employees ?? []).map((s) => ({
+                    value: s,
+                    label: s,
+                  })),
+                ]}
+              />
+              {resource === "gastos_personal" && (
+                <SelectField
+                  label="Categoría"
+                  value={draft.expenseCategory}
+                  onChange={(v) => set("expenseCategory", v)}
+                  options={[
+                    { value: "", label: "Cualquiera" },
+                    ...STAFF_EXPENSE_CATEGORIES,
+                  ]}
+                />
+              )}
+              <SelectField
+                label="Frecuencia"
+                value={draft.payrollFrequency}
+                onChange={(v) => set("payrollFrequency", v)}
+                options={[
+                  { value: "", label: "Cualquiera" },
+                  ...frequencyOptions(
+                    resource === "nomina_fija"
+                      ? FIXED_PAYROLL_FREQUENCIES
+                      : STAFF_EXPENSE_FREQUENCIES,
+                  ),
+                ]}
+              />
+              {resource === "nomina_fija" && (
+                <SelectField
+                  label="Método de pago"
+                  value={draft.expensePaymentMethod}
+                  onChange={(v) => set("expensePaymentMethod", v)}
+                  options={[
+                    { value: "", label: "Cualquiera" },
+                    ...PAYROLL_PAYMENT_METHODS,
+                  ]}
+                />
+              )}
+              <SelectField
+                label="Estado"
+                value={draft.payrollStatus}
+                onChange={(v) => set("payrollStatus", v)}
+                options={[
+                  { value: "", label: "Cualquiera" },
+                  ...statusOptions(
+                    resource === "nomina_fija"
+                      ? RECURRING_STATUSES
+                      : STAFF_EXPENSE_STATUSES,
+                  ),
+                ]}
+              />
+              <div className="grid grid-cols-2 gap-3">
+                <NumberField
+                  label={
+                    resource === "nomina_fija"
+                      ? "Salario mínimo"
+                      : "Monto mínimo"
+                  }
+                  value={draft.minTotal}
+                  onChange={(v) => set("minTotal", v)}
+                />
+                <NumberField
+                  label={
+                    resource === "nomina_fija"
+                      ? "Salario máximo"
+                      : "Monto máximo"
+                  }
+                  value={draft.maxTotal}
+                  onChange={(v) => set("maxTotal", v)}
+                />
+              </div>
             </Section>
           )}
 
