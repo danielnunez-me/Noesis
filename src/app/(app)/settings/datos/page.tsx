@@ -19,6 +19,7 @@ import {
   ChevronsLeft,
   ChevronsRight,
   Columns3,
+  ListPlus,
   ListFilter,
   Search,
 } from "lucide-react";
@@ -50,6 +51,11 @@ import { DatosEditDrawer } from "@/components/settings/datos-edit-drawer";
 import { DatosBoDrawer } from "@/components/settings/datos-bo-drawer";
 import { DatosEmployeeDrawer } from "@/components/settings/datos-employee-drawer";
 import { DatosExpenseDrawer } from "@/components/settings/datos-expense-drawer";
+import {
+  DatosExtractExpenses,
+  importMessage,
+} from "@/components/settings/datos-extract-expenses";
+import type { ImportResult } from "@/modules/datos/expense-extraction-store";
 import { DatosRecurringDrawer } from "@/components/settings/datos-recurring-drawer";
 import { DatosPartnerDrawer } from "@/components/settings/datos-partner-drawer";
 import { DatosPayrollDrawer } from "@/components/settings/datos-payroll-drawer";
@@ -989,6 +995,8 @@ function DatosSettingsView() {
     null,
   );
   const [totalOwnershipPercent, setTotalOwnershipPercent] = useState(0);
+  const [canExtract, setCanExtract] = useState(false);
+  const [extractOpen, setExtractOpen] = useState(false);
 
   useEffect(() => {
     const next = searchForResource(resource);
@@ -1059,6 +1067,7 @@ function DatosSettingsView() {
       editable?: boolean;
       writableResource?: string | null;
       totalOwnershipPercent?: number;
+      canExtract?: boolean;
       error?: string;
     };
     // Ignore stale responses if the user switched tabs mid-flight.
@@ -1073,6 +1082,7 @@ function DatosSettingsView() {
     setRowsResource(requested);
     setRowsGastosView(requested === "gastos" ? gastosView : null);
     setWritableResource(data.writableResource ?? null);
+    setCanExtract(Boolean(data.canExtract));
     setTotalOwnershipPercent(
       requested === "socios" && Number.isFinite(data.totalOwnershipPercent)
         ? Number(data.totalOwnershipPercent)
@@ -1286,6 +1296,8 @@ function DatosSettingsView() {
     resource === "recuentos" ||
     resource === "ponche_horas";
   const isExpenseResource = resource === "gastos";
+  const showExtract =
+    isExpenseResource && gastosView === "movimientos" && canExtract;
   const isArticulosResource = isArticulosSub(resource);
   const isInventarioResource = isInventarioSub(resource);
   const isTiendasResource = isTiendasSub(resource);
@@ -1386,6 +1398,36 @@ function DatosSettingsView() {
     setFilters(filterDraft);
     setPage(1);
     setFilterOpen(false);
+  }
+
+  function onExpensesImported(result: ImportResult) {
+    setExtractOpen(false);
+    setError(null);
+    const current =
+      filters.dateFrom || filters.dateTo
+        ? { dateFrom: filters.dateFrom, dateTo: filters.dateTo }
+        : currentMonthFullDateRange();
+    // Widen the list so expenses imported from other months are visible.
+    const dateFrom =
+      result.from && current.dateFrom && result.from < current.dateFrom
+        ? result.from
+        : current.dateFrom;
+    const dateTo =
+      result.to && current.dateTo && result.to > current.dateTo
+        ? result.to
+        : current.dateTo;
+    if (dateFrom !== current.dateFrom || dateTo !== current.dateTo) {
+      const next = { ...filters, dateFrom, dateTo };
+      setFilters(next);
+      setFilterDraft(next);
+      setPage(1);
+      setMessage(
+        `${importMessage(result)} Se amplió el filtro de fechas para mostrarlos.`,
+      );
+      return;
+    }
+    setMessage(importMessage(result));
+    void load();
   }
 
   function clearFilterDrawer() {
@@ -1982,7 +2024,7 @@ function DatosSettingsView() {
             aria-label="Buscar en la tabla"
           />
         </label>
-        <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+        <div className="flex max-w-full shrink-0 flex-wrap items-center gap-1.5 sm:gap-2">
           <Button
             type="button"
             variant="outline"
@@ -2047,6 +2089,23 @@ function DatosSettingsView() {
               </div>
             ) : null}
           </div>
+          {showExtract ? (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              className="h-10 gap-1.5 px-2.5 sm:gap-2 sm:px-3"
+              aria-haspopup="dialog"
+              onClick={() => {
+                setColsOpen(false);
+                setMessage(null);
+                setExtractOpen(true);
+              }}
+            >
+              <ListPlus className="hidden size-4 sm:block" aria-hidden />
+              Extraer gastos
+            </Button>
+          ) : null}
           {canCreate ? (
             <Button
               type="button"
@@ -2365,6 +2424,15 @@ function DatosSettingsView() {
             void load();
           }}
           onError={(msg) => setError(msg)}
+        />
+      ) : null}
+
+      {extractOpen && showExtract ? (
+        <DatosExtractExpenses
+          initialFrom={filters.dateFrom || currentMonthFullDateRange().dateFrom}
+          initialTo={filters.dateTo || currentMonthFullDateRange().dateTo}
+          onClose={() => setExtractOpen(false)}
+          onImported={onExpensesImported}
         />
       ) : null}
 

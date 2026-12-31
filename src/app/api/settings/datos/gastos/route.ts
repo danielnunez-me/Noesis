@@ -1,11 +1,8 @@
 import { NextRequest, NextResponse } from "next/server";
 import { randomUUID } from "node:crypto";
 import { and, desc, eq, isNull } from "drizzle-orm";
-import {
-  getAppSession,
-  sessionHasPermission,
-} from "@/lib/auth/session";
-import { PERMISSIONS } from "@/modules/rbac/permissions";
+import { getAppSession } from "@/lib/auth/session";
+import { canManageExpenses } from "@/modules/datos/expense-categories";
 import { getDb } from "@/lib/db/client";
 import { expenses, recurringExpenses } from "@/lib/db/schema";
 import { resolveDataTenantId } from "@/lib/tenancy/data-tenant";
@@ -37,10 +34,7 @@ function asDate(v: unknown): Date | null {
 function requireManageSession() {
   return getAppSession().then(async (session) => {
     if (!session) return { error: NextResponse.json({ error: "No autenticado" }, { status: 401 }) };
-    if (
-      !sessionHasPermission(session, PERMISSIONS.DATA_MANAGE) &&
-      !sessionHasPermission(session, PERMISSIONS.SETTINGS_MANAGE)
-    ) {
+    if (!canManageExpenses(session)) {
       return { error: NextResponse.json({ error: "Sin permiso" }, { status: 403 }) };
     }
     return { session };

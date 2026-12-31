@@ -2,6 +2,7 @@
  * Pure accounting engine for Generar Contabilidad. No I/O, no AI.
  * Inputs are monetary units; arithmetic runs in integer cents.
  */
+import { EXPENSE_CATEGORIES as CATEGORY_OPTIONS } from "@/modules/datos/expense-categories";
 import { staffCategoryLabel } from "@/modules/datos/payroll-plan";
 import { rangeDays, type AccountingConfig, type CostBasis } from "./config";
 import { formatDay, formatMoney, formatPercent } from "./format";
@@ -45,6 +46,8 @@ export type ExpenseInput = {
   amount: Money;
   status: string;
   deleted: boolean;
+  /** "orden_compra" when imported from a purchase order. */
+  sourceKind?: string | null;
 };
 
 export type PayrollInput = {
@@ -176,18 +179,9 @@ const lower = (v: unknown) => String(v ?? "").trim().toLowerCase();
 const upper = (v: unknown) => String(v ?? "").trim().toUpperCase();
 const text = (v: unknown) => (v == null ? "" : String(v).trim());
 
-const EXPENSE_CATEGORIES: Record<string, string> = {
-  general: "General",
-  alquiler: "Alquiler",
-  servicios: "Servicios",
-  nomina: "Nómina",
-  proveedores: "Proveedores",
-  transporte: "Transporte",
-  marketing: "Marketing",
-  impuestos: "Impuestos",
-  mantenimiento: "Mantenimiento",
-  otros: "Otros",
-};
+const EXPENSE_CATEGORIES: Record<string, string> = Object.fromEntries(
+  CATEGORY_OPTIONS.map((c) => [c.value, c.label]),
+);
 
 function expenseCategoryLabel(key: string): string {
   return (
@@ -470,6 +464,7 @@ export function computeAccounting(input: AccountingInput, config: AccountingConf
   let expensesTotal = 0;
   let expenses: AccountingResult["expenses"] = null;
   const byCategory = new Grouper();
+  let fromPurchases = 0;
   if (inc.expenses) {
     const rows: NonNullable<AccountingResult["expenses"]>["rows"] = [];
     let pending = 0, pendingCount = 0;
@@ -486,6 +481,7 @@ export function computeAccounting(input: AccountingInput, config: AccountingConf
       const key = lower(e.category) || "general";
       const label = expenseCategoryLabel(key);
       expensesTotal += cents;
+      if (e.sourceKind === "orden_compra") fromPurchases += cents;
       byCategory.add(key, label, cents);
       rows.push({ day: e.day, concept: e.concept, category: label, amount: money(cents) });
     }
@@ -580,6 +576,10 @@ export function computeAccounting(input: AccountingInput, config: AccountingConf
   const supplierOverlap = byCategory.get("proveedores");
   if (supplierOverlap && cost) {
     warnings.push(`Hay ${formatMoney(money(supplierOverlap))} en gastos de la categoría Proveedores además del costo. Revisa que no dupliquen compras de mercancía.`);
+  }
+
+  if (fromPurchases && costBasis === "purchases" && cost) {
+    warnings.push(`Hay ${formatMoney(money(fromPurchases))} en gastos extraídos de órdenes de compra que también están en el costo por compras. Usa el costo de lo vendido según los recibos para no contarlos dos veces.`);
   }
 
   const operating = expensesTotal + payrollTotal + staffTotal;

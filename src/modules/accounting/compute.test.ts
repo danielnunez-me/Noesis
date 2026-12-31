@@ -138,3 +138,15 @@ test("pdf renders unsupported characters", async () => {
   const pdf = await renderAccountingPdf(report);
   assert.equal(Buffer.from(pdf.slice(0, 5)).toString(), "%PDF-");
 });
+
+test("warns when expenses extracted from purchases overlap the purchases cost basis", () => {
+  const withImport: AccountingInput = {
+    ...input,
+    expenses: [{ day: "2026-01-05", category: "limpieza", concept: "Cloro", amount: 50, status: "pagado", deleted: false, sourceKind: "orden_compra" }],
+  };
+  const warned = (costBasis: AccountingConfig["costBasis"]) =>
+    computeAccounting(withImport, config({ costBasis })).warnings.some((w) => w.includes("extraídos de órdenes de compra"));
+  assert.equal(warned("purchases"), true);
+  assert.equal(warned("cogs"), false);
+  assert.equal(computeAccounting(withImport, config()).expenses?.byCategory[0].label, "Limpieza");
+});

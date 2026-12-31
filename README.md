@@ -114,6 +114,7 @@ Gemini and Loyverse credentials are **only** configured via Coolify environment 
 - `/settings/integraciones` groups sync into three cards (API Oficial, Turnos y recibos, Back Office) served by `GET/POST /api/integrations/loyverse/sync-center`. Runs execute in the background; progress and created/updated/skipped counts live in `sync_runs.stats`.
 - Shifts and receipts are written only by `src/modules/sync/loyverse-history.ts`, which never deletes. Incremental resume requires recorded coverage (`sync_cursors.cursor = covered_from:<iso>`); without it the next sync downloads everything since 2026-01-01. Shifts are re-read over the whole covered range because Loyverse lists them only once closed. Truncated downloads fail and do not advance the cursor.
 - Back Office sync compares every listed document, re-reads open documents and recent purchase orders, and reads timecards from 2026-01-01 (35-day lookback afterwards).
+- **Extraer gastos** (Datos > Egresos > Movimientos) previews possible expenses from shift cash payouts and purchase order "Varios" lines and additional costs, classified by keyword rules in `src/modules/datos/expense-extraction.ts`. `GET/POST /api/settings/datos/gastos/extraer` reads Postgres only and requires `data.manage` or `settings.manage`. Apply `drizzle/0017_gastos_origen.sql` before deploying; its unique index on `(tenant_id, source_kind, source_id)` prevents duplicate imports.
 - Tests: `npm test`. Set `SYNC_TEST_DATABASE_URL` to a migrated scratch database to include the sync integration tests.
 
 ## UI (Spanish)

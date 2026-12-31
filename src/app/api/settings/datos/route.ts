@@ -1,3 +1,4 @@
+import { canManageExpenses } from "@/modules/datos/expense-categories";
 import { NextRequest, NextResponse } from "next/server";
 import { and, asc, desc, eq, gte, inArray, lte, sql } from "drizzle-orm";
 import {
@@ -569,6 +570,7 @@ export async function GET(req: NextRequest) {
       editable: false,
       writableResource: "gastos",
       viewOnly: false,
+      canExtract: canManageExpenses(session),
       rows,
     });
   }

@@ -1,5 +1,6 @@
 "use client";
 
+import { EXPENSE_CATEGORIES } from "@/modules/datos/expense-categories";
 import type { ReactNode } from "react";
 import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -1954,16 +1955,7 @@ export function DatosFilterDrawer(props: {
                 onChange={(v) => set("expenseCategory", v)}
                 options={[
                   { value: "", label: "Cualquiera" },
-                  { value: "general", label: "General" },
-                  { value: "alquiler", label: "Alquiler" },
-                  { value: "servicios", label: "Servicios" },
-                  { value: "nomina", label: "Nómina" },
-                  { value: "proveedores", label: "Proveedores" },
-                  { value: "transporte", label: "Transporte" },
-                  { value: "marketing", label: "Marketing" },
-                  { value: "impuestos", label: "Impuestos" },
-                  { value: "mantenimiento", label: "Mantenimiento" },
-                  { value: "otros", label: "Otros" },
+                  ...EXPENSE_CATEGORIES,
                 ]}
               />
               <SelectField

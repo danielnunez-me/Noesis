@@ -1,9 +1,11 @@
+import { sql } from "drizzle-orm";
 import {
   index,
   numeric,
   pgTable,
   text,
   timestamp,
+  uniqueIndex,
 } from "drizzle-orm/pg-core";
 import { tenants } from "./tenancy";
 import { user } from "./auth";
@@ -35,6 +37,10 @@ export const expenses = pgTable(
     notes: text("notes"),
     /** Template that produced this row, if materialized from a recurrence. */
     recurringId: text("recurring_id"),
+    /** "turno" | "orden_compra" when imported with Extraer gastos. */
+    sourceKind: text("source_kind"),
+    /** Source document and line; see expense-extraction.ts. */
+    sourceId: text("source_id"),
     deletedAt: timestamp("deleted_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
@@ -48,5 +54,9 @@ export const expenses = pgTable(
     index("expenses_tenant_category_idx").on(t.tenantId, t.category),
     index("expenses_tenant_deleted_idx").on(t.tenantId, t.deletedAt),
     index("expenses_tenant_recurring_idx").on(t.tenantId, t.recurringId),
+    // Includes soft-deleted rows so a deleted import is not offered again.
+    uniqueIndex("expenses_tenant_source_uidx")
+      .on(t.tenantId, t.sourceKind, t.sourceId)
+      .where(sql`${t.sourceId} is not null`),
   ],
 );

@@ -283,6 +283,7 @@ async function loadInputs(tenantId: string, config: AccountingConfig, timeZone: 
       amount: e.amount,
       status: e.status,
       deleted: e.deletedAt != null,
+      sourceKind: e.sourceKind,
     })),
     payroll: payRows.map((r) => {
       const staff = r.sourceKind === "gastos_personal" && r.sourceId ? staffById.get(r.sourceId) : undefined;

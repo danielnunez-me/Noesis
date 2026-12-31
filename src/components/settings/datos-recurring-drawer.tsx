@@ -4,19 +4,7 @@ import { useEffect, useState, type FormEvent } from "react";
 import { X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { ymdCaracas } from "@/components/settings/datos-filter-drawer";
-
-const CATEGORIES = [
-  { value: "general", label: "General" },
-  { value: "alquiler", label: "Alquiler" },
-  { value: "servicios", label: "Servicios" },
-  { value: "nomina", label: "Nómina" },
-  { value: "proveedores", label: "Proveedores" },
-  { value: "transporte", label: "Transporte" },
-  { value: "marketing", label: "Marketing" },
-  { value: "impuestos", label: "Impuestos" },
-  { value: "mantenimiento", label: "Mantenimiento" },
-  { value: "otros", label: "Otros" },
-];
+import { EXPENSE_CATEGORIES as CATEGORIES } from "@/modules/datos/expense-categories";
 
 const PAYMENT_METHODS = [
   { value: "efectivo", label: "Efectivo" },
