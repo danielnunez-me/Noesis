@@ -12,7 +12,10 @@
     "db:migrate": "drizzle-kit migrate",
     "db:push": "drizzle-kit push",
     "db:studio": "drizzle-kit studio",
-    "bootstrap:owner": "tsx scripts/bootstrap-owner.ts"
+    "bootstrap:owner": "tsx scripts/bootstrap-owner.ts",
+    "sync:history": "tsx scripts/loyverse-history.ts",
+    "sync:backoffice": "tsx scripts/loyverse-backoffice.ts",
+    "test": "tsx --test src/modules/accounting/compute.test.ts src/modules/sync/sync.test.ts src/modules/sync/sync-access.test.ts src/modules/sync/sync.integration.test.ts src/modules/datos/expense-extraction.test.ts src/modules/datos/expense-extraction.integration.test.ts"
   },
   "dependencies": {
     "@ai-sdk/google": "^4.0.132",
@@ -28,6 +31,7 @@
     "ioredis": "^6.1.1",
     "lucide-react": "^1.87.0",
     "next": "15.5.29",
+    "pdf-lib": "^1.17.1",
     "postgres": "^4.2.0",
     "react": "19.1.0",
     "react-dom": "19.1.0",

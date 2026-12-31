@@ -1,0 +1,2 @@
+ALTER TABLE "mirrored_bo_stock_adjustments" ADD COLUMN IF NOT EXISTS "total_amount" numeric(18, 4);--> statement-breakpoint
+ALTER TABLE "mirrored_bo_inventory_counts" ADD COLUMN IF NOT EXISTS "total_amount" numeric(18, 4);

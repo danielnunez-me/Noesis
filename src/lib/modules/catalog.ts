@@ -25,9 +25,9 @@ export const ERP_MODULES: ErpModule[] = [
   {
     slug: "contabilidad",
     name: "Contabilidad",
-    short: "Libros y cierres",
+    short: "Resultados y reportes",
     description:
-      "Resúmenes contables, conciliaciones y vistas de cierre. El agente te guía con lenguaje natural.",
+      "Calcula los resultados de tu negocio y genera reportes a partir de tus ventas, compras, gastos y nómina.",
     agent: "contabilidad",
   },
   {
@@ -102,16 +102,7 @@ export const ERP_MODULES: ErpModule[] = [
     description:
       "Gestiona quién puede entrar a NOESIS. Solo Owner/Admin crean usuarios (sin registro público).",
     agent: "usuarios",
-    href: "/usuarios",
-  },
-  {
-    slug: "datos-manuales",
-    name: "Datos manuales",
-    short: "Fuera de POS",
-    description:
-      "Notas y hechos del negocio que no vienen de Loyverse. El chat puede consultarlos.",
-    agent: "datos-manuales",
-    href: "/datos-manuales",
+    href: "/settings/usuarios",
   },
   {
     slug: "chat",

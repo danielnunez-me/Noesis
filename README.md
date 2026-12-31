@@ -68,7 +68,7 @@ Open http://localhost:3000 → redirects to `/login` until you authenticate, the
 ## Auth (invite-only)
 
 - Better Auth email/password with **`disableSignUp: true`** (no public `/register`).
-- Middleware requires a session cookie for app pages (`/inicio`, `/chat`, `/usuarios`, …).
+- Middleware requires a session cookie for app pages (`/inicio`, `/chat`, `/settings`, …).
 - Prefer `BETTER_AUTH_URL=http://localhost:3000` (not only `127.0.0.1`) so browser Origin matches; extra hosts via `BETTER_AUTH_TRUSTED_ORIGINS` / request Origin in dev.
 - **First Owner:** `npm run bootstrap:owner` (or `POST /api/admin/bootstrap` with `X-Bootstrap-Token` = `BOOTSTRAP_TOKEN` when the user table is empty).
 - Later users: **Usuarios** UI / `POST /api/admin/users` — requires permission `members.manage` (Owner/Admin).
@@ -110,6 +110,12 @@ Gemini and Loyverse credentials are **only** configured via Coolify environment 
 - Per-resource **incremental watermarks** in `sync_cursors` (`updated_at_min` / `created_at_min` where the official docs allow).
 - Chat tools (`query_sales`, `query_inventory`, `query_products`, `query_customers`, `query_employees`, `query_suppliers`, `query_manual_entries`, `sync_status`) read **Postgres only**.
 - Loyverse HTTP only during sync / webhook / manual `POST /api/integrations/loyverse/sync`.
+- Every HTTP sync endpoint, including the legacy `/api/integrations/loyverse/sync` and `/api/integrations/loyverse/backoffice/sync`, requires a signed-in session with `pos.sync` (or owner/admin) and uses the session tenant. For unattended runs use `npm run sync:history`, `npm run sync:backoffice` or the worker.
+- `/settings/integraciones` groups sync into three cards (API Oficial, Turnos y recibos, Back Office) served by `GET/POST /api/integrations/loyverse/sync-center`. Runs execute in the background; progress and created/updated/skipped counts live in `sync_runs.stats`.
+- Shifts and receipts are written only by `src/modules/sync/loyverse-history.ts`, which never deletes. Incremental resume requires recorded coverage (`sync_cursors.cursor = covered_from:<iso>`); without it the next sync downloads everything since 2026-01-01. Shifts are re-read over the whole covered range because Loyverse lists them only once closed. Truncated downloads fail and do not advance the cursor.
+- Back Office sync compares every listed document, re-reads open documents and recent purchase orders, and reads timecards from 2026-01-01 (35-day lookback afterwards).
+- **Extraer gastos** (Datos > Egresos > Movimientos) previews possible expenses from shift cash payouts and purchase order "Varios" lines and additional costs, classified by keyword rules in `src/modules/datos/expense-extraction.ts`. `GET/POST /api/settings/datos/gastos/extraer` reads Postgres only and requires `data.manage` or `settings.manage`. Apply `drizzle/0017_gastos_origen.sql` before deploying; its unique index on `(tenant_id, source_kind, source_id)` prevents duplicate imports. Suggestions the user leaves unchecked on screen are remembered per tenant in `expense_extraction_skips` (apply `drizzle/0018_gastos_omitidos.sql`); similar notes start unchecked until one of them is imported (`src/modules/datos/expense-skips.ts`).
+- Tests: `npm test`. Set `SYNC_TEST_DATABASE_URL` to a migrated scratch database to include the sync integration tests.
 
 ## UI (Spanish)
 

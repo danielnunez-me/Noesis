@@ -37,8 +37,10 @@ export const MODULE_PROMPTS: Record<string, string[]> = {
     "¿Qué proveedores tienen contacto/email?",
   ],
   contabilidad: [
-    "Resume impuestos y tipos de pago",
-    "¿Cuál es el total de ventas del mes?",
+    "¿Cómo uso Generar Contabilidad?",
+    "¿Qué diferencia hay entre utilidad bruta y neta?",
+    "¿Conviene calcular el costo con compras o con lo vendido?",
+    "¿Cuánto vendimos hoy?",
   ],
   gastos: [
     "¿Hay datos manuales de gastos registrados?",

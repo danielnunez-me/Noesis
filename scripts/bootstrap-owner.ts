@@ -46,7 +46,7 @@ async function main() {
 
   if (!result.created) {
     console.log(
-      "Ya existen usuarios. Bootstrap omitido. Usa /usuarios (permiso members.manage) para invitar.",
+      "Ya existen usuarios. Bootstrap omitido. Usa /settings/usuarios (permiso members.manage) para invitar.",
     );
     process.exit(0);
   }
