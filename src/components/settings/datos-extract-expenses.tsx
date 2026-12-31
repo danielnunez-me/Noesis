@@ -16,6 +16,7 @@ import {
   type ExpenseCandidate,
   type ExpenseSourceKind,
 } from "@/modules/datos/expense-extraction";
+import { noteSignature } from "@/modules/datos/expense-skips";
 import type { ExtractionPreview, ImportResult } from "@/modules/datos/expense-extraction-store";
 
 const ENDPOINT = "/api/settings/datos/gastos/extraer";
@@ -87,7 +88,16 @@ const Row = memo(function Row({
       </div>
       <div className="min-w-0 text-sm lg:pt-1.5">
         <p className="break-words">{row.original || <span className="italic text-[var(--muted-foreground)]">Sin nota</span>}</p>
-        <p className={cn("mt-0.5 text-xs", row.suggested ? "text-emerald-700 dark:text-emerald-400" : "text-[var(--muted-foreground)]")}>
+        <p
+          className={cn(
+            "mt-0.5 break-words text-xs",
+            row.suggested
+              ? "text-emerald-700 dark:text-emerald-400"
+              : row.learned
+                ? "text-amber-700 dark:text-amber-400"
+                : "text-[var(--muted-foreground)]",
+          )}
+        >
           {row.suggested ? "Sugerido · " : "Omitido · "}
           {row.reason}
         </p>
@@ -129,6 +139,20 @@ export function importMessage(r: ImportResult): string {
   ];
   if (r.skipped) parts.push(`${plural(r.skipped, "ya estaba importado", "ya estaban importados")}.`);
   if (r.missing) parts.push(`${plural(r.missing, "registro ya no está disponible", "registros ya no están disponibles")} en el origen.`);
+  if (r.learned) {
+    parts.push(
+      r.learned === 1
+        ? "Se recordó 1 tipo de gasto omitido: los parecidos empezarán desmarcados."
+        : `Se recordaron ${r.learned} tipos de gastos omitidos: los parecidos empezarán desmarcados.`,
+    );
+  }
+  if (r.forgotten) {
+    parts.push(
+      r.forgotten === 1
+        ? "1 tipo de gasto que omitías volverá a sugerirse."
+        : `${r.forgotten} tipos de gastos que omitías volverán a sugerirse.`,
+    );
+  }
   return parts.join(" ");
 }
 
@@ -230,6 +254,16 @@ export function DatosExtractExpenses({
   const missingConcept = selected.some((c) => !edits[c.key].concept.trim());
   const tooMany = selected.length > MAX_IMPORT_ITEMS;
   const suggested = all.filter((c) => c.suggested).length;
+  const learned = all.filter((c) => c.learned).length;
+  const shown = visible.slice(0, limit);
+  // Learn only from suggestions on screen that the user left unchecked.
+  const accepted = new Set(selected.map((c) => noteSignature(c.original)));
+  const leftOut = shown.filter((c) => {
+    if (!c.suggested || c.possibleDuplicate || edits[c.key]?.checked) return false;
+    const signature = noteSignature(c.original);
+    return signature !== "" && !accepted.has(signature);
+  });
+  const skipOnly = !selected.length && leftOut.length > 0;
   const preset = options.find((o) => o.from === range.from && o.to === range.to)?.id ?? "";
 
   function setAll(checked: boolean) {
@@ -252,6 +286,7 @@ export function DatosExtractExpenses({
           from: data.from,
           to: data.to,
           items: selected.map((c) => ({ key: c.key, concept: edits[c.key].concept.trim(), category: edits[c.key].category })),
+          skipped: leftOut.slice(0, MAX_IMPORT_ITEMS).map((c) => c.key),
         }),
       });
       const body = (await res.json().catch(() => ({}))) as ImportResult & { error?: string };
@@ -389,6 +424,7 @@ export function DatosExtractExpenses({
             <div className="flex flex-wrap items-center justify-between gap-2">
               <p className="text-sm" data-testid="extract-summary">
                 {plural(all.length, "registro encontrado", "registros encontrados")} · {plural(suggested, "sugerido", "sugeridos")}
+                {learned ? ` · ${plural(learned, "omitido", "omitidos")} por tus decisiones anteriores` : ""}
                 {visible.length !== all.length ? ` · ${visible.length} con estos filtros` : ""}
                 {data.imported ? (
                   <span className="text-[var(--muted-foreground)]">
@@ -409,6 +445,11 @@ export function DatosExtractExpenses({
                 </div>
               ) : null}
             </div>
+          ) : null}
+          {learned ? (
+            <p className="text-xs text-[var(--muted-foreground)]">
+              Si agregas un gasto omitido por tus decisiones anteriores, los parecidos volverán a sugerirse.
+            </p>
           ) : null}
         </div>
 
@@ -454,7 +495,7 @@ export function DatosExtractExpenses({
               <span className="text-right">Monto</span>
             </div>
             <ul className="divide-y divide-[var(--border)]">
-              {visible.slice(0, limit).map((c) => (
+              {shown.map((c) => (
                 <Row key={c.key} row={c} edit={edits[c.key]} disabled={saving} onChange={onChange} />
               ))}
             </ul>
@@ -480,6 +521,13 @@ export function DatosExtractExpenses({
             {missingConcept ? "Cada gasto seleccionado necesita un concepto." : `Agrega como máximo ${MAX_IMPORT_ITEMS} gastos a la vez.`}
           </p>
         ) : null}
+        {leftOut.length ? (
+          <p className="text-xs text-[var(--muted-foreground)]" data-testid="extract-learn">
+            {leftOut.length === 1
+              ? "Al confirmar se recordará la sugerencia que dejaste sin marcar y las parecidas empezarán desmarcadas."
+              : `Al confirmar se recordarán las ${leftOut.length} sugerencias que dejaste sin marcar y las parecidas empezarán desmarcadas.`}
+          </p>
+        ) : null}
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
           <p className="text-sm" aria-live="polite" data-testid="extract-selected">
             <span className="font-medium">{plural(selected.length, "seleccionado", "seleccionados")}</span>
@@ -494,10 +542,10 @@ export function DatosExtractExpenses({
             <Button
               type="button"
               className="flex-1 sm:flex-none"
-              disabled={saving || !selected.length || missingConcept || tooMany}
+              disabled={saving || (!selected.length && !skipOnly) || missingConcept || tooMany}
               onClick={() => void confirm()}
             >
-              {saving ? "Agregando…" : "Agregar seleccionados"}
+              {skipOnly ? (saving ? "Guardando…" : "Recordar omitidos") : saving ? "Agregando…" : "Agregar seleccionados"}
             </Button>
           </div>
         </div>

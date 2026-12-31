@@ -37,6 +37,10 @@ export type ExpenseCandidate = {
   paymentMethod: string;
   suggested: boolean;
   reason: string;
+  /** Unchecked because a similar expense is already recorded. */
+  possibleDuplicate?: boolean;
+  /** Unchecked because the user skipped a similar note before. */
+  learned?: boolean;
 };
 
 export type Classification = { suggested: boolean; category: string; reason: string };
@@ -454,7 +458,7 @@ export function flagPossibleDuplicates(rows: ExpenseCandidate[], known: KnownExp
       ?.find((k) => Math.abs(dayNum(k.day) - dayNum(r.day)) <= (k.recurring ? 10 : 3));
     if (!match) return r;
     const what = match.recurring ? "gasto recurrente" : "gasto";
-    return { ...r, suggested: false, reason: `Posible duplicado del ${what} «${match.concept}»` };
+    return { ...r, suggested: false, possibleDuplicate: true, reason: `Posible duplicado del ${what} «${match.concept}»` };
   });
 }
 

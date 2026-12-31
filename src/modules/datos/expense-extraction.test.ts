@@ -18,6 +18,7 @@ import {
   type PurchaseSource,
 } from "./expense-extraction";
 import { expenseExtractionHandlers, importExtraction } from "./expense-extraction-store";
+import { applyLearnedSkips, noteTokens, planLearning, similarTokens } from "./expense-skips";
 
 const dayOf = dayInZone("America/Caracas");
 
@@ -117,7 +118,7 @@ test("handlers require the expense permission and use the session tenant", async
     const calls: string[] = [];
     const store = {
       preview: async (t: string) => (calls.push(t), { from: "", to: "", candidates: [], imported: 0, importedDeleted: 0 }),
-      save: async (t: string, u: string | null) => (calls.push(`${t}/${u}`), { created: 0, skipped: 0, missing: 0, from: null, to: null }),
+      save: async (t: string, u: string | null) => (calls.push(`${t}/${u}`), { created: 0, skipped: 0, missing: 0, from: null, to: null, learned: 0, forgotten: 0 }),
     };
     const as = (role: "cashier" | "custom" | "manager" | "accountant" | null) =>
       expenseExtractionHandlers(async () => (role ? { userId: "u1", tenantId: "t1", permissions: permissionsForRole(role) } : null), store);
@@ -140,4 +141,58 @@ test("import rejects invalid input before touching the database", async () => {
   for (const items of [[], [{ key: "k", concept: " ", category: "insumos" }], [{ key: "k", concept: "a", category: "nope" }]]) {
     await assert.rejects(importExtraction("t1", null, { ...base, items }), { status: 400 });
   }
+  for (const skipped of [[], "k", [1], [""]]) {
+    await assert.rejects(importExtraction("t1", null, { ...base, items: [], skipped }), { status: 400 });
+  }
+});
+
+const similar = (a: string, b: string) => similarTokens(noteTokens(a), noteTokens(b));
+const row = (original: string, id = original) =>
+  shiftCandidates(
+    { externalId: id, openedAt: new Date("2026-03-10T15:00:00Z"), closedAt: null, employeeId: null,
+      cashMovements: [{ type: "PAY_OUT", money_amount: 100, comment: original, created_at: "2026-03-10T16:00:00Z" }] },
+    (d) => d.toISOString().slice(0, 10),
+    () => undefined,
+  )[0];
+
+test("similar notes ignore quantities, prices, dates, plurals and small typos", () => {
+  for (const [a, b] of [
+    ["1 fardo de servilletas", "Servilleta"],
+    ["2 paquete de funda grande a 66", "fundas pequeñas $80"],
+    ["Pago 3 botellones de agua", "botellón"],
+    ["propina por tarjeta", "Tarjeta propina 04,07,2026"],
+    ["propina surtidora", "propina sultidora"],
+    ["servilletas", "serviletas"],
+    ["galón lava platos", "lavaplatos"],
+  ]) assert.ok(similar(a, b), `${a} ~ ${b}`);
+  for (const [a, b] of [
+    ["propina", "propina por tarjeta"],
+    ["propina presidente", "propina wendy"],
+    ["fundas", "fundas de papel"],
+    ["cloro", "cloro y mistolin"],
+    ["papel toalla", "papel"],
+    ["", ""],
+    ["pago 200", "compra 300"],
+  ]) assert.ok(!similar(a, b), `${a} !~ ${b}`);
+});
+
+test("learned skips uncheck similar suggestions and importing undoes them", () => {
+  const known = [{ id: "1", note: "propina por tarjeta" }];
+  const [same, close, other, rule] = applyLearnedSkips(
+    [row("propina por tarjeta"), row("tarjetas propinas"), row("botellon de agua"), row("nomina")],
+    known,
+  );
+  assert.deepEqual([same.suggested, same.learned, same.category], [false, true, "propinas"]);
+  assert.match(same.reason, /Omitiste/);
+  assert.match(close.reason, /«propina por tarjeta»/);
+  assert.ok(other.suggested);
+  assert.ok(!rule.learned);
+
+  assert.deepEqual(planLearning(known, ["tarjeta propina"], []), { forget: ["1"], learn: [] });
+  assert.deepEqual(planLearning(known, [], [row("propinas tarjeta")]), { forget: [], learn: [] });
+
+  const dup = flagPossibleDuplicates([row("cloro")], [{ day: "2026-03-10", amount: 100, concept: "x", recurring: false }]);
+  assert.ok(dup[0].possibleDuplicate);
+  const plan = planLearning([], ["2 botellones"], [row("botellon de agua"), row("servilletas"), row("1 servilleta"), row("nomina"), ...dup]);
+  assert.deepEqual(plan.learn.map((l) => l.candidate.original), ["servilletas"]);
 });

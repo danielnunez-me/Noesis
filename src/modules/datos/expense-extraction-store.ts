@@ -4,10 +4,11 @@
  */
 import { randomUUID } from "node:crypto";
 import { NextResponse, type NextRequest } from "next/server";
-import { and, eq, gte, isNotNull, isNull, lt, sql } from "drizzle-orm";
+import { and, desc, eq, gte, inArray, isNotNull, isNull, lt, sql } from "drizzle-orm";
 import { getAppSession, type AppSession } from "@/lib/auth/session";
 import { getDb } from "@/lib/db/client";
 import {
+  expenseExtractionSkips as skips,
   expenses,
   mirroredBoPurchaseOrders as pos,
   mirroredEmployees,
@@ -28,6 +29,7 @@ import {
   type ExpenseCandidate,
   type KnownExpense,
 } from "./expense-extraction";
+import { applyLearnedSkips, planLearning, type LearnedSkip } from "./expense-skips";
 import { occurrencesInRange, ymdFromUnknown } from "./recurring-occurrences";
 
 export type ExtractionPreview = {
@@ -40,7 +42,17 @@ export type ExtractionPreview = {
   importedDeleted: number;
 };
 
-export type ImportResult = { created: number; skipped: number; missing: number; from: string | null; to: string | null };
+export type ImportResult = {
+  created: number;
+  skipped: number;
+  missing: number;
+  from: string | null;
+  to: string | null;
+  /** New kinds of skipped notes remembered. */
+  learned: number;
+  /** Remembered skips undone by importing a similar note. */
+  forgotten: number;
+};
 
 class InputError extends Error {
   constructor(message: string, readonly status = 400) {
@@ -158,14 +170,31 @@ function checkRange(from: unknown, to: unknown): { from: string; to: string } {
   return { from: from as string, to: to as string };
 }
 
+type Db = Pick<ReturnType<typeof getDb>, "select">;
+
+function loadSkips(db: Db, tenantId: string): Promise<LearnedSkip[]> {
+  return db
+    .select({ id: skips.id, note: skips.note })
+    .from(skips)
+    .where(eq(skips.tenantId, tenantId))
+    .orderBy(desc(skips.createdAt), skips.id);
+}
+
 export async function previewExtraction(tenantId: string, fromRaw: unknown, toRaw: unknown): Promise<ExtractionPreview> {
   const { from, to } = checkRange(fromRaw, toRaw);
-  const [{ all, imported }, known] = await Promise.all([loadCandidates(tenantId, from, to), loadKnown(tenantId, from, to)]);
+  const [{ all, imported }, known, learned] = await Promise.all([
+    loadCandidates(tenantId, from, to),
+    loadKnown(tenantId, from, to),
+    loadSkips(getDb(), tenantId),
+  ]);
   const done = all.filter((c) => imported.has(c.key));
   return {
     from,
     to,
-    candidates: flagPossibleDuplicates(all.filter((c) => !imported.has(c.key)), known),
+    candidates: flagPossibleDuplicates(
+      applyLearnedSkips(all.filter((c) => !imported.has(c.key)), learned),
+      known,
+    ),
     imported: done.length,
     importedDeleted: done.filter((c) => imported.get(c.key)).length,
   };
@@ -184,12 +213,19 @@ function describe(c: ExpenseCandidate) {
   };
 }
 
-/** Inserts the chosen sources. Only concept and category come from the client. */
+/**
+ * Inserts the chosen sources and learns from the suggestions left out.
+ * Only keys, concept and category come from the client.
+ */
 export async function importExtraction(tenantId: string, userId: string | null, body: Record<string, unknown>): Promise<ImportResult> {
   const { from, to } = checkRange(body.from, body.to);
   const items = body.items;
-  if (!Array.isArray(items) || !items.length) throw new InputError("Selecciona al menos un gasto.");
+  const left = body.skipped ?? [];
+  if (!Array.isArray(items)) throw new InputError("Selección inválida.");
+  if (!Array.isArray(left) || left.some((k) => typeof k !== "string" || !k)) throw new InputError("Selección inválida.");
+  if (!items.length && !left.length) throw new InputError("Selecciona al menos un gasto.");
   if (items.length > MAX_IMPORT_ITEMS) throw new InputError(`Agrega como máximo ${MAX_IMPORT_ITEMS} gastos a la vez.`);
+  if (left.length > MAX_IMPORT_ITEMS) throw new InputError(`Omite como máximo ${MAX_IMPORT_ITEMS} gastos a la vez.`);
 
   const chosen = new Map<string, { concept: string; category: string }>();
   for (const raw of items as (Record<string, unknown> | null)[]) {
@@ -202,8 +238,17 @@ export async function importExtraction(tenantId: string, userId: string | null, 
     chosen.set(key, { concept, category: raw.category });
   }
 
-  const { all, imported } = await loadCandidates(tenantId, from, to);
+  const [{ all, imported }, known] = await Promise.all([
+    loadCandidates(tenantId, from, to),
+    left.length ? loadKnown(tenantId, from, to) : [],
+  ]);
   const byKey = new Map(all.map((c) => [c.key, c]));
+  const leftOut = flagPossibleDuplicates(
+    [...new Set(left as string[])]
+      .filter((k) => !chosen.has(k) && !imported.has(k))
+      .flatMap((k) => byKey.get(k) ?? []),
+    known,
+  );
   const now = new Date();
   const rows: (typeof expenses.$inferInsert)[] = [];
   let skipped = 0;
@@ -232,14 +277,55 @@ export async function importExtraction(tenantId: string, userId: string | null, 
     }
   }
 
-  const inserted = rows.length
-    ? await getDb()
-        .insert(expenses)
-        .values(rows)
-        // The unique index settles concurrent imports of the same source.
-        .onConflictDoNothing()
-        .returning({ day: expenses.expenseDate })
-    : [];
+  const { inserted, learned, forgotten } = await getDb().transaction(async (tx) => {
+    // One import per tenant at a time, so learning sees a consistent state.
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtext(${`expense-extraction:${tenantId}`}))`);
+    const inserted = rows.length
+      ? await tx
+          .insert(expenses)
+          .values(rows)
+          // The unique index settles concurrent imports of the same source.
+          .onConflictDoNothing()
+          .returning({ day: expenses.expenseDate, kind: expenses.sourceKind, sourceId: expenses.sourceId })
+      : [];
+    const accepted = inserted.map((r) => byKey.get(`${r.kind}:${r.sourceId}`)!.original);
+    if (!accepted.length && !leftOut.length) return { inserted, learned: 0, forgotten: 0 };
+
+    let pending = leftOut;
+    if (pending.length) {
+      // Another import may have taken some of these while this one waited.
+      const taken = await tx
+        .select({ kind: expenses.sourceKind, id: expenses.sourceId })
+        .from(expenses)
+        .where(and(eq(expenses.tenantId, tenantId), inArray(expenses.sourceId, pending.map((c) => c.sourceId))));
+      const keys = new Set(taken.map((t) => `${t.kind}:${t.id}`));
+      pending = pending.filter((c) => !keys.has(c.key));
+    }
+
+    const plan = planLearning(await loadSkips(tx, tenantId), accepted, pending);
+    if (plan.forget.length) {
+      await tx.delete(skips).where(and(eq(skips.tenantId, tenantId), inArray(skips.id, plan.forget)));
+    }
+    const added = plan.learn.length
+      ? await tx
+          .insert(skips)
+          .values(
+            plan.learn.map(({ signature, candidate: c }) => ({
+              id: randomUUID(),
+              tenantId,
+              createdByUserId: userId,
+              signature,
+              note: c.original,
+              sourceKind: c.sourceKind,
+              sourceId: c.sourceId,
+              createdAt: now,
+            })),
+          )
+          .onConflictDoNothing()
+          .returning({ id: skips.id })
+      : [];
+    return { inserted, learned: added.length, forgotten: plan.forget.length };
+  });
   const days = inserted.map((r) => ymdFromUnknown(r.day)!).sort();
   return {
     created: inserted.length,
@@ -247,6 +333,8 @@ export async function importExtraction(tenantId: string, userId: string | null, 
     missing,
     from: days[0] ?? null,
     to: days[days.length - 1] ?? null,
+    learned,
+    forgotten,
   };
 }
 

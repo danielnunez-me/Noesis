@@ -80,3 +80,43 @@ test("import takes date and amount from the source and never duplicates", { skip
   const foreign = await store.importExtraction(b, null, { ...range, items: [{ key: "orden_compra:p1/costo/5", concept: "x", category: "otros" }] });
   assert.deepEqual([foreign.created, foreign.missing], [0, 1]);
 });
+
+test("skipped suggestions are remembered per tenant until a similar one is imported", { skip }, async () => {
+  const { db, schema, store } = await mods();
+  const april = { from: "2026-04-01", to: "2026-04-30" };
+  const pay = (day: number, comment: string, amount = 300) => ({
+    type: "PAY_OUT", money_amount: amount, comment, created_at: `2026-04-${String(day).padStart(2, "0")}T16:00:00Z`,
+  });
+  for (const tenantId of [a, b]) {
+    await db.insert(schema.mirroredShifts).values({
+      id: `${tenantId}_s2`, tenantId, connectionId: `${tenantId}_c`, externalId: "s2",
+      openedAt: new Date("2026-04-01T13:00:00Z"), closedAt: new Date("2026-04-20T02:00:00Z"),
+      cashMovements: [pay(2, "botellon de agua"), pay(3, "2 botellones"), pay(4, "cloro", 777), pay(5, "nomina"), pay(6, "servilletas"), pay(7, "escoba")],
+    });
+  }
+  await db.insert(schema.expenses).values({ id: randomUUID(), tenantId: a, expenseDate: new Date("2026-04-04T12:00:00Z"), concept: "Manual", amount: "777" });
+  const view = async (t = a) => new Map((await store.previewExtraction(t, april.from, april.to)).candidates.map((c) => [c.original, c]));
+  const first = await view();
+  const key = (n: string) => first.get(n)!.key;
+  assert.ok(first.get("cloro")!.possibleDuplicate);
+
+  // Nothing selected; duplicates, rule exclusions and unknown keys teach nothing.
+  const r = await store.importExtraction(a, null, { ...april, items: [], skipped: [key("botellon de agua"), key("cloro"), key("nomina"), "turno:nope"] });
+  assert.deepEqual([r.created, r.learned], [0, 1]);
+  const stored = await db.select().from(schema.expenseExtractionSkips).where(eq(schema.expenseExtractionSkips.tenantId, a));
+  assert.deepEqual(stored.map((s) => s.note), ["botellon de agua"]);
+
+  const second = await view();
+  assert.ok(second.get("2 botellones")!.learned && !second.get("2 botellones")!.suggested);
+  assert.ok(second.get("servilletas")!.suggested);
+  assert.ok((await view(b)).get("2 botellones")!.suggested);
+
+  const item = (n: string) => ({ key: key(n), concept: "Otro nombre", category: "otros" });
+  // Another tenant importing the same note leaves this tenant's memory alone.
+  assert.equal((await store.importExtraction(b, null, { ...april, items: [item("2 botellones")] })).forgotten, 0);
+  const undo = await store.importExtraction(a, null, { ...april, items: [item("2 botellones")], skipped: [key("escoba")] });
+  assert.deepEqual([undo.created, undo.forgotten, undo.learned], [1, 1, 1]);
+  const third = await view();
+  assert.ok(third.get("botellon de agua")!.suggested);
+  assert.ok(third.get("escoba")!.learned);
+});

@@ -60,3 +60,35 @@ export const expenses = pgTable(
       .where(sql`${t.sourceId} is not null`),
   ],
 );
+
+/**
+ * Solo Local — suggestions left unchecked in Extraer gastos. Similar notes
+ * start unchecked; importing a similar one deletes the row.
+ */
+export const expenseExtractionSkips = pgTable(
+  "expense_extraction_skips",
+  {
+    id: text("id").primaryKey(),
+    tenantId: text("tenant_id")
+      .notNull()
+      .references(() => tenants.id, { onDelete: "cascade" }),
+    createdByUserId: text("created_by_user_id").references(() => user.id, {
+      onDelete: "set null",
+    }),
+    /** Normalized words of the note; see expense-skips.ts. */
+    signature: text("signature").notNull(),
+    /** Original note of the skipped source. */
+    note: text("note").notNull(),
+    sourceKind: text("source_kind").notNull(),
+    sourceId: text("source_id").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true })
+      .notNull()
+      .defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("expense_extraction_skips_tenant_signature_uidx").on(
+      t.tenantId,
+      t.signature,
+    ),
+  ],
+);
