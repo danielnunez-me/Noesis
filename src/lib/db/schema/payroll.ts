@@ -118,8 +118,12 @@ export const fixedPayroll = pgTable(
     paymentMethod: text("payment_method").notNull().default("transferencia"),
     /** activo | inactivo */
     status: text("status").notNull().default("activo"),
-    /** Schedule anchor; the next payment is derived from it on read. */
+    /** Schedule anchor; kept equal to the first payment date. */
     anchorDate: timestamp("anchor_date", { withTimezone: true }).notNull(),
+    /** First scheduled payment. Occurrences and the next payment start here. */
+    firstPaymentDate: timestamp("first_payment_date", {
+      withTimezone: true,
+    }).notNull(),
     deletedAt: timestamp("deleted_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()

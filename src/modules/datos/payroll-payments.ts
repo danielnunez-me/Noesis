@@ -95,7 +95,11 @@ export async function generatePayrollPayments(
   };
 
   for (const row of fixed) {
-    for (const day of dueDays(row.frequency, row.anchorDate, today)) {
+    for (const day of dueDays(
+      row.frequency,
+      row.firstPaymentDate ?? row.anchorDate,
+      today,
+    )) {
       add({
         sourceKind: "nomina_fija",
         sourceId: row.id,

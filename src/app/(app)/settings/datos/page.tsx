@@ -365,7 +365,7 @@ const HIDDEN_KEYS = new Set([
   "esProyectado",
   "recurrenteId",
   "occurrenceDate",
-  // Nómina Fija schedule anchor; proximoPago is the visible date.
+  // Nómina Fija schedule anchor; primerPago is the visible first payment.
   "fechaBase",
 ]);
 

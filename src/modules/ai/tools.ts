@@ -1114,7 +1114,7 @@ export function createTenantTools(tenantId: string | null) {
 
     query_fixed_payroll: tool({
       description:
-        "Consulta la nómina fija (recurrente) Solo Local: salario base por empleado, frecuencia de pago, método, estado y próximo pago. Úsala para sueldos fijos o próximos pagos de nómina. Son condiciones pactadas; los pagos ya realizados están en query_payroll. Excluye soft-deleted. Nunca Loyverse.",
+        "Consulta la nómina fija (recurrente) Solo Local: salario base por empleado, frecuencia de pago, método, estado, fecha del primer pago y próximo pago. El próximo pago se calcula desde el primer pago y la frecuencia. Son condiciones pactadas; los pagos ya realizados están en query_payroll. Excluye soft-deleted. Nunca Loyverse.",
       inputSchema: z.object({
         employeeName: z.string().optional(),
         status: z.enum(RECURRING_STATUSES).optional(),
@@ -1168,6 +1168,7 @@ export function createTenantTools(tenantId: string | null) {
               frequency: r.frequency,
               paymentMethod: r.paymentMethod,
               status: r.status,
+              firstPayment: ymdFromUnknown(r.firstPaymentDate ?? r.anchorDate),
               nextPayment: fixedNextPayment(r),
             })),
           };

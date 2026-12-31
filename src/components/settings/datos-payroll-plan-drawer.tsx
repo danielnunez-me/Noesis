@@ -10,7 +10,6 @@ import {
   nextPaymentDate,
   PAYROLL_PAYMENT_METHODS,
   RECURRING_STATUSES,
-  resolveAnchor,
   STAFF_EXPENSE_CATEGORIES,
   STAFF_EXPENSE_FREQUENCIES,
   staffExpenseStatuses,
@@ -87,7 +86,7 @@ export function DatosPayrollPlanDrawer({
   const fixed = kind === "nomina_fija";
   const isCreate = Boolean(row.__isNew) || !row.id;
   const initialFrequency = str(row.frecuencia, fixed ? "mensual" : "unico");
-  const anchor = str(fixed ? row.fechaBase : row.fecha);
+  const anchor = str(fixed ? row.primerPago || row.fechaBase : row.fecha);
 
   const [employees, setEmployees] = useState<Option[]>([]);
   const [employee, setEmployee] = useState(str(row.employeeExternalId));
@@ -99,9 +98,7 @@ export function DatosPayrollPlanDrawer({
   const [status, setStatus] = useState(
     str(row.estado, staffExpenseStatuses(initialFrequency)[0]),
   );
-  const [date, setDate] = useState(
-    (fixed ? str(row.proximoPago, anchor) : anchor) || businessToday(),
-  );
+  const [date, setDate] = useState(anchor || businessToday());
   const [category, setCategory] = useState(str(row.categoria, "seguro_medico"));
   const [concept, setConcept] = useState(str(row.concepto));
   const [notes, setNotes] = useState(str(row.notas));
@@ -153,14 +150,7 @@ export function DatosPayrollPlanDrawer({
   }, [employees, row, fixed]);
 
   const recurring = frequency !== "unico";
-  const scheduleAnchor =
-    fixed && !isCreate
-      ? resolveAnchor({
-          submitted: date,
-          frequency,
-          existing: { anchor, frequency: initialFrequency },
-        })
-      : date;
+  const scheduleAnchor = date;
   const upcoming =
     recurring && status === "activo" && !row.deletedAt && date
       ? nextPaymentDate(frequency, scheduleAnchor)
@@ -197,7 +187,7 @@ export function DatosPayrollPlanDrawer({
                   ...common,
                   baseSalary: amount,
                   paymentMethod: method,
-                  nextPayment: date,
+                  firstPayment: date,
                 }
               : {
                   ...common,
@@ -264,7 +254,11 @@ export function DatosPayrollPlanDrawer({
   const dateField = (
     <Field
       label={
-        fixed ? "Próximo pago *" : recurring ? "Fecha de inicio *" : "Fecha *"
+        fixed
+          ? "Fecha del primer pago *"
+          : recurring
+            ? "Fecha de inicio *"
+            : "Fecha *"
       }
     >
       <input

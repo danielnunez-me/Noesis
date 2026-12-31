@@ -13,7 +13,6 @@ import {
   nextPaymentDate,
   PAYROLL_PAYMENT_METHODS,
   RECURRING_STATUSES,
-  resolveAnchor,
   STAFF_EXPENSE_CATEGORIES,
   STAFF_EXPENSE_FREQUENCIES,
   staffExpenseStatuses,
@@ -24,7 +23,7 @@ type StaffRow = typeof staffExpenses.$inferSelect;
 
 export function fixedNextPayment(r: FixedRow): string | null {
   if (r.deletedAt || r.status !== "activo") return null;
-  return nextPaymentDate(r.frequency, r.anchorDate);
+  return nextPaymentDate(r.frequency, r.firstPaymentDate ?? r.anchorDate);
 }
 
 export function staffNextPayment(r: StaffRow): string | null {
@@ -41,10 +40,11 @@ export function mapFixedPayroll(r: FixedRow) {
     frecuencia: r.frequency,
     metodoPago: r.paymentMethod,
     estado: r.status,
+    primerPago: ymdFromUnknown(r.firstPaymentDate ?? r.anchorDate),
     proximoPago: fixedNextPayment(r),
     id: r.id,
     employeeExternalId: r.employeeExternalId,
-    fechaBase: ymdFromUnknown(r.anchorDate),
+    fechaBase: ymdFromUnknown(r.firstPaymentDate ?? r.anchorDate),
     deletedAt: r.deletedAt,
     updatedAt: r.updatedAt,
   };
@@ -262,14 +262,11 @@ export const saveFixedPayroll = handler(async (req) => {
   const employeeExternalId = text(body.employeeExternalId);
   if (!employeeExternalId) throw new InputError("Empleado requerido");
   const frequency = oneOf(body.frequency, FIXED_PAYROLL_FREQUENCIES, "Frecuencia");
-  const anchor = resolveAnchor({
-    submitted: dayOf(body.nextPayment, "Fecha de próximo pago"),
-    frequency,
-    existing: existing && {
-      anchor: ymdFromUnknown(existing.anchorDate) ?? "",
-      frequency: existing.frequency,
-    },
-  });
+  // The first payment starts the schedule. Next payment is derived from it.
+  const firstPayment = dayOf(
+    body.firstPayment ?? body.primerPago ?? body.fechaPrimerPago,
+    "Fecha del primer pago",
+  );
   const values = {
     employeeExternalId,
     employeeName: await employeeNameFor(tenantId, employeeExternalId, existing),
@@ -281,7 +278,8 @@ export const saveFixedPayroll = handler(async (req) => {
       "Método de pago",
     ),
     status: oneOf(body.status ?? "activo", RECURRING_STATUSES, "Estado"),
-    anchorDate: noon(anchor),
+    firstPaymentDate: noon(firstPayment),
+    anchorDate: noon(firstPayment),
     updatedAt: new Date(),
   };
 
