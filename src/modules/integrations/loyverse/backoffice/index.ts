@@ -9,6 +9,7 @@ export {
 } from "./session";
 export {
   boPost,
+  collectBoPages,
   listPurchaseOrders,
   getPurchaseOrderDetail,
   listStockAdjustments,

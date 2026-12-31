@@ -28,3 +28,6 @@ export const LOYVERSE_BO_PATHS = {
 export const LOYVERSE_BO_PAGE_DELAY_MS = 350;
 export const LOYVERSE_BO_DEFAULT_PAGE_LIMIT = 50;
 export const LOYVERSE_BO_MAX_PAGES = 200;
+
+/** Start of the timecard history and of the per-employee hours total. */
+export const LOYVERSE_BO_DEFAULT_SINCE = "2026-01-01T00:00:00.000Z";

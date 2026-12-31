@@ -3,6 +3,7 @@
  */
 import {
   LOYVERSE_BO_DEFAULT_PAGE_LIMIT,
+  LOYVERSE_BO_DEFAULT_SINCE,
   LOYVERSE_BO_MAX_PAGES,
   LOYVERSE_BO_PAGE_DELAY_MS,
   LOYVERSE_BO_PATHS,
@@ -12,6 +13,7 @@ import {
   asNumber,
   asRecord,
   asString,
+  boFailure,
   extractListRows,
   isBoOk,
   type BoJson,
@@ -83,38 +85,65 @@ export async function boPost(
   throw new Error(`Back Office ${path}: agotados reintentos`);
 }
 
-async function paginateList(
+export type BoPageFetcher = (
+  body: Record<string, unknown>,
+) => Promise<{ json: unknown }>;
+
+/** Read every page. Any failed, malformed or truncated page is an error. */
+export async function collectBoPages(
   path: string,
   baseBody: Record<string, unknown>,
+  fetchPage: BoPageFetcher,
   opts?: { maxPages?: number; pageDelayMs?: number; limit?: number },
 ): Promise<BoListResult> {
   const limit = opts?.limit ?? LOYVERSE_BO_DEFAULT_PAGE_LIMIT;
   const maxPages = opts?.maxPages ?? LOYVERSE_BO_MAX_PAGES;
   const delay = opts?.pageDelayMs ?? LOYVERSE_BO_PAGE_DELAY_MS;
   const rows: BoJson[] = [];
+  const seen = new Set<string>();
   let lastRaw: BoJson = {};
-  let page = 0;
 
-  while (page < maxPages) {
-    const { json } = await boPost(path, {
+  for (let page = 0; page < maxPages; page += 1) {
+    const { json } = await fetchPage({
       ...baseBody,
       limit,
       offset: page * limit,
     });
+    const failure = boFailure(json);
+    if (failure) {
+      throw new Error(`Back Office ${path} (página ${page + 1}): ${failure}`);
+    }
     lastRaw = asRecord(json) ?? {};
     const batch = extractListRows(json);
-    rows.push(...batch);
-    if (batch.length < limit) break;
-    page += 1;
+    let added = 0;
+    for (const row of batch) {
+      const key = asString(row.id) ?? JSON.stringify(row);
+      if (seen.has(key)) continue;
+      seen.add(key);
+      rows.push(row);
+      added += 1;
+    }
+    const pages = asNumber(lastRaw.pages);
+    if (batch.length > 0 && added === 0) {
+      throw new Error(`Back Office ${path}: la página ${page + 1} repitió resultados anteriores.`);
+    }
+    const finished = pages != null ? page + 1 >= pages : batch.length < limit;
+    if (finished) {
+      return { ok: true, rows, raw: lastRaw };
+    }
+    if (batch.length === 0) {
+      throw new Error(`Back Office ${path}: página ${page + 1} de ${pages} llegó vacía.`);
+    }
     if (delay > 0) await sleep(delay);
   }
+  throw new Error(`Back Office ${path}: la lista superó ${maxPages} páginas y quedó incompleta.`);
+}
 
-  return {
-    ok: isBoOk(lastRaw) || rows.length > 0,
-    rows,
-    raw: lastRaw,
-    message: asString(lastRaw.message) ?? undefined,
-  };
+async function paginateList(
+  path: string,
+  baseBody: Record<string, unknown>,
+): Promise<BoListResult> {
+  return collectBoPages(path, baseBody, (body) => boPost(path, body));
 }
 
 export async function listPurchaseOrders(params?: {
@@ -189,9 +218,9 @@ async function resolveBoTzName(): Promise<string> {
  * Loyverse gettimecards / gettimecardsreport expect epoch-millis dates.
  * YMD strings return a generic 500 from ownercab.
  */
-async function defaultTimecardPeriod(days = 90) {
+async function defaultTimecardPeriod() {
   const end = new Date();
-  const start = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
+  const start = new Date(LOYVERSE_BO_DEFAULT_SINCE);
   return {
     startDate: start.getTime(),
     endDate: end.getTime(),

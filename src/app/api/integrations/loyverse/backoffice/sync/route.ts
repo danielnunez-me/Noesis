@@ -69,6 +69,7 @@ export async function POST(req: NextRequest) {
       resumed: result.resumed,
       forceFull: result.forceFull,
       stats: result.stats,
+      summary: result.summary,
       message: result.message,
       session: getBoSessionInfo(),
     });
@@ -87,7 +88,7 @@ export async function GET() {
     usage:
       "POST /api/integrations/loyverse/backoffice/sync?resources=purchase_orders,stock_adjustments,inventory_counts,timecards,timeclock&resume=1|0&force=1",
     notes:
-      "Default resumes from sync_cursors / mirror max and skips unchanged rows. Pass force=1 for full re-sync + re-enrich.",
+      "Default skips unchanged documents. Pass force=1 for full re-sync + re-enrich.",
     session: getBoSessionInfo(),
     configured: isLoyverseBackofficeConfigured(),
   });

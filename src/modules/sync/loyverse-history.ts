@@ -1,13 +1,15 @@
-import { createHash, randomUUID } from "node:crypto";
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+/**
+ * Shifts + receipts → Postgres (official GET only).
+ * This is the only writer of mirrored_shifts, mirrored_receipts and
+ * mirrored_receipt_lines. It inserts and updates; it never deletes rows.
+ */
+import { and, eq, getTableColumns, inArray, sql } from "drizzle-orm";
 import { getDb } from "@/lib/db/client";
 import {
   mirroredReceiptLines,
   mirroredReceipts,
   mirroredShifts,
   posConnections,
-  syncCursors,
-  syncRuns,
 } from "@/lib/db/schema";
 import { decryptToken } from "@/lib/crypto/tokens";
 import {
@@ -15,12 +17,28 @@ import {
   loyverseConnector,
 } from "@/modules/integrations/loyverse";
 import { isLoyversePatConfigured, env } from "@/lib/env";
+import {
+  DAY,
+  decideHistoryWrite,
+  decodeCoverage,
+  encodeCoverage,
+  nextWatermark,
+  planWindow,
+  sameJson,
+  type WindowPlan,
+} from "./sync-policy";
+import { readCursor, stableId, startSyncTracker, syncErrorMessage, writeCursor } from "./sync-run";
+import {
+  SYNC_HISTORY_START,
+  describeCounts,
+  emptyCounts,
+  type SyncCounts,
+  type SyncProgress,
+  type SyncSummary,
+} from "./sync-summary";
 
-/** Default historical window start (UTC) for first-time merchant backfills. */
-export const LOYVERSE_HISTORY_DEFAULT_SINCE = "2026-01-01T00:00:00.000Z";
-
-/** Overlap when resuming so edge-of-window updates are not missed. */
-const RESUME_OVERLAP_MS = 5 * 60 * 1000;
+/** Default historical window start (UTC). */
+export const LOYVERSE_HISTORY_DEFAULT_SINCE = SYNC_HISTORY_START;
 
 export type HistoryResource = "shifts" | "receipts";
 
@@ -34,25 +52,27 @@ export type HistoryProgress = {
   message: string;
 };
 
+export type HistoryStats = {
+  shifts: number;
+  shiftsSkipped: number;
+  shiftPages: number;
+  receipts: number;
+  receiptsSkipped: number;
+  receiptPages: number;
+  receiptLines: number;
+};
+
 export type HistoryPullResult = {
   ok: boolean;
   message: string;
   since: string;
   resumed: boolean;
-  stats: {
-    shifts: number;
-    shiftsSkipped: number;
-    shiftPages: number;
-    receipts: number;
-    receiptsSkipped: number;
-    receiptPages: number;
-    receiptLines: number;
-  };
+  stats: HistoryStats;
+  summary: SyncSummary;
+  notes: string[];
 };
 
-function stableId(...parts: string[]): string {
-  return createHash("sha256").update(parts.join("|")).digest("hex").slice(0, 32);
-}
+export type HistorySource = typeof loyverseConnector.forEachPage;
 
 function asString(v: unknown): string | null {
   return typeof v === "string" && v.length > 0 ? v : null;
@@ -83,129 +103,6 @@ function chunk<T>(arr: T[], size: number): T[][] {
   const out: T[][] = [];
   for (let i = 0; i < arr.length; i += size) out.push(arr.slice(i, i + size));
   return out;
-}
-
-function remoteUpdatedAt(row: Record<string, unknown>): string | null {
-  return asString(row.updated_at) ?? asString(row.created_at);
-}
-
-function existingRawUpdatedAt(raw: unknown): string | null {
-  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
-  const r = raw as Record<string, unknown>;
-  return asString(r.updated_at) ?? asString(r.created_at);
-}
-
-async function upsertHistoryCursor(params: {
-  tenantId: string;
-  connectionId: string;
-  resource: HistoryResource;
-  watermarkAt: Date | null;
-  cursor?: string | null;
-}) {
-  const db = getDb();
-  const id = stableId("cursor", params.connectionId, params.resource);
-  const existing = await db.query.syncCursors.findFirst({
-    where: and(
-      eq(syncCursors.connectionId, params.connectionId),
-      eq(syncCursors.resource, params.resource),
-    ),
-  });
-  const now = new Date();
-  if (!existing) {
-    await db.insert(syncCursors).values({
-      id,
-      tenantId: params.tenantId,
-      connectionId: params.connectionId,
-      resource: params.resource,
-      cursor: params.cursor ?? undefined,
-      watermarkAt: params.watermarkAt ?? undefined,
-      status: "idle",
-      updatedAt: now,
-    });
-    return;
-  }
-  const nextWatermark =
-    params.watermarkAt &&
-    (!existing.watermarkAt || params.watermarkAt > existing.watermarkAt)
-      ? params.watermarkAt
-      : existing.watermarkAt;
-  await db
-    .update(syncCursors)
-    .set({
-      cursor: params.cursor ?? existing.cursor,
-      watermarkAt: nextWatermark,
-      status: "idle",
-      updatedAt: now,
-    })
-    .where(eq(syncCursors.id, existing.id));
-}
-
-/**
- * Resolve pull start for shifts/receipts.
- * Default: resume from sync_cursors watermark (or max mirror date) so
- * re-runs only fetch new/changed rows. Pass forceFull or an explicit since
- * with resume=false for a full historical window.
- */
-export async function resolveHistorySince(params: {
-  tenantId: string;
-  connectionId: string;
-  resource: HistoryResource;
-  since?: string;
-  resume?: boolean;
-  forceFull?: boolean;
-}): Promise<{ since: string; resumed: boolean }> {
-  if (params.forceFull) {
-    return {
-      since: params.since ?? LOYVERSE_HISTORY_DEFAULT_SINCE,
-      resumed: false,
-    };
-  }
-  const resume = params.resume !== false;
-  if (!resume && params.since) {
-    return { since: params.since, resumed: false };
-  }
-
-  const db = getDb();
-  const cursor = await db.query.syncCursors.findFirst({
-    where: and(
-      eq(syncCursors.connectionId, params.connectionId),
-      eq(syncCursors.resource, params.resource),
-    ),
-  });
-  let mirrorMax: Date | null = null;
-  if (params.resource === "shifts") {
-    const [row] = await db
-      .select({ openedAt: mirroredShifts.openedAt })
-      .from(mirroredShifts)
-      .where(eq(mirroredShifts.tenantId, params.tenantId))
-      .orderBy(desc(mirroredShifts.openedAt))
-      .limit(1);
-    mirrorMax = row?.openedAt ?? null;
-  } else {
-    const [row] = await db
-      .select({ receiptDate: mirroredReceipts.receiptDate })
-      .from(mirroredReceipts)
-      .where(eq(mirroredReceipts.tenantId, params.tenantId))
-      .orderBy(desc(mirroredReceipts.receiptDate))
-      .limit(1);
-    mirrorMax = row?.receiptDate ?? null;
-  }
-  // Prefer the later of cursor watermark and mirror max so a stale cursor
-  // never re-pulls history already in Postgres.
-  let watermark = cursor?.watermarkAt ?? null;
-  if (mirrorMax && (!watermark || mirrorMax > watermark)) {
-    watermark = mirrorMax;
-  }
-
-  if (watermark) {
-    const sinceDate = new Date(watermark.getTime() - RESUME_OVERLAP_MS);
-    return { since: sinceDate.toISOString(), resumed: true };
-  }
-
-  return {
-    since: params.since ?? LOYVERSE_HISTORY_DEFAULT_SINCE,
-    resumed: false,
-  };
 }
 
 async function resolveAccessToken(connectionId: string): Promise<string> {
@@ -312,166 +209,260 @@ function mapReceiptRow(
     raw: receipt,
     createdAt: new Date(),
     updatedAt: new Date(),
-    _lineItems: Array.isArray(receipt.line_items)
-      ? (receipt.line_items as Record<string, unknown>[])
-      : [],
+    _lineItems: asJsonArray(receipt.line_items),
   };
 }
 
-/**
- * Shifts + Receipts sync (official GET only).
- * By default resumes from sync_cursors / mirror max so re-runs stay fluid
- * and skip unchanged rows. Use forceFull for a full window from 2026-01-01.
- */
-export async function pullLoyverseHistory(params: {
+function mapLine(tenantId: string, receiptId: string, ext: string, line: Record<string, unknown>, idx: number) {
+  return {
+    id: stableId("rline", tenantId, ext, String(idx)),
+    tenantId,
+    receiptId,
+    externalItemId: asString(line.item_id),
+    externalVariantId: asString(line.variant_id),
+    sku: asString(line.sku),
+    name: asString(line.item_name) ?? asString(line.name) ?? null,
+    quantity: asNumberString(line.quantity),
+    price:
+      asNumberString(line.price) ??
+      asNumberString((line.total_money as { amount?: unknown } | undefined)?.amount) ??
+      asNumberString(line.total_money),
+    raw: line,
+  };
+}
+
+function uniqueById<T extends { externalId: string }>(rows: (T | null)[]): T[] {
+  const map = new Map<string, T>();
+  for (const r of rows) if (r) map.set(r.externalId, r);
+  return [...map.values()];
+}
+
+const bump = (max: Date | null, d: Date | null) => (d && (!max || d > max) ? d : max);
+const day = (d: Date) => d.toISOString().slice(0, 10).split("-").reverse().join("/");
+
+/** Share of the window already read; Loyverse returns newest first. */
+function windowFraction(from: Date, oldest: Date | null): number | null {
+  if (!oldest) return null;
+  const span = Date.now() - from.getTime();
+  if (span < DAY) return null;
+  return Math.min(1, Math.max(0, (Date.now() - oldest.getTime()) / span));
+}
+
+export async function resolveHistoryWindow(params: {
   tenantId: string;
   connectionId: string;
-  /** ISO start override; ignored when resume finds a watermark (unless forceFull). */
+  resource: HistoryResource;
   since?: string;
-  /** Resume from watermark (default true). */
+  full?: boolean;
+}): Promise<WindowPlan & { watermarkAt: Date | null }> {
+  const db = getDb();
+  const cursor = await readCursor(params.connectionId, params.resource);
+  let hasRows: boolean;
+  if (params.resource === "shifts") {
+    const [any] = await db
+      .select({ id: mirroredShifts.id })
+      .from(mirroredShifts)
+      .where(eq(mirroredShifts.tenantId, params.tenantId))
+      .limit(1);
+    hasRows = Boolean(any);
+  } else {
+    const [any] = await db
+      .select({ id: mirroredReceipts.id })
+      .from(mirroredReceipts)
+      .where(eq(mirroredReceipts.tenantId, params.tenantId))
+      .limit(1);
+    hasRows = Boolean(any);
+  }
+  const watermarkAt = cursor?.watermarkAt ?? null;
+  const plan = planWindow({
+    since: params.since,
+    full: params.full,
+    watermarkAt,
+    coveredFrom: decodeCoverage(cursor?.cursor),
+    hasRows,
+    // /shifts filters by opening date and only lists closed shifts, so a shift
+    // left open for months surfaces behind any watermark. The list is small.
+    rereadAll: params.resource === "shifts",
+  });
+  return { ...plan, watermarkAt: hasRows ? watermarkAt : null };
+}
+
+async function countHistory(tenantId: string): Promise<number[]> {
+  const db = getDb();
+  const n = sql<number>`count(*)::int`;
+  const rows = await Promise.all([
+    db.select({ n }).from(mirroredShifts).where(eq(mirroredShifts.tenantId, tenantId)),
+    db.select({ n }).from(mirroredReceipts).where(eq(mirroredReceipts.tenantId, tenantId)),
+    db.select({ n }).from(mirroredReceiptLines).where(eq(mirroredReceiptLines.tenantId, tenantId)),
+  ]);
+  return rows.map((r) => Number(r[0]?.n ?? 0));
+}
+
+type HistoryParams = {
+  tenantId: string;
+  connectionId: string;
+  /** ISO start. When earlier than the covered range, the gap is filled. */
+  since?: string;
+  /** false is the same as forceFull. */
   resume?: boolean;
-  /** Ignore watermarks and pull from since / default window. */
+  /** Re-read the whole window from `since` or the default start. */
   forceFull?: boolean;
   resources?: HistoryResource[];
   maxPages?: number;
   onProgress?: (p: HistoryProgress) => void | Promise<void>;
-}): Promise<HistoryPullResult> {
+  /** Injected page reader (tests). */
+  source?: HistorySource;
+};
+
+type EngineResult = {
+  since: string;
+  resumed: boolean;
+  stats: HistoryStats;
+  summary: SyncSummary;
+  notes: string[];
+};
+
+export function newHistoryResult(): EngineResult {
+  return {
+    since: LOYVERSE_HISTORY_DEFAULT_SINCE,
+    resumed: false,
+    stats: { shifts: 0, shiftsSkipped: 0, shiftPages: 0, receipts: 0, receiptsSkipped: 0, receiptPages: 0, receiptLines: 0 },
+    summary: {},
+    notes: [],
+  };
+}
+
+function assertComplete(label: string, nextCursor: string | null, pages: number) {
+  if (nextCursor) {
+    throw new Error(
+      `${label}: la descarga quedó incompleta tras ${pages} páginas. Lo descargado se conservó y la próxima sincronización retomará el rango pendiente.`,
+    );
+  }
+}
+
+/** Shared engine, also used by the catalog pull. Throws on failure. */
+export async function syncHistoryInto(
+  params: HistoryParams,
+  out: EngineResult = newHistoryResult(),
+  report?: (p: SyncProgress) => Promise<void>,
+): Promise<EngineResult> {
+  const { tenantId, connectionId } = params;
+  const db = getDb();
   const resources = params.resources?.length
-    ? params.resources
+    ? [...new Set(params.resources)]
     : (["shifts", "receipts"] as HistoryResource[]);
-  const maxPages = params.maxPages ?? 500;
+  const full = Boolean(params.forceFull) || params.resume === false;
+  const maxPages = params.maxPages ?? 2000;
+  const source: HistorySource =
+    params.source ?? ((...args) => loyverseConnector.forEachPage(...args));
+  const accessToken = params.source ? "" : await resolveAccessToken(connectionId);
   const emit = async (p: HistoryProgress) => {
     await params.onProgress?.(p);
   };
+  const { stats, summary } = out;
 
-  const sinceResolved = await Promise.all(
-    resources.map((resource) =>
-      resolveHistorySince({
-        tenantId: params.tenantId,
-        connectionId: params.connectionId,
-        resource,
-        since: params.since,
-        resume: params.resume,
-        forceFull: params.forceFull,
-      }),
-    ),
-  );
-  const sinceByResource = Object.fromEntries(
-    resources.map((r, i) => [r, sinceResolved[i]]),
-  ) as Record<HistoryResource, { since: string; resumed: boolean }>;
-  const anyResumed = sinceResolved.some((s) => s.resumed);
-  const sinceLabel = resources
-    .map((r) => `${r}@${sinceByResource[r].since}`)
-    .join(", ");
+  const plans = new Map<HistoryResource, Awaited<ReturnType<typeof resolveHistoryWindow>>>();
+  for (const resource of resources) {
+    plans.set(resource, await resolveHistoryWindow({ tenantId, connectionId, resource, since: params.since, full }));
+  }
+  const all = [...plans.values()];
+  out.resumed = all.every((p) => p.resumed);
+  out.since = new Date(Math.min(...all.map((p) => p.from.getTime()))).toISOString();
 
-  const db = getDb();
-  const runId = randomUUID();
-  await db.insert(syncRuns).values({
-    id: runId,
-    tenantId: params.tenantId,
-    connectionId: params.connectionId,
-    kind: anyResumed ? "incremental" : "historical",
-    status: "running",
-    startedAt: new Date(),
-  });
+  const before = await countHistory(tenantId);
 
-  const stats = {
-    shifts: 0,
-    shiftsSkipped: 0,
-    shiftPages: 0,
-    receipts: 0,
-    receiptsSkipped: 0,
-    receiptPages: 0,
-    receiptLines: 0,
+  const finishResource = async (
+    resource: HistoryResource,
+    label: string,
+    plan: WindowPlan & { watermarkAt: Date | null },
+    seen: Date | null,
+    result: { pages: number; nextCursor: string | null },
+  ) => {
+    assertComplete(label, result.nextCursor, result.pages);
+    await writeCursor({
+      tenantId,
+      connectionId,
+      resource,
+      cursor: encodeCoverage(plan.coverageAfter),
+      watermarkAt: nextWatermark(plan.watermarkAt, seen),
+    });
+    if (plan.fillingGap) {
+      out.notes.push(`${label}: se completó el historial pendiente desde el ${day(plan.from)}.`);
+    }
   };
 
-  try {
-    const accessToken = await resolveAccessToken(params.connectionId);
-    await emit({
-      resource: "all",
-      phase: "start",
-      message: anyResumed
-        ? `Sync incremental (solo nuevos/cambios) · ${sinceLabel}`
-        : `Sincronización histórica · ${sinceLabel}`,
-    });
+  const start = async (resource: HistoryResource, label: string, plan: WindowPlan, step: number) => {
+    summary[resource] = emptyCounts();
+    const message = plan.resumed
+      ? `${label}: buscando novedades…`
+      : `${label}: descargando historial desde el ${day(plan.from)}…`;
+    await emit({ resource, phase: "start", message });
+    await report?.({ message, step, steps: resources.length });
+    return summary[resource];
+  };
 
-    if (resources.includes("shifts")) {
-      const { since } = sinceByResource.shifts;
-      let maxWatermark: Date | null = null;
-      await emit({
-        resource: "shifts",
-        phase: "start",
-        message: `Descargando turnos desde ${since}…`,
-      });
-      const pageResult = await loyverseConnector.forEachPage(
-        accessToken,
-        LOYVERSE_PATHS.shifts,
-        "shifts",
-        { created_at_min: since },
-        {
-          maxPages,
-          pageDelayMs: 250,
-          onPage: async (rows, meta) => {
-            stats.shiftPages = meta.page;
-            const mapped = rows
-              .map((r) => mapShiftRow(params.tenantId, params.connectionId, r))
-              .filter(Boolean) as NonNullable<ReturnType<typeof mapShiftRow>>[];
+  const tick = async (
+    resource: HistoryResource,
+    label: string,
+    c: SyncCounts,
+    page: number,
+    step: number,
+    fraction: number | null,
+  ) => {
+    const message = `${label}: página ${page} · ${describeCounts(c)}`;
+    await emit({ resource, phase: "page", page, upserted: c.created + c.updated, skipped: c.skipped, message });
+    await report?.({ message, step, steps: resources.length, fraction });
+  };
 
-            const existingRows = mapped.length
-              ? await db
-                  .select({
-                    externalId: mirroredShifts.externalId,
-                    raw: mirroredShifts.raw,
-                  })
-                  .from(mirroredShifts)
-                  .where(
-                    and(
-                      eq(mirroredShifts.tenantId, params.tenantId),
-                      inArray(
-                        mirroredShifts.externalId,
-                        mapped.map((m) => m.externalId),
-                      ),
-                    ),
-                  )
-              : [];
-            const existingByExt = new Map(
-              existingRows.map((e) => [e.externalId, e]),
-            );
+  const done = async (resource: HistoryResource, label: string, c: SyncCounts) => {
+    await emit({ resource, phase: "done", upserted: c.created + c.updated, skipped: c.skipped, message: `${label}: ${describeCounts(c)}` });
+  };
 
-            const toWrite: typeof mapped = [];
-            for (const row of mapped) {
-              const remoteAt = remoteUpdatedAt(row.raw);
-              const opened = row.openedAt;
-              if (opened && (!maxWatermark || opened > maxWatermark)) {
-                maxWatermark = opened;
-              }
-              const remoteMs = remoteAt ? asDate(remoteAt) : null;
-              if (remoteMs && (!maxWatermark || remoteMs > maxWatermark)) {
-                maxWatermark = remoteMs;
-              }
-              const existing = existingByExt.get(row.externalId);
-              if (
-                existing &&
-                remoteAt &&
-                existingRawUpdatedAt(existing.raw) === remoteAt
-              ) {
-                stats.shiftsSkipped += 1;
-                continue;
-              }
-              toWrite.push(row);
+  let step = 0;
+  const shiftPlan = plans.get("shifts");
+  if (shiftPlan) {
+    const c = await start("shifts", "Turnos", shiftPlan, step);
+    let seen: Date | null = null;
+    const result = await source(
+      accessToken,
+      LOYVERSE_PATHS.shifts,
+      "shifts",
+      { created_at_min: shiftPlan.from.toISOString() },
+      {
+        maxPages,
+        pageDelayMs: 250,
+        strict: true,
+        onPage: async (rows, meta) => {
+          stats.shiftPages = meta.page;
+          const mapped = uniqueById(rows.map((r) => mapShiftRow(tenantId, connectionId, r)));
+          c.skipped += rows.filter((r) => !asString(r.id)).length;
+          const existing = mapped.length
+            ? await db
+                .select({ externalId: mirroredShifts.externalId, raw: mirroredShifts.raw, openedAt: mirroredShifts.openedAt })
+                .from(mirroredShifts)
+                .where(and(eq(mirroredShifts.tenantId, tenantId), inArray(mirroredShifts.externalId, mapped.map((m) => m.externalId))))
+            : [];
+          const byExt = new Map(existing.map((e) => [e.externalId, e]));
+          const toWrite: typeof mapped = [];
+          let created = 0;
+          for (const row of mapped) {
+            seen = bump(seen, row.openedAt);
+            const prev = byExt.get(row.externalId);
+            const d = decideHistoryWrite("shift", prev?.raw, row.raw, Boolean(prev));
+            if (d.action === "skip" && !(prev && !prev.openedAt && row.openedAt)) {
+              c.skipped += 1;
+              continue;
             }
-
-            for (const batch of chunk(toWrite, 100)) {
-              if (!batch.length) continue;
-              await db
-                .insert(mirroredShifts)
-                .values(batch)
-                .onConflictDoUpdate({
-                  target: [
-                    mirroredShifts.tenantId,
-                    mirroredShifts.externalId,
-                  ],
-                  set: {
+            if (d.action === "create") created += 1;
+            toWrite.push(d.action === "update" ? mapShiftRow(tenantId, connectionId, d.raw)! : row);
+          }
+          for (const batch of chunk(toWrite, 100)) {
+            await db
+              .insert(mirroredShifts)
+              .values(batch)
+              .onConflictDoUpdate({
+                target: [mirroredShifts.tenantId, mirroredShifts.externalId],
+                set: {
                     storeExternalId: sql`excluded.store_external_id`,
                     posDeviceExternalId: sql`excluded.pos_device_external_id`,
                     employeeExternalId: sql`excluded.employee_external_id`,
@@ -498,123 +489,102 @@ export async function pullLoyverseHistory(params: {
                     raw: sql`excluded.raw`,
                     connectionId: sql`excluded.connection_id`,
                     updatedAt: sql`excluded.updated_at`,
-                  },
-                });
-              stats.shifts += batch.length;
-            }
-            await emit({
-              resource: "shifts",
-              phase: "page",
-              page: meta.page,
-              upserted: stats.shifts,
-              skipped: stats.shiftsSkipped,
-              message: `Turnos · pág ${meta.page} · ${stats.shifts} upserts · ${stats.shiftsSkipped} sin cambios`,
-            });
-          },
+                },
+              });
+          }
+          c.created += created;
+          c.updated += toWrite.length - created;
+          stats.shifts = c.created + c.updated;
+          stats.shiftsSkipped = c.skipped;
+          await tick("shifts", "Turnos", c, meta.page, step, windowFraction(shiftPlan.from, mapped.at(-1)?.openedAt ?? null));
         },
-      );
-      stats.shiftPages = pageResult.pages;
-      await upsertHistoryCursor({
-        tenantId: params.tenantId,
-        connectionId: params.connectionId,
-        resource: "shifts",
-        watermarkAt: maxWatermark ?? new Date(),
-        cursor: pageResult.nextCursor ?? null,
-      });
-      await emit({
-        resource: "shifts",
-        phase: "done",
-        upserted: stats.shifts,
-        skipped: stats.shiftsSkipped,
-        message: `Turnos: ${stats.shifts} upserts · ${stats.shiftsSkipped} omitidos · ${stats.shiftPages} págs`,
-      });
-    }
+      },
+    );
+    stats.shiftPages = result.pages;
+    await finishResource("shifts", "Turnos", shiftPlan, seen, result);
+    await done("shifts", "Turnos", c);
+    step += 1;
+  }
 
-    if (resources.includes("receipts")) {
-      const { since } = sinceByResource.receipts;
-      let maxWatermark: Date | null = null;
-      await emit({
-        resource: "receipts",
-        phase: "start",
-        message: `Descargando recibos desde ${since}…`,
-      });
-      const pageResult = await loyverseConnector.forEachPage(
-        accessToken,
-        LOYVERSE_PATHS.receipts,
-        "receipts",
-        // Prefer updated_at_min when resuming so edits to older receipts are caught.
-        sinceByResource.receipts.resumed
-          ? { updated_at_min: since }
-          : { created_at_min: since },
-        {
-          maxPages,
-          pageDelayMs: 300,
-          onPage: async (rows, meta) => {
-            stats.receiptPages = meta.page;
-            const mapped = rows
-              .map((r) =>
-                mapReceiptRow(params.tenantId, params.connectionId, r),
-              )
-              .filter(Boolean) as NonNullable<
-              ReturnType<typeof mapReceiptRow>
-            >[];
+  const receiptPlan = plans.get("receipts");
+  if (receiptPlan) {
+    const c = await start("receipts", "Recibos", receiptPlan, step);
+    const lc = (summary.receiptLines = emptyCounts());
+    let seen: Date | null = null;
+    const from = receiptPlan.from.toISOString();
+    const result = await source(
+      accessToken,
+      LOYVERSE_PATHS.receipts,
+      "receipts",
+      // updated_at_min also catches edits and cancellations of older receipts.
+      receiptPlan.resumed ? { updated_at_min: from } : { created_at_min: from },
+      {
+        maxPages,
+        pageDelayMs: 300,
+        strict: true,
+        onPage: async (rows, meta) => {
+          stats.receiptPages = meta.page;
+          const all = rows.map((r) => mapReceiptRow(tenantId, connectionId, r));
+          const mapped = uniqueById(all);
+          c.skipped += all.filter((r) => !r).length;
+          const existing = mapped.length
+            ? await db
+                .select({ id: mirroredReceipts.id, externalId: mirroredReceipts.externalId, raw: mirroredReceipts.raw, receiptDate: mirroredReceipts.receiptDate })
+                .from(mirroredReceipts)
+                .where(and(eq(mirroredReceipts.tenantId, tenantId), inArray(mirroredReceipts.externalId, mapped.map((m) => m.externalId))))
+            : [];
+          const byExt = new Map(existing.map((e) => [e.externalId, e]));
+          const storedLines = existing.length
+            ? await db
+                .select({ id: mirroredReceiptLines.id, receiptId: mirroredReceiptLines.receiptId, raw: mirroredReceiptLines.raw })
+                .from(mirroredReceiptLines)
+                .where(and(eq(mirroredReceiptLines.tenantId, tenantId), inArray(mirroredReceiptLines.receiptId, existing.map((e) => e.id))))
+            : [];
+          const linesById = new Map(storedLines.map((l) => [l.id, l.raw]));
+          const lineCount = new Map<string, number>();
+          for (const l of storedLines) lineCount.set(l.receiptId, (lineCount.get(l.receiptId) ?? 0) + 1);
 
-            const existingRows = mapped.length
-              ? await db
-                  .select({
-                    externalId: mirroredReceipts.externalId,
-                    raw: mirroredReceipts.raw,
-                  })
-                  .from(mirroredReceipts)
-                  .where(
-                    and(
-                      eq(mirroredReceipts.tenantId, params.tenantId),
-                      inArray(
-                        mirroredReceipts.externalId,
-                        mapped.map((m) => m.externalId),
-                      ),
-                    ),
-                  )
-              : [];
-            const existingByExt = new Map(
-              existingRows.map((e) => [e.externalId, e]),
-            );
-
-            const toWrite: typeof mapped = [];
-            for (const row of mapped) {
-              const remoteAt = remoteUpdatedAt(row.raw);
-              const stamped =
-                (remoteAt ? asDate(remoteAt) : null) ?? row.receiptDate ?? null;
-              if (stamped && (!maxWatermark || stamped > maxWatermark)) {
-                maxWatermark = stamped;
-              }
-              const existing = existingByExt.get(row.externalId);
-              if (
-                existing &&
-                remoteAt &&
-                existingRawUpdatedAt(existing.raw) === remoteAt
-              ) {
-                stats.receiptsSkipped += 1;
-                continue;
-              }
-              toWrite.push(row);
+          const toWrite: Omit<(typeof mapped)[number], "_lineItems">[] = [];
+          const linesToWrite: ReturnType<typeof mapLine>[] = [];
+          let created = 0;
+          let linesCreated = 0;
+          let linesSkipped = 0;
+          for (const incoming of mapped) {
+            seen = bump(seen, asDate(incoming.raw.updated_at) ?? asDate(incoming.raw.created_at) ?? incoming.receiptDate);
+            const prev = byExt.get(incoming.externalId);
+            const d = decideHistoryWrite("receipt", prev?.raw, incoming.raw, Boolean(prev));
+            const repair = d.action === "skip" && d.reason === "unchanged" && prev && !prev.receiptDate && incoming.receiptDate;
+            const row = d.action === "update" ? mapReceiptRow(tenantId, connectionId, d.raw)! : incoming;
+            const { _lineItems: items, ...values } = row;
+            const receiptId = prev?.id ?? values.id;
+            if (d.action === "skip" && !repair) c.skipped += 1;
+            else {
+              if (d.action === "create") created += 1;
+              toWrite.push(values);
             }
+            if (d.action === "skip" && d.reason === "stale") {
+              linesSkipped += lineCount.get(receiptId) ?? 0;
+              continue;
+            }
+            items.forEach((line, idx) => {
+              const l = mapLine(tenantId, receiptId, values.externalId, line, idx);
+              if (!linesById.has(l.id)) {
+                linesCreated += 1;
+                linesToWrite.push(l);
+              } else if (sameJson(linesById.get(l.id), line)) linesSkipped += 1;
+              else linesToWrite.push(l);
+            });
+          }
 
-            const receiptValues = toWrite.map(
-              // eslint-disable-next-line @typescript-eslint/no-unused-vars
-              ({ _lineItems, ...rest }) => rest,
-            );
-            for (const batch of chunk(receiptValues, 50)) {
-              if (!batch.length) continue;
-              await db
-                .insert(mirroredReceipts)
-                .values(batch)
-                .onConflictDoUpdate({
-                  target: [
-                    mirroredReceipts.tenantId,
-                    mirroredReceipts.externalId,
-                  ],
-                  set: {
+          if (toWrite.length || linesToWrite.length) {
+            await db.transaction(async (tx) => {
+              for (const batch of chunk(toWrite, 100)) {
+                await tx
+                  .insert(mirroredReceipts)
+                  .values(batch)
+                  .onConflictDoUpdate({
+                    target: [mirroredReceipts.tenantId, mirroredReceipts.externalId],
+                    set: {
                     receiptNumber: sql`excluded.receipt_number`,
                     note: sql`excluded.note`,
                     receiptType: sql`excluded.receipt_type`,
@@ -642,133 +612,84 @@ export async function pullLoyverseHistory(params: {
                     raw: sql`excluded.raw`,
                     connectionId: sql`excluded.connection_id`,
                     updatedAt: sql`excluded.updated_at`,
-                  },
-                });
-              stats.receipts += batch.length;
-            }
-
-            const receiptIds = toWrite.map((m) => m.id);
-            if (receiptIds.length) {
-              await db
-                .delete(mirroredReceiptLines)
-                .where(
-                  and(
-                    eq(mirroredReceiptLines.tenantId, params.tenantId),
-                    inArray(mirroredReceiptLines.receiptId, receiptIds),
-                  ),
-                );
-              const lineValues: Array<{
-                id: string;
-                tenantId: string;
-                receiptId: string;
-                externalItemId: string | null;
-                externalVariantId: string | null;
-                sku: string | null;
-                name: string | null;
-                quantity: string | null;
-                price: string | null;
-                raw: Record<string, unknown>;
-              }> = [];
-              for (const m of toWrite) {
-                for (const [idx, line] of m._lineItems.entries()) {
-                  lineValues.push({
-                    id: stableId(
-                      "rline",
-                      params.tenantId,
-                      m.externalId,
-                      String(idx),
-                    ),
-                    tenantId: params.tenantId,
-                    receiptId: m.id,
-                    externalItemId: asString(line.item_id),
-                    externalVariantId: asString(line.variant_id),
-                    sku: asString(line.sku),
-                    name:
-                      asString(line.item_name) ?? asString(line.name) ?? null,
-                    quantity: asNumberString(line.quantity),
-                    price:
-                      asNumberString(line.price) ??
-                      asNumberString(
-                        (line.total_money as { amount?: unknown } | undefined)
-                          ?.amount,
-                      ) ??
-                      asNumberString(line.total_money),
-                    raw: line,
+                    },
                   });
-                }
               }
-              for (const batch of chunk(lineValues, 200)) {
-                if (!batch.length) continue;
-                await db.insert(mirroredReceiptLines).values(batch);
-                stats.receiptLines += batch.length;
+              const cols = getTableColumns(mirroredReceiptLines);
+              const ex = (k: keyof typeof cols) => sql.raw(`excluded."${cols[k].name}"`);
+              for (const batch of chunk(linesToWrite, 300)) {
+                await tx
+                  .insert(mirroredReceiptLines)
+                  .values(batch)
+                  .onConflictDoUpdate({
+                    target: mirroredReceiptLines.id,
+                    set: {
+                      externalItemId: ex("externalItemId"),
+                      externalVariantId: ex("externalVariantId"),
+                      sku: ex("sku"),
+                      name: ex("name"),
+                      quantity: ex("quantity"),
+                      price: ex("price"),
+                      raw: ex("raw"),
+                    },
+                  });
               }
-            }
-
-            await emit({
-              resource: "receipts",
-              phase: "page",
-              page: meta.page,
-              upserted: stats.receipts,
-              skipped: stats.receiptsSkipped,
-              lines: stats.receiptLines,
-              message: `Recibos · pág ${meta.page} · ${stats.receipts} upserts · ${stats.receiptsSkipped} sin cambios · ${stats.receiptLines} líneas`,
             });
-          },
+          }
+          c.created += created;
+          c.updated += toWrite.length - created;
+          lc.created += linesCreated;
+          lc.updated += linesToWrite.length - linesCreated;
+          lc.skipped += linesSkipped;
+          stats.receipts = c.created + c.updated;
+          stats.receiptsSkipped = c.skipped;
+          stats.receiptLines = lc.created + lc.updated;
+          await tick("receipts", "Recibos", c, meta.page, step, windowFraction(receiptPlan.from, mapped.at(-1)?.receiptDate ?? null));
         },
-      );
-      stats.receiptPages = pageResult.pages;
-      await upsertHistoryCursor({
-        tenantId: params.tenantId,
-        connectionId: params.connectionId,
-        resource: "receipts",
-        watermarkAt: maxWatermark ?? new Date(),
-        cursor: pageResult.nextCursor ?? null,
-      });
-      await emit({
-        resource: "receipts",
-        phase: "done",
-        upserted: stats.receipts,
-        skipped: stats.receiptsSkipped,
-        lines: stats.receiptLines,
-        message: `Recibos: ${stats.receipts} upserts · ${stats.receiptsSkipped} omitidos · ${stats.receiptPages} págs`,
-      });
-    }
+      },
+    );
+    stats.receiptPages = result.pages;
+    await finishResource("receipts", "Recibos", receiptPlan, seen, result);
+    await done("receipts", "Recibos", c);
+  }
 
-    const since =
-      sinceByResource.receipts?.since ??
-      sinceByResource.shifts?.since ??
-      LOYVERSE_HISTORY_DEFAULT_SINCE;
-    const message = anyResumed
-      ? `Incremental OK: turnos ${stats.shifts} (+${stats.shiftsSkipped} omitidos), recibos ${stats.receipts} (+${stats.receiptsSkipped} omitidos), líneas ${stats.receiptLines}`
-      : `Histórico OK desde ${since}: turnos ${stats.shifts}, recibos ${stats.receipts}, líneas ${stats.receiptLines}`;
-    await db
-      .update(syncRuns)
-      .set({
-        status: "ok",
-        finishedAt: new Date(),
-        stats,
-        error: null,
-      })
-      .where(eq(syncRuns.id, runId));
+  const after = await countHistory(tenantId);
+  if (after.some((n, i) => n < before[i])) {
+    throw new Error("La verificación de integridad detectó menos registros de historial que antes de sincronizar.");
+  }
+  return out;
+}
 
-    await emit({ resource: "all", phase: "done", message });
-    return { ok: true, message, since, resumed: anyResumed, stats };
+/**
+ * Shifts + Receipts sync (official GET only).
+ * Incremental by default, but only once the full window is known to be stored.
+ */
+export async function pullLoyverseHistory(
+  params: HistoryParams & { runId?: string },
+): Promise<HistoryPullResult> {
+  const full = Boolean(params.forceFull) || params.resume === false;
+  const tracker = await startSyncTracker({
+    tenantId: params.tenantId,
+    connectionId: params.connectionId,
+    block: "history",
+    mode: full ? "full" : "incremental",
+    runId: params.runId,
+  });
+  const out = newHistoryResult();
+  try {
+    await syncHistoryInto(params, out, (p) => tracker.progress(p, out.summary));
+    const parts = [
+      out.summary.shifts && `Turnos: ${describeCounts(out.summary.shifts)}`,
+      out.summary.receipts && `Recibos: ${describeCounts(out.summary.receipts)}`,
+    ].filter(Boolean);
+    const message = parts.join(" | ");
+    await tracker.finish({ ok: true, stats: out.stats, summary: out.summary, notes: out.notes });
+    await params.onProgress?.({ resource: "all", phase: "done", message });
+    return { ok: true, message, ...out };
   } catch (err) {
-    const since =
-      sinceByResource.receipts?.since ??
-      sinceByResource.shifts?.since ??
-      LOYVERSE_HISTORY_DEFAULT_SINCE;
-    const message = err instanceof Error ? err.message : "error histórico";
-    await db
-      .update(syncRuns)
-      .set({
-        status: "error",
-        finishedAt: new Date(),
-        stats,
-        error: message,
-      })
-      .where(eq(syncRuns.id, runId));
-    await emit({ resource: "all", phase: "error", message });
-    return { ok: false, message, since, resumed: anyResumed, stats };
+    const message = syncErrorMessage(err, "Error al sincronizar turnos y recibos");
+    await tracker.finish({ ok: false, stats: out.stats, summary: out.summary, notes: out.notes, error: message });
+    await params.onProgress?.({ resource: "all", phase: "error", message });
+    return { ok: false, message, ...out };
   }
 }

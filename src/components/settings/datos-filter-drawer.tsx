@@ -1015,7 +1015,7 @@ export function applyDatosFilters(
       resource === "ponche_horas"
     ) {
       const dateVal =
-        row.fecha ?? row.entrada ?? row.documentDate ?? row.clockInAt;
+        row.fecha ?? row.entrada ?? row.documentDate ?? row.clockInAt ?? row.salida;
       if (!matchesDateRange(dateVal, filters.dateFrom, filters.dateTo)) {
         return false;
       }

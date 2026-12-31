@@ -147,6 +147,7 @@ export async function POST(req: NextRequest) {
         since: result.since,
         resumed: result.resumed,
         stats: result.stats,
+        summary: result.summary,
         message: result.message,
       });
     }
@@ -163,6 +164,7 @@ export async function POST(req: NextRequest) {
       connectionId,
       kind,
       stats: result.stats,
+      summary: result.summary,
       message: result.message,
     });
   } catch (err) {
@@ -178,6 +180,6 @@ export async function GET() {
       "POST /api/integrations/loyverse/sync?mode=inline|queue&kind=backfill|incremental|historical&since=ISO&resources=shifts,receipts&resume=1|0&force=1",
     historicalDefaultSince: LOYVERSE_HISTORY_DEFAULT_SINCE,
     notes:
-      "historical resumes from sync_cursors by default (resume=1). Pass force=1 for full window from 2026-01-01.",
+      "historical resumes from sync_cursors only after the full window from 2026-01-01 was downloaded. Pass force=1 to re-read that window. History is never deleted.",
   });
 }

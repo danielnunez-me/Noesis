@@ -105,6 +105,7 @@ async function rawFetch(
     ...rest,
     headers,
     redirect: "manual",
+    signal: rest.signal ?? AbortSignal.timeout(45_000),
   });
   parseSetCookie(res.headers, jar);
   return res;
@@ -211,6 +212,12 @@ export async function ensureBoSession(opts?: {
   };
 }
 
+async function sessionAlive(): Promise<boolean> {
+  const check = await rawFetch(LOYVERSE_BO_PATHS.isLogged, { method: "GET" });
+  const json = (await check.json().catch(() => null)) as unknown;
+  return asRecord(json)?.status === true;
+}
+
 export async function boFetch(
   path: string,
   init: RequestInit = {},
@@ -218,10 +225,12 @@ export async function boFetch(
 ): Promise<Response> {
   await ensureBoSession();
   const res = await rawFetch(path, init);
-  if (
-    (res.status === 401 || res.status === 403) &&
-    opts?.retryAuth !== false
-  ) {
+  // 403 also means "this document is not accessible"; only re-login when the
+  // session itself is gone, so one bad id cannot trigger a login storm.
+  const expired =
+    res.status === 401 ||
+    (res.status === 403 && opts?.retryAuth !== false && !(await sessionAlive()));
+  if (expired && opts?.retryAuth !== false) {
     await ensureBoSession({ force: true });
     return rawFetch(path, init);
   }

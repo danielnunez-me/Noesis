@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { SyncButton } from "@/components/integrations/sync-button";
+import { SyncCenter } from "@/components/integrations/sync-center";
 import {
   SETTINGS_CONTENT_TOP,
   SETTINGS_PAGE_HEADER,
@@ -356,7 +356,7 @@ export function IntegrationsPanel({
         </p>
       ) : (
         <div
-          className={`${SETTINGS_CONTENT_TOP} grid gap-4 lg:grid-cols-[16rem_minmax(0,1fr)]`}
+          className={`${SETTINGS_CONTENT_TOP} grid grid-cols-1 items-start gap-4 lg:grid-cols-[16rem_minmax(0,1fr)]`}
         >
           <aside className="rounded-lg border border-[var(--border)]">
             <div className="flex items-center justify-between gap-2 border-b border-[var(--border)] px-3 py-2.5">
@@ -408,7 +408,7 @@ export function IntegrationsPanel({
             </ul>
           </aside>
 
-          <section className="flex min-h-[28rem] flex-col rounded-lg border border-[var(--border)]">
+          <section className="flex min-h-[28rem] min-w-0 flex-col rounded-lg border border-[var(--border)]">
             {connectOpen ? (
               <>
                 <div className="border-b border-[var(--border)] px-4 py-3">
@@ -512,7 +512,10 @@ export function IntegrationsPanel({
                   </div>
                 </div>
 
-                <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
+                <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-3 sm:p-4">
+                  <div className="pb-3">
+                    <SyncCenter />
+                  </div>
                   <div className="rounded-md border border-[var(--border)]">
                     <div className="border-b border-[var(--border)] px-3 py-2">
                       <h4 className="text-sm font-medium">Credenciales</h4>
@@ -636,7 +639,7 @@ export function IntegrationsPanel({
                   <div className="rounded-md border border-[var(--border)]">
                     <div className="border-b border-[var(--border)] px-3 py-2">
                       <h4 className="text-sm font-medium">
-                        Webhooks y sincronización
+                        Conexión y webhooks
                       </h4>
                     </div>
                     <div className="space-y-3 px-3 py-3 text-sm">
@@ -651,7 +654,7 @@ export function IntegrationsPanel({
                           Encola sync incremental (BullMQ). No expone tokens.
                         </p>
                       </div>
-                      <div className="grid gap-1 text-xs text-[var(--muted-foreground)]">
+                      <div className="grid gap-1 break-all text-xs text-[var(--muted-foreground)]">
                         <p>
                           Authorize:{" "}
                           <span className="font-mono">{loy.authorizeUrl}</span>
@@ -675,49 +678,7 @@ export function IntegrationsPanel({
                           >
                             Probar estado API
                           </Button>
-                          {loy.patConfigured ? (
-                            <>
-                              <SyncButton
-                                kind="incremental"
-                                label="Sincronizar mirrors (incremental)"
-                              />
-                              <SyncButton
-                                kind="historical"
-                                label="Actualizar turnos + recibos (solo nuevos)"
-                                resources="shifts,receipts"
-                              />
-                              <SyncButton
-                                kind="historical"
-                                forceFull
-                                label="Re-sync completo turnos + recibos"
-                                resources="shifts,receipts"
-                              />
-                            </>
-                          ) : null}
-                          <SyncButton
-                            kind="backoffice"
-                            label={
-                              loy.backofficeConfigured
-                                ? "Sync Back Office (solo nuevos/cambios)"
-                                : "Probar Sync Back Office (faltan credenciales)"
-                            }
-                            resources="purchase_orders,stock_adjustments,inventory_counts,timecards,timeclock"
-                          />
-                          {loy.backofficeConfigured ? (
-                            <SyncButton
-                              kind="backoffice"
-                              forceFull
-                              label="Re-sync completo Back Office"
-                              resources="purchase_orders,stock_adjustments,inventory_counts,timecards,timeclock"
-                            />
-                          ) : null}
                         </div>
-                        <p className="text-xs text-[var(--muted-foreground)]">
-                          Back Office usa login r.loyverse.com (no es la API
-                          pública). Por defecto reanuda desde watermarks y
-                          omite filas sin cambios; usa re-sync completo solo
-                          cuando haga falta.
-                        </p>
                         {statusProbe ? (
                           <p className="text-xs text-[var(--muted-foreground)]">
                             {statusProbe}

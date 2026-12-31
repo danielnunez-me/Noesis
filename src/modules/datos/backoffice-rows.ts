@@ -218,20 +218,19 @@ export async function loadBoDatosRows(params: {
     };
   }
 
-  // ponche_horas
+  // ponche_horas. Some timecards only have a clock-out.
+  const punchAt = sql`coalesce(${mirroredBoTimecards.clockInAt}, ${mirroredBoTimecards.clockOutAt})`;
   const rows = await db
     .select()
     .from(mirroredBoTimecards)
     .where(
       and(
         eq(mirroredBoTimecards.tenantId, tenantId),
-        dateFromAt
-          ? gte(mirroredBoTimecards.clockInAt, dateFromAt)
-          : undefined,
-        dateToAt ? lte(mirroredBoTimecards.clockInAt, dateToAt) : undefined,
+        dateFromAt ? sql`${punchAt} >= ${dateFromAt.toISOString()}::timestamptz` : undefined,
+        dateToAt ? sql`${punchAt} <= ${dateToAt.toISOString()}::timestamptz` : undefined,
       ),
     )
-    .orderBy(desc(mirroredBoTimecards.clockInAt))
+    .orderBy(desc(punchAt))
     .limit(limit);
   return {
     rows: rows.map((r) => ({

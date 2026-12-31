@@ -82,7 +82,7 @@ export class LoyverseConnector implements PosConnector {
   /**
    * Official cursor pagination helper (limit ≤ 250).
    * Calls only documented paths; does not invent endpoints.
-   * `maxPages` caps work for large histories (default 40).
+   * `maxPages` caps work for large histories (default 400).
    * Prefer `forEachPage` for large histories to avoid holding all rows in RAM.
    */
   async listAllPages(
@@ -105,7 +105,8 @@ export class LoyverseConnector implements PosConnector {
       collectionKey,
       query,
       {
-        maxPages: opts?.maxPages ?? 40,
+        maxPages: opts?.maxPages ?? 400,
+        strict: true,
         onPage: async (batch, meta) => {
           items.push(...batch);
           nextCursor = meta.nextCursor;
@@ -129,6 +130,8 @@ export class LoyverseConnector implements PosConnector {
       maxPages?: number;
       /** Pause between pages to stay under official 300 req / 300s. */
       pageDelayMs?: number;
+      /** Fail when the response lacks the collection instead of reading it as empty. */
+      strict?: boolean;
       onPage: (
         rows: Record<string, unknown>[],
         meta: { page: number; nextCursor: string | null },
@@ -147,7 +150,12 @@ export class LoyverseConnector implements PosConnector {
         limit: "250",
         cursor,
       })) as Record<string, unknown>;
-      const batchRaw = page[collectionKey];
+      const batchRaw = page?.[collectionKey];
+      if (opts.strict && !Array.isArray(batchRaw)) {
+        throw new Error(
+          `Loyverse API ${path}: respuesta inesperada sin la lista "${collectionKey}".`,
+        );
+      }
       const batch: Record<string, unknown>[] = [];
       if (Array.isArray(batchRaw)) {
         for (const row of batchRaw) {
@@ -262,10 +270,22 @@ export class LoyverseConnector implements PosConnector {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 45_000);
       try {
-        const res = await fetch(url, {
-          headers: { Authorization: `Bearer ${accessToken}` },
-          signal: controller.signal,
-        });
+        let res: Response;
+        try {
+          res = await fetch(url, {
+            headers: { Authorization: `Bearer ${accessToken}` },
+            signal: controller.signal,
+          });
+        } catch (err) {
+          if (attempt >= 3) throw err;
+          await sleep(1000 * 2 ** (attempt - 1));
+          continue;
+        }
+        if (res.status >= 500 && attempt < 3) {
+          await res.text().catch(() => "");
+          await sleep(1000 * 2 ** (attempt - 1));
+          continue;
+        }
         if (res.status === 429) {
           const retryAfterHeader = res.headers.get("retry-after");
           const retryAfterSec = Number(retryAfterHeader);
@@ -285,7 +305,7 @@ export class LoyverseConnector implements PosConnector {
           const text = await res.text();
           throw new Error(`Loyverse API ${path} ${res.status}: ${text}`);
         }
-        return res.json();
+        return await res.json();
       } finally {
         clearTimeout(timer);
       }

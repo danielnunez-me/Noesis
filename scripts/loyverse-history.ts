@@ -1,5 +1,6 @@
 /**
- * Shifts + Receipts → Postgres mirrors (resumes from watermarks by default).
+ * Shifts + Receipts → Postgres mirrors. Resumes from watermarks once the full
+ * window is stored; otherwise downloads it. Never deletes history.
  *
  *   npm run sync:history
  *   npm run sync:history -- --full
@@ -78,7 +79,7 @@ async function main() {
   });
 
   console.info("[sync:history] done", JSON.stringify(result, null, 2));
-  if (!result.ok) process.exit(1);
+  process.exit(result.ok ? 0 : 1);
 }
 
 main().catch((err) => {

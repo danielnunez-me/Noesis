@@ -110,6 +110,10 @@ Gemini and Loyverse credentials are **only** configured via Coolify environment 
 - Per-resource **incremental watermarks** in `sync_cursors` (`updated_at_min` / `created_at_min` where the official docs allow).
 - Chat tools (`query_sales`, `query_inventory`, `query_products`, `query_customers`, `query_employees`, `query_suppliers`, `query_manual_entries`, `sync_status`) read **Postgres only**.
 - Loyverse HTTP only during sync / webhook / manual `POST /api/integrations/loyverse/sync`.
+- `/settings/integraciones` groups sync into three cards (API Oficial, Turnos y recibos, Back Office) served by `GET/POST /api/integrations/loyverse/sync-center`. Runs execute in the background; progress and created/updated/skipped counts live in `sync_runs.stats`.
+- Shifts and receipts are written only by `src/modules/sync/loyverse-history.ts`, which never deletes. Incremental resume requires recorded coverage (`sync_cursors.cursor = covered_from:<iso>`); without it the next sync downloads everything since 2026-01-01. Shifts are re-read over the whole covered range because Loyverse lists them only once closed. Truncated downloads fail and do not advance the cursor.
+- Back Office sync compares every listed document, re-reads open documents and recent purchase orders, and reads timecards from 2026-01-01 (35-day lookback afterwards).
+- Tests: `npm test`. Set `SYNC_TEST_DATABASE_URL` to a migrated scratch database to include the sync integration tests.
 
 ## UI (Spanish)
 

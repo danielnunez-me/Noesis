@@ -112,3 +112,14 @@ export function isBoOk(payload: unknown): boolean {
   if (root.status === true) return true;
   return false;
 }
+
+/** ownercab reports many failures as HTTP 200 with result "error". */
+export function boFailure(payload: unknown): string | null {
+  const root = asRecord(payload);
+  if (!root) return Array.isArray(payload) ? null : "respuesta vacía";
+  const result = asString(root.result)?.toLowerCase();
+  if (result && result !== "ok") {
+    return asString(root.message) ?? asString(root.error) ?? `result=${result}`;
+  }
+  return null;
+}
