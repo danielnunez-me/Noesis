@@ -11,3 +11,4 @@ Modular monolith boundaries (Phase 1 scaffold):
 | loyverse | `integrations/loyverse/` | OAuth, encrypt, official API paths |
 | sync | `sync/jobs/` | BullMQ Loyverse job stubs |
 | ai | `ai/` | Gemini tools (tenant-scoped placeholders) |
+| accounting | `accounting/` | Contabilidad: native functions registry, report engine, PDF export (no AI) |

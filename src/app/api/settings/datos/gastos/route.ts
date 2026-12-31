@@ -113,7 +113,7 @@ export async function POST(req: NextRequest) {
     Boolean(body.materialize) ||
     Boolean(body.esProyectado) ||
     Boolean(projected);
-  let recurringId =
+  const recurringId =
     String(body.recurringId ?? body.recurrenteId ?? projected?.templateId ?? "").trim() ||
     null;
   const occurrenceYmd =

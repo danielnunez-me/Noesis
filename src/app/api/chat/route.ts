@@ -5,6 +5,7 @@ import { isGeminiConfigured } from "@/lib/env";
 import { getAppSession } from "@/lib/auth/session";
 import { createTenantTools } from "@/modules/ai/tools";
 import { resolveDataTenantId } from "@/lib/tenancy/data-tenant";
+import { accountingChatGuidance } from "@/modules/accounting/functions";
 
 /**
  * Conversational AI (Spanish) with tool-calling over Postgres mirrors.
@@ -84,6 +85,7 @@ export async function POST(req: NextRequest) {
         "Las herramientas leen SOLO mirrors/manual en Postgres (no Loyverse en caliente).",
         "Si el mirror está vacío, indica que hay que ejecutar sync.",
         "Nunca inventes cifras de ventas o inventario.",
+        ...(agent === "contabilidad" ? [accountingChatGuidance()] : []),
       ].join(" "),
       messages: messages.map((m) => ({
         role: m.role as "user" | "assistant" | "system",

@@ -33,7 +33,9 @@ export function ModuleChat({ agent }: { agent: string }) {
   const agentLabel = isGeneral ? "Chat" : (mod?.name ?? agentKey);
   const greeting = isGeneral
     ? "Hola. Soy NOESIS. Pregunta por ventas, inventario, clientes o el estado de sync."
-    : mod
+    : agentKey === "contabilidad"
+      ? "Hola. Soy el asistente de **Contabilidad**. Te explico cómo usar las herramientas del módulo y resuelvo dudas rápidas de tu negocio. Para un reporte completo usa [Generar Contabilidad](/modulos/contabilidad/generar)."
+      : mod
       ? `Hola. Soy el agente de **${mod.name}** en NOESIS. ${mod.short}. Puedo consultar mirrors de Postgres (Loyverse sync) y datos manuales.`
       : "Hola. Soy NOESIS. Pregunta por ventas, inventario, clientes o el estado de sync.";
 

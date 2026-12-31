@@ -25,9 +25,9 @@ export const ERP_MODULES: ErpModule[] = [
   {
     slug: "contabilidad",
     name: "Contabilidad",
-    short: "Libros y cierres",
+    short: "Resultados y reportes",
     description:
-      "Resúmenes contables, conciliaciones y vistas de cierre. El agente te guía con lenguaje natural.",
+      "Calcula los resultados de tu negocio y genera reportes a partir de tus ventas, compras, gastos y nómina.",
     agent: "contabilidad",
   },
   {
