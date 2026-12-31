@@ -327,7 +327,7 @@ export function buildReport(args: {
     warnings: result.warnings,
     notes: [
       ...result.notes,
-      "Base de caja: solo se cuentan gastos y pagos de nómina pagados. Se excluyen registros eliminados, recibos cancelados y gastos anulados.",
+      `${result.costBasis === "cogs" ? "Solo" : "Base de caja: solo"} se cuentan gastos y pagos de nómina pagados. Se excluyen registros eliminados, recibos cancelados y gastos anulados.`,
     ],
   };
 }

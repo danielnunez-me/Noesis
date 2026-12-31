@@ -7,6 +7,7 @@ import { cn } from "@/lib/utils";
 import {
   ACCOUNTING_SOURCES,
   COST_BASIS_LABELS,
+  DEFAULT_COST_BASIS,
   configError,
   defaultInclude,
   type AccountingConfig,
@@ -34,7 +35,7 @@ function presets(today: string) {
 
 const COST_HINTS: Record<CostBasis, string> = {
   purchases: "Lo que compraste y recibiste en el período.",
-  cogs: "El costo de los artículos que vendiste.",
+  cogs: "Recomendado. El costo de los artículos que vendiste.",
 };
 
 async function post(url: string, body: unknown) {
@@ -51,7 +52,7 @@ export function GenerateAccounting({ today }: { today: string }) {
     from: ranges[0].from,
     to: ranges[0].to,
     include: defaultInclude(),
-    costBasis: "purchases",
+    costBasis: DEFAULT_COST_BASIS,
   });
   const [report, setReport] = useState<AccountingReport | null>(null);
   const [busy, setBusy] = useState<"generate" | "export" | null>(null);

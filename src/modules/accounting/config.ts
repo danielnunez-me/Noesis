@@ -35,11 +35,13 @@ export const ACCOUNTING_SOURCES = [
 ] as const;
 
 export type AccountingSource = (typeof ACCOUNTING_SOURCES)[number]["key"];
-export type CostBasis = "purchases" | "cogs";
+export type CostBasis = "cogs" | "purchases";
+
+export const DEFAULT_COST_BASIS: CostBasis = "cogs";
 
 export const COST_BASIS_LABELS: Record<CostBasis, string> = {
-  purchases: "Compras del período",
   cogs: "Costo de lo vendido (recibos)",
+  purchases: "Compras del período",
 };
 
 const MAX_RANGE_DAYS = 366 * 5;
@@ -105,7 +107,7 @@ const schema = z.object({
     staffExpenses: z.boolean(),
     partners: z.boolean(),
   }),
-  costBasis: z.enum(["purchases", "cogs"]).default("purchases"),
+  costBasis: z.enum(["purchases", "cogs"]).default(DEFAULT_COST_BASIS),
 });
 
 export function parseAccountingConfig(

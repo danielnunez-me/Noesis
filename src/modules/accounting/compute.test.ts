@@ -90,6 +90,20 @@ test("cost basis and omitted sources", () => {
   assert.equal(noSales.partners!.distributed, 0);
 });
 
+test("cost of goods sold is the default cost basis", () => {
+  const body = { from: "2026-01-01", to: "2026-01-31", include: defaultInclude() };
+  const parsed = parseAccountingConfig(body);
+  assert.ok("config" in parsed);
+  assert.equal(parsed.config.costBasis, "cogs");
+  const r = computeAccounting(input, parsed.config);
+  assert.equal(r.costBasis, "cogs");
+  assert.equal(r.totals.cost, 360);
+  assert.equal(r.purchases!.total, 300);
+  const alt = parseAccountingConfig({ ...body, costBasis: "purchases" });
+  assert.ok("config" in alt);
+  assert.equal(computeAccounting(input, alt.config).totals.cost, 300);
+});
+
 test("purchase edge cases", () => {
   assert.deepEqual(purchaseAmounts(po({ total: 80, items: null, landed: null })), { items: 8000, landed: 0 });
   assert.deepEqual(purchaseAmounts(po({ total: 90, items: 80, localEdit: true })), { items: 9000, landed: 0 });
