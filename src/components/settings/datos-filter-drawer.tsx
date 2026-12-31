@@ -736,6 +736,7 @@ function relevantKeys(resource: ResourceId): (keyof DatosFilters)[] {
         "payrollEmployeeName",
         "expenseCategory",
         "payrollFrequency",
+        "expensePaymentMethod",
         "payrollStatus",
         "minTotal",
         "maxTotal",
@@ -1157,9 +1158,8 @@ export function applyDatosFilters(
       if (!exact(filters.payrollEmployeeName, "empleado")) return false;
       if (!exact(filters.payrollStatus, "estado")) return false;
       if (!exact(filters.payrollFrequency, "frecuencia")) return false;
-      if (fixed) {
-        if (!exact(filters.expensePaymentMethod, "metodoPago")) return false;
-      } else {
+      if (!exact(filters.expensePaymentMethod, "metodoPago")) return false;
+      if (!fixed) {
         if (!exact(filters.expenseCategory, "categoria")) return false;
         if (
           !staffExpenseInRange(
@@ -2137,7 +2137,8 @@ export function DatosFilterDrawer(props: {
                   ),
                 ]}
               />
-              {resource === "nomina_fija" && (
+              {(resource === "nomina_fija" ||
+                resource === "gastos_personal") && (
                 <SelectField
                   label="Método de pago"
                   value={draft.expensePaymentMethod}

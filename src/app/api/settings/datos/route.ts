@@ -37,6 +37,7 @@ import {
   mapRecurringTemplate,
 } from "@/modules/datos/project-expenses";
 import { loadPayrollPlanRows } from "@/modules/datos/payroll-plan-store";
+import { generatePayrollPayments } from "@/modules/datos/payroll-payments";
 import {
   isBoDatosResource,
   loadBoDatosRows,
@@ -647,6 +648,8 @@ export async function GET(req: NextRequest) {
   }
 
   if (resource === "nomina") {
+    // Derived from schedules already saved for this tenant. Idempotent.
+    await generatePayrollPayments(tenantId);
     const rows = await db
       .select()
       .from(payrollRuns)
@@ -663,6 +666,7 @@ export async function GET(req: NextRequest) {
                 lower(${payrollRuns.employeeName}) like ${needle}
                 or lower(${payrollRuns.employeeExternalId}) like ${needle}
                 or lower(coalesce(${payrollRuns.notes}, '')) like ${needle}
+                or lower(coalesce(${payrollRuns.concept}, '')) like ${needle}
                 or lower(${payrollRuns.status}) like ${needle}
               )`
             : undefined,
@@ -680,6 +684,7 @@ export async function GET(req: NextRequest) {
         id: r.id,
         empleado: r.employeeName,
         employeeExternalId: r.employeeExternalId,
+        concepto: r.concept ?? "—",
         periodoInicio: r.periodStart,
         periodoFin: r.periodEnd,
         salarioBase: r.baseSalary,

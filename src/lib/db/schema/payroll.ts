@@ -1,9 +1,12 @@
+import { sql } from "drizzle-orm";
 import {
+  date,
   index,
   numeric,
   pgTable,
   text,
   timestamp,
+  uniqueIndex,
 } from "drizzle-orm/pg-core";
 import { tenants } from "./tenancy";
 import { user } from "./auth";
@@ -52,6 +55,15 @@ export const payrollRuns = pgTable(
     /** pendiente | pagado */
     status: text("status").notNull().default("pendiente"),
     notes: text("notes"),
+    /**
+     * Generated payment identity: nomina_fija | gastos_personal, the source
+     * row id and the scheduled day. Null on manually entered payments.
+     */
+    sourceKind: text("source_kind"),
+    sourceId: text("source_id"),
+    occurrenceDate: date("occurrence_date"),
+    /** Concept snapshot for generated staff-expense payments. */
+    concept: text("concept"),
     deletedAt: timestamp("deleted_at", { withTimezone: true }),
     createdAt: timestamp("created_at", { withTimezone: true })
       .notNull()
@@ -72,12 +84,21 @@ export const payrollRuns = pgTable(
     ),
     index("payroll_runs_tenant_status_idx").on(t.tenantId, t.status),
     index("payroll_runs_tenant_deleted_idx").on(t.tenantId, t.deletedAt),
+    index("payroll_runs_tenant_source_idx").on(
+      t.tenantId,
+      t.sourceKind,
+      t.sourceId,
+    ),
+    // Includes soft-deleted rows so a deleted generated payment stays deleted.
+    uniqueIndex("payroll_runs_generated_occurrence_uidx")
+      .on(t.tenantId, t.sourceKind, t.sourceId, t.occurrenceDate)
+      .where(sql`${t.sourceId} is not null`),
   ],
 );
 
 /**
  * Solo Local — Nómina Fija (recurring salary per employee; never Loyverse).
- * Does not create payroll_runs rows.
+ * Occurrences on or before today become paid payroll_runs rows.
  */
 export const fixedPayroll = pgTable(
   "fixed_payroll",
@@ -138,6 +159,7 @@ export const staffExpenses = pgTable(
     amount: numeric("amount", { precision: 18, scale: 4 }).notNull(),
     /** unico | diario | semanal | quincenal | mensual | anual */
     frequency: text("frequency").notNull().default("unico"),
+    paymentMethod: text("payment_method").notNull().default("transferencia"),
     /** Expense date when unico; schedule anchor otherwise. */
     expenseDate: timestamp("expense_date", { withTimezone: true }).notNull(),
     /** unico: pendiente | pagado. Recurring: activo | inactivo. */

@@ -59,6 +59,7 @@ export function mapStaffExpense(r: StaffRow) {
     categoria: r.category,
     monto: r.amount,
     frecuencia: r.frequency,
+    metodoPago: r.paymentMethod,
     fecha: ymdFromUnknown(r.expenseDate),
     proximoPago: staffNextPayment(r),
     estado: r.status,
@@ -109,7 +110,7 @@ export async function loadPayrollPlanRows(opts: {
   const needle = opts.q.trim().toLowerCase();
   const filtered = needle
     ? rows.filter((r) =>
-        [r.empleado, r.concepto, r.categoria, r.estado, r.notas]
+        [r.empleado, r.concepto, r.categoria, r.estado, r.metodoPago, r.notas]
           .filter(Boolean)
           .join(" ")
           .toLowerCase()
@@ -332,6 +333,11 @@ export const saveStaffExpense = handler(async (req) => {
     frequency,
     expenseDate: noon(dayOf(body.expenseDate, "Fecha")),
     status: oneOf(body.status ?? statuses[0], statuses, "Estado"),
+    paymentMethod: oneOf(
+      body.paymentMethod ?? "transferencia",
+      PAYROLL_PAYMENT_METHODS.map((m) => m.value),
+      "Método de pago",
+    ),
     notes: text(body.notes) || null,
     updatedAt: new Date(),
   };

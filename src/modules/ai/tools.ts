@@ -52,6 +52,7 @@ import {
   staffNextPayment,
 } from "@/modules/datos/payroll-plan-store";
 import { ymdFromUnknown } from "@/modules/datos/recurring-occurrences";
+import { generatePayrollPayments } from "@/modules/datos/payroll-payments";
 
 function likeNeedle(q: string) {
   return `%${q.trim().toLowerCase()}%`;
@@ -1025,7 +1026,7 @@ export function createTenantTools(tenantId: string | null) {
 
     query_payroll: tool({
       description:
-        "Consulta movimientos y pagos de nómina Solo Local vinculados a empleados. Para sueldos fijos usa query_fixed_payroll y para gastos de personal query_staff_expenses. Excluye soft-deleted. Nunca Loyverse.",
+        "Consulta movimientos y pagos de nómina Solo Local. Incluye los pagos ya realizados (estado pagado) generados desde Nómina Fija y Gastos de Personal, con fecha, monto y método de pago. No incluye pagos futuros ni soft-deleted. Las condiciones pactadas están en query_fixed_payroll y query_staff_expenses; no las sumes otra vez como si fueran pagos adicionales. Nunca Loyverse.",
       inputSchema: z.object({
         employeeName: z.string().optional(),
         status: z.enum(["pendiente", "pagado"]).optional(),
@@ -1041,6 +1042,7 @@ export function createTenantTools(tenantId: string | null) {
           };
         }
         try {
+          await generatePayrollPayments(tenantId);
           const db = getDb();
           const conditions = [
             eq(payrollRuns.tenantId, tenantId),
@@ -1076,6 +1078,8 @@ export function createTenantTools(tenantId: string | null) {
               paymentMethod: payrollRuns.paymentMethod,
               paidAt: payrollRuns.paidAt,
               status: payrollRuns.status,
+              concept: payrollRuns.concept,
+              sourceKind: payrollRuns.sourceKind,
             })
             .from(payrollRuns)
             .where(and(...conditions))
@@ -1110,7 +1114,7 @@ export function createTenantTools(tenantId: string | null) {
 
     query_fixed_payroll: tool({
       description:
-        "Consulta la nómina fija (recurrente) Solo Local: salario base por empleado, frecuencia de pago, método, estado y próximo pago. Úsala para sueldos fijos o próximos pagos de nómina. Son condiciones pactadas, no pagos realizados. Excluye soft-deleted. Nunca Loyverse.",
+        "Consulta la nómina fija (recurrente) Solo Local: salario base por empleado, frecuencia de pago, método, estado y próximo pago. Úsala para sueldos fijos o próximos pagos de nómina. Son condiciones pactadas; los pagos ya realizados están en query_payroll. Excluye soft-deleted. Nunca Loyverse.",
       inputSchema: z.object({
         employeeName: z.string().optional(),
         status: z.enum(RECURRING_STATUSES).optional(),
@@ -1182,7 +1186,7 @@ export function createTenantTools(tenantId: string | null) {
 
     query_staff_expenses: tool({
       description:
-        "Consulta gastos de personal Solo Local (seguro médico, seguro social, comida, transporte, bonos, beneficios fijos), por empleado o generales. frequency=unico es un gasto puntual en expenseDate; las demás frecuencias son recurrentes desde expenseDate con nextPayment. Excluye soft-deleted. Nunca Loyverse.",
+        "Consulta gastos de personal Solo Local (seguro médico, seguro social, comida, transporte, bonos, beneficios fijos), por empleado o generales, con método de pago. frequency=unico es un gasto puntual en expenseDate; las demás frecuencias son recurrentes desde expenseDate con nextPayment. Los pagos ya realizados aparecen en query_payroll. Excluye soft-deleted. Nunca Loyverse.",
       inputSchema: z.object({
         employeeName: z
           .string()
@@ -1268,6 +1272,7 @@ export function createTenantTools(tenantId: string | null) {
               concept: r.concept,
               amount: r.amount,
               frequency: r.frequency,
+              paymentMethod: r.paymentMethod,
               expenseDate: ymdFromUnknown(r.expenseDate),
               nextPayment: staffNextPayment(r),
               status: r.status,

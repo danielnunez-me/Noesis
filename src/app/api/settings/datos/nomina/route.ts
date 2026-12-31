@@ -9,6 +9,10 @@ import { PERMISSIONS } from "@/modules/rbac/permissions";
 import { getDb } from "@/lib/db/client";
 import { mirroredEmployees, payrollRuns } from "@/lib/db/schema";
 import { resolveDataTenantId } from "@/lib/tenancy/data-tenant";
+import {
+  GENERAL_PAYROLL_EMPLOYEE_ID,
+  generatePayrollPayments,
+} from "@/modules/datos/payroll-payments";
 
 function asAmount(v: unknown, fallback = "0"): string | null {
   if (v == null || v === "") return fallback;
@@ -169,19 +173,37 @@ export async function POST(req: NextRequest) {
   });
 
   const db = getDb();
-  const emp = await db.query.mirroredEmployees.findFirst({
-    where: and(
-      eq(mirroredEmployees.tenantId, tenantId),
-      eq(mirroredEmployees.externalId, employeeExternalId),
-    ),
-  });
-  const employeeName =
-    String(body.employeeName ?? body.empleadoNombre ?? "").trim() ||
-    emp?.name?.trim() ||
-    employeeExternalId;
-
   const now = new Date();
   const id = String(body.id ?? "").trim() || randomUUID();
+  const existing = await db.query.payrollRuns.findFirst({
+    where: and(eq(payrollRuns.id, id), eq(payrollRuns.tenantId, tenantId)),
+  });
+  // "General" is only valid on a generated staff expense that already uses it.
+  const generalOk =
+    employeeExternalId === GENERAL_PAYROLL_EMPLOYEE_ID &&
+    existing?.employeeExternalId === GENERAL_PAYROLL_EMPLOYEE_ID;
+  const emp = generalOk
+    ? null
+    : await db.query.mirroredEmployees.findFirst({
+        where: and(
+          eq(mirroredEmployees.tenantId, tenantId),
+          eq(mirroredEmployees.externalId, employeeExternalId),
+        ),
+      });
+  if (
+    employeeExternalId === GENERAL_PAYROLL_EMPLOYEE_ID &&
+    !generalOk
+  ) {
+    return NextResponse.json(
+      { error: "Empleado no encontrado" },
+      { status: 400 },
+    );
+  }
+  const employeeName = generalOk
+    ? existing!.employeeName
+    : String(body.employeeName ?? body.empleadoNombre ?? "").trim() ||
+      emp?.name?.trim() ||
+      employeeExternalId;
   const values = {
     employeeExternalId,
     employeeName,
@@ -199,10 +221,6 @@ export async function POST(req: NextRequest) {
     notes: String(body.notes ?? body.notas ?? "").trim() || null,
     updatedAt: now,
   };
-
-  const existing = await db.query.payrollRuns.findFirst({
-    where: and(eq(payrollRuns.id, id), eq(payrollRuns.tenantId, tenantId)),
-  });
 
   if (existing) {
     if (existing.deletedAt) {
@@ -240,6 +258,7 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: "No autenticado" }, { status: 401 });
   }
   const tenantId = resolveDataTenantId(session.tenantId);
+  await generatePayrollPayments(tenantId);
   const includeDeleted =
     req.nextUrl.searchParams.get("includeDeleted") === "1";
   const limit = Math.min(

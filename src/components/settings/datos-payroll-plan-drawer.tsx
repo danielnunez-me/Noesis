@@ -204,6 +204,7 @@ export function DatosPayrollPlanDrawer({
                   category,
                   concept,
                   amount,
+                  paymentMethod: method,
                   expenseDate: date,
                   notes,
                 },
@@ -373,6 +374,13 @@ export function DatosPayrollPlanDrawer({
                 </Field>
                 {amountField}
                 {frequencyField}
+                <Field label="Método de pago *">
+                  <Select
+                    value={method}
+                    onChange={setMethod}
+                    options={PAYROLL_PAYMENT_METHODS}
+                  />
+                </Field>
                 {dateField}
                 {statusField}
               </>

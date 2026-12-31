@@ -507,6 +507,35 @@ const TURNOS_COL_ORDER = [
   "id",
 ];
 
+/** Movimientos / Pagos: fecha, monto, método y estado first. */
+const NOMINA_COL_ORDER = [
+  "empleado",
+  "concepto",
+  "fechaPago",
+  "totalNeto",
+  "metodoPago",
+  "estado",
+  "periodoInicio",
+  "periodoFin",
+  "salarioBase",
+  "horasExtra",
+  "comisiones",
+  "bonos",
+  "deducciones",
+  "notas",
+  "updatedAt",
+  "id",
+];
+
+const NOMINA_DEFAULT_VISIBLE = [
+  "empleado",
+  "concepto",
+  "fechaPago",
+  "totalNeto",
+  "metodoPago",
+  "estado",
+];
+
 const GASTOS_MOV_COL_ORDER = [
   "fecha",
   "categoria",
@@ -734,6 +763,15 @@ function formatRowCell(
 ): string {
   const v = row[key];
   if (
+    resource === "nomina" &&
+    (key === "fechaPago" || key === "periodoInicio" || key === "periodoFin")
+  ) {
+    if (v == null || v === "") return "—";
+    const raw = v instanceof Date ? v.toISOString() : String(v);
+    const m = raw.match(/^(\d{4}-\d{2}-\d{2})/);
+    if (m) return m[1];
+  }
+  if (
     (resource === "nomina_fija" || resource === "gastos_personal") &&
     typeof v === "string"
   ) {
@@ -775,6 +813,10 @@ function defaultVisibleCols(
   }
   if (resource === "nomina_fija" || resource === "gastos_personal") {
     return all.filter((k) => k !== "id" && k !== "updatedAt");
+  }
+  if (resource === "nomina") {
+    const preferred = NOMINA_DEFAULT_VISIBLE.filter((k) => all.includes(k));
+    return preferred.length ? preferred : all;
   }
   if (resource === "clientes") {
     const preferred = CLIENTES_DEFAULT_VISIBLE.filter((k) => all.includes(k));
@@ -1076,11 +1118,13 @@ function DatosSettingsView() {
                 ? TURNOS_COL_ORDER
                 : resource === "recibos"
                   ? RECIBOS_COL_ORDER
-                  : resource === "gastos"
+                    : resource === "gastos"
                     ? gastosView === "recurrentes"
                       ? GASTOS_REC_COL_ORDER
                       : GASTOS_MOV_COL_ORDER
-                    : null;
+                    : resource === "nomina"
+                      ? NOMINA_COL_ORDER
+                      : null;
     if (!order) return list;
     const rank = new Map(order.map((k, i) => [k, i]));
     return list.sort((a, b) => {
@@ -1136,7 +1180,11 @@ function DatosSettingsView() {
     const owner =
       resource === "gastos" ? `${resource}:${gastosView}` : resource;
     const suffix =
-      resource === "gastos" ? `${gastosView}:ord` : undefined;
+      resource === "gastos"
+        ? `${gastosView}:ord`
+        : resource === "nomina"
+          ? "pagos"
+          : undefined;
     if (colsOwnerRef.current === owner) {
       // Same tab already hydrated — prune keys that vanished; don't clobber prefs.
       setVisibleCols((prev) => {
@@ -1157,7 +1205,11 @@ function DatosSettingsView() {
     const owner =
       resource === "gastos" ? `${resource}:${gastosView}` : resource;
     const suffix =
-      resource === "gastos" ? `${gastosView}:ord` : undefined;
+      resource === "gastos"
+        ? `${gastosView}:ord`
+        : resource === "nomina"
+          ? "pagos"
+          : undefined;
     if (colsOwnerRef.current !== owner) return;
     if (rowsResource !== resource) return;
     if (resource === "gastos" && rowsGastosView !== gastosView) return;
