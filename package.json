@@ -15,7 +15,7 @@
     "bootstrap:owner": "tsx scripts/bootstrap-owner.ts",
     "sync:history": "tsx scripts/loyverse-history.ts",
     "sync:backoffice": "tsx scripts/loyverse-backoffice.ts",
-    "test": "tsx --test src/modules/accounting/compute.test.ts src/modules/sync/sync.test.ts src/modules/sync/sync.integration.test.ts"
+    "test": "tsx --test src/modules/accounting/compute.test.ts src/modules/sync/sync.test.ts src/modules/sync/sync-access.test.ts src/modules/sync/sync.integration.test.ts"
   },
   "dependencies": {
     "@ai-sdk/google": "^4.0.132",

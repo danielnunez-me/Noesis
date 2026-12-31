@@ -188,7 +188,15 @@ export class SyncStartError extends Error {
   }
 }
 
-async function resolveConnection(tenantId: string, block: SyncBlockId) {
+function assertTenantAccess(tenantId: string, block: SyncBlockId) {
+  if (tenantId !== LOCAL_TENANT_ID && (block === "backoffice" || isLoyversePatConfigured())) {
+    throw new SyncStartError("No tienes acceso a esta conexión.", 403);
+  }
+}
+
+/** Connection owned by `tenantId`; env credentials serve only the local tenant. */
+export async function resolveSyncConnection(tenantId: string, block: SyncBlockId) {
+  assertTenantAccess(tenantId, block);
   if (block === "backoffice") return ensureLocalBackofficeConnection();
   if (isLoyversePatConfigured()) return ensureLocalPatConnection();
   const conn = await storedConnection(tenantId);
@@ -200,15 +208,13 @@ async function resolveConnection(tenantId: string, block: SyncBlockId) {
 export async function startSync(tenantId: string, block: SyncBlockId, mode: SyncMode): Promise<string> {
   const missing = (await availability(tenantId))[block];
   if (missing) throw new SyncStartError(missing, 503);
-  if (tenantId !== LOCAL_TENANT_ID && (block === "backoffice" || isLoyversePatConfigured())) {
-    throw new SyncStartError("No tienes acceso a esta conexión.", 403);
-  }
+  assertTenantAccess(tenantId, block);
   const busy = () => new SyncStartError("Ya hay una sincronización en curso. Espera a que termine.", 409);
   if (jobs.has(tenantId)) throw busy();
   jobs.set(tenantId, "starting");
   try {
     if ((await recentRuns(tenantId)).some((r) => r.status === "running")) throw busy();
-    const { connectionId } = await resolveConnection(tenantId, block);
+    const { connectionId } = await resolveSyncConnection(tenantId, block);
     const runId = await createSyncRun({ tenantId, connectionId, block, mode, background: true });
     jobs.set(tenantId, runId);
     const full = mode === "full";

@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
-import { getAppSession, sessionHasPermission, type AppSession } from "@/lib/auth/session";
+import { getAppSession } from "@/lib/auth/session";
 import { resolveDataTenantId } from "@/lib/tenancy/data-tenant";
-import { PERMISSIONS } from "@/modules/rbac/permissions";
+import { canSync } from "@/modules/sync/sync-access";
 import { SyncStartError, getSyncOverview, startSync } from "@/modules/sync/sync-center";
 import { syncErrorMessage } from "@/modules/sync/sync-run";
 import { getSyncBlock } from "@/modules/sync/sync-summary";
@@ -10,9 +10,6 @@ export const dynamic = "force-dynamic";
 
 const json = (body: unknown, status = 200) =>
   NextResponse.json(body, { status, headers: { "Cache-Control": "no-store" } });
-
-const canSync = (s: AppSession) =>
-  sessionHasPermission(s, PERMISSIONS.POS_SYNC) || s.roleKey === "owner" || s.roleKey === "admin";
 
 export async function GET() {
   const session = await getAppSession();
